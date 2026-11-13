@@ -1,0 +1,151 @@
+// Text helpers every module shares. Pure.
+
+/** A file's text as Crew reads it: no byte-order mark, `\n` line ends (files written on Windows carry both). */
+export function clean(text: string): string {
+  return (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).replace(/\r\n?/g, '\n')
+}
+
+/**
+ * The complete lines of a JSONL text: only what ends in `\n` counts, so a line still being written is left for the next
+ * read. Blank lines are dropped.
+ */
+export function completeLines(text: string): string[] {
+  const cleaned = clean(text)
+  const end = cleaned.lastIndexOf('\n')
+
+  if (end < 0) return []
+
+  return cleaned
+    .slice(0, end)
+    .split('\n')
+    .filter(line => line.trim() !== '')
+}
+
+/** `JSON.parse` that answers undefined instead of throwing (a half-written file, a stray byte-order mark). */
+export function parseJson<T>(text: string | undefined): T | undefined {
+  if (text === undefined) return undefined
+
+  try {
+    return JSON.parse(clean(text)) as T
+  } catch {
+    return undefined
+  }
+}
+
+/** `text` cut to at most `max` chars; a cut text ends in ` …`. */
+export function clip(text: string, max: number): string {
+  return text.length <= max ? text : text.slice(0, Math.max(0, max - 2)).trimEnd() + ' …'
+}
+
+/** The first non-empty line, cut to `max`. */
+export function firstLine(text: string, max = 80): string {
+  const line = clean(text)
+    .split('\n')
+    .map(part => part.trim())
+    .find(part => part !== '')
+
+  return clip(line ?? '', max)
+}
+
+/** The form two message texts are compared in: lower case, runs of white space as one space. */
+export function squash(text: string): string {
+  return text.toLowerCase().replace(/\s+/g, ' ').trim()
+}
+
+/** `YYYY-MM-DD` in UTC. */
+export function utcDay(ts: number): string {
+  return new Date(ts).toISOString().slice(0, 10)
+}
+
+/** The UTC day before `day`. */
+export function dayBefore(day: string): string {
+  return utcDay(Date.parse(day + 'T00:00:00Z') - 86_400_000)
+}
+
+/** A version 4 UUID, from the runtime's own generator when it has one. */
+export function uuid(): string {
+  const made = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.()
+
+  if (made !== undefined) return made
+
+  const hex = (n: number): string => Math.floor(Math.random() * 16 ** n).toString(16).padStart(n, '0')
+  const variant = (8 + Math.floor(Math.random() * 4)).toString(16)
+
+  return `${hex(8)}-${hex(4)}-4${hex(3)}-${variant}${hex(3)}-${hex(6)}${hex(6)}`
+}
+
+/** `$0.00`, `$0.42`, `$12.30`, `$1.2k`. */
+export function usd(amount: number): string {
+  return amount >= 1000 ? `$${(amount / 1000).toFixed(1)}k` : `$${amount.toFixed(2)}`
+}
+
+/** `0`, `940`, `9.4k`, `1.2M`. */
+export function count(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`
+
+  return String(Math.round(n))
+}
+
+/** `12s`, `3m`, `2h`, `4d`. */
+export function age(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+
+  if (s < 60) return `${s}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m`
+  if (s < 86_400) return `${Math.floor(s / 3600)}h`
+
+  return `${Math.floor(s / 86_400)}d`
+}
+
+/** `HH:MM` on the boss's own clock (the machine's time zone); `offsetMin` is minutes east of UTC when the caller knows better. */
+export function clock(ts: number, offsetMin: number = -new Date(ts).getTimezoneOffset()): string {
+  return new Date(ts + offsetMin * 60_000).toISOString().slice(11, 16)
+}
+
+/**
+ * `YYYY-MM` on the boss's own calendar: the month spend is counted in. `offsetMin` is minutes east of UTC at `ts`; the
+ * caller reads it from the machine (`localOffset` in src/io/sys.ts), so this stays the same on every machine. '' for a
+ * time that is none.
+ */
+export function localMonth(ts: number, offsetMin: number): string {
+  const at = new Date(ts + offsetMin * 60_000)
+
+  return Number.isNaN(at.getTime()) ? '' : at.toISOString().slice(0, 7)
+}
+
+/** One line: every run of white space (line ends too) becomes a space; cut to `max`. */
+export function oneLine(text: string, max = 200): string {
+  return clip(clean(text).replace(/\s+/g, ' ').trim(), max)
+}
+
+/**
+ * The words of a command's argument text. Double or single quotes keep spaces in one word, so a Windows path with a
+ * space can be typed; a backslash is an ordinary character.
+ */
+export function words(text: string): string[] {
+  const out: string[] = []
+  let word = ''
+  let quote = ''
+  let started = false
+
+  for (const c of text) {
+    if (quote !== '') {
+      if (c === quote) quote = ''
+      else word += c
+    } else if (c === '"' || c === "'") {
+      quote = c
+      started = true
+    } else if (/\s/.test(c)) {
+      if (started || word !== '') out.push(word)
+      word = ''
+      started = false
+    } else {
+      word += c
+    }
+  }
+
+  if (started || word !== '') out.push(word)
+
+  return out
+}

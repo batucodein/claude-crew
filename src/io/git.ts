@@ -1,0 +1,295 @@
+// Git, as the office asks it about the boss's repos: which repo a hired folder lies in, the copy a member works in
+// (a worktree of that repo), what the copy lacks, and one file copied into it. Every call is one command through
+// `Sys.exec`: no shell, an argument per word. The texts git answers are read in src/core/copies.ts.
+//
+// The engine runs git with the repo's hooks off, so no hook of the boss's repo runs for a command of the office.
+// Nothing here is fast enough to stand under the office's mutex: the callers run it outside (docs/HOST.md).
+
+import { branchPrefix, changedCount, copied, copyArgv, gitError, homeBranch, parseBranches, parseLocate, parseTrees, parseUntracked, sourceOf, standing } from '../core/copies'
+import type { Tree } from '../core/copies'
+import { join, key } from '../core/paths'
+import type { Sys } from '../core/types'
+import { statusCount } from '../core/window'
+import { isWindowsHome } from './claude'
+import { realOf } from './real'
+
+const GIT = 'git'
+
+/** What a checkout may take: the engine's longest. A big repo on Windows is read file by file by the virus scanner. */
+const ADD_MS = 600_000
+
+/** Git could not be started at all. */
+const NO_GIT = 'git was not found: install Git for Windows or put it on PATH'
+/** `rev-parse --path-format` came with git 2.31; an older one answers something else. */
+const OLD_GIT = 'git 2.31 or newer is needed'
+
+type Out = { code: number; stdout: string; stderr: string }
+
+function git(sys: Sys, folder: string, words: string[], timeoutMs?: number): Promise<Out> {
+  return sys.exec([GIT, '-C', folder, ...words], timeoutMs === undefined ? undefined : { timeoutMs })
+}
+
+/**
+ * Why a command that did not run (code -1) did not: git is not on this machine, or the engine ended the command at
+ * its time limit, and then its own line says so. `Sys.exec` answers -1 for both; one more question tells them apart.
+ */
+async function unrun(sys: Sys, out: Out): Promise<string> {
+  return (await sys.exec([GIT, '--version'])).code === 0 ? gitError(out) : NO_GIT
+}
+
+/**
+ * Two spellings of one folder: git writes `C:/x` where the office writes `C:\x`, a Mac's disk does not tell letter
+ * case apart, and git on a Mac names a folder with its accents composed (`ç` as one character) whichever way the
+ * office's own path spells them.
+ */
+export function sameFolder(a: string, b: string): boolean {
+  const form = (path: string): string => key(path).normalize('NFC').toLowerCase()
+
+  return form(a) === form(b)
+}
+
+/**
+ * Which repo a folder lies in (design E24 step 1): the working tree that holds it (`top`), its path inside that tree
+ * (`owns`, `''` for the top itself) and the repo's main working tree (`source`). `error`: git's own first line, that
+ * git was not found, or the engine's line when git took too long.
+ */
+export async function locate(sys: Sys, folder: string): Promise<{ top: string; owns: string; source: string } | { error: string }> {
+  const out = await git(sys, folder, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--show-prefix', '--git-common-dir'])
+
+  if (out.code === -1) return { error: await unrun(sys, out) }
+  if (out.code !== 0) return { error: gitError(out) }
+
+  const at = parseLocate(out.stdout)
+
+  return at === undefined ? { error: OLD_GIT } : { top: at.top, owns: at.owns, source: sourceOf(at.top, at.common) }
+}
+
+/**
+ * Whether a worktree would hold what was hired (design E24 step 3): `none` when the repo has no commit yet, `path`
+ * when the hired path is not in the commit its folder stands at. A worktree holds committed files only. `error`:
+ * git did not run, so nothing is known (a git that is only slow is not a repo without a commit).
+ */
+export async function uncommitted(sys: Sys, top: string, owns: string): Promise<'none' | 'path' | { error: string } | undefined> {
+  const tree = await git(sys, top, ['cat-file', '-e', 'HEAD^{tree}'])
+
+  if (tree.code === -1) return { error: await unrun(sys, tree) }
+  if (tree.code !== 0) return 'none'
+  if (owns === '') return undefined
+
+  const path = await git(sys, top, ['cat-file', '-e', `HEAD:${owns}`])
+
+  if (path.code === -1) return { error: await unrun(sys, path) }
+
+  return path.code === 0 ? undefined : 'path'
+}
+
+/** The branch a working tree has checked out; `''` when it stands on none. */
+export async function branchOf(sys: Sys, top: string): Promise<string> {
+  const out = await git(sys, top, ['symbolic-ref', '-q', '--short', 'HEAD'])
+
+  return out.code === 0 ? out.stdout.trim() : ''
+}
+
+/**
+ * Git's words about a working tree after a turn that changed something in a member's own window (design E21): the
+ * branch (`''` on none), the short commit, and how many entries `git status --porcelain` lists. Undefined when git
+ * does not answer for the folder: the words are then left out. Three short commands, 5 s each at most.
+ */
+export async function wordsOf(sys: Sys, folder: string): Promise<{ branch: string; commit: string; files: number } | undefined> {
+  const status = await git(sys, folder, ['--no-optional-locks', 'status', '--porcelain', '-z'], 5000)
+
+  if (status.code !== 0) return undefined
+
+  const commit = await git(sys, folder, ['rev-parse', '--short', 'HEAD'], 5000)
+  const branch = await git(sys, folder, ['symbolic-ref', '-q', '--short', 'HEAD'], 5000)
+
+  return { branch: branch.code === 0 ? branch.stdout.trim() : '', commit: commit.code === 0 ? commit.stdout.trim() : '', files: statusCount(status.stdout) }
+}
+
+/**
+ * Takes away what `makeCopy` made: the worktree, then (unless `branch` is false) the branch it was parked on. Never
+ * rejects; what is not there is not missed. After a checkout that was cut off git forgets the worktree and leaves the
+ * files it had written: the folder is then named to the boss at the next try (`exists`).
+ */
+export async function dropCopy(sys: Sys, top: string, name: string, path: string, branch = true): Promise<void> {
+  // Twice: a checkout that was cut off leaves its worktree locked ("initializing"), and one `--force` refuses that.
+  await git(sys, top, ['worktree', 'remove', '--force', '--force', path])
+
+  if (branch) await git(sys, top, ['branch', '-D', homeBranch(name)])
+}
+
+/**
+ * Makes a member's copy (design E24 step 5): a worktree of the repo at `path`, parked on the member's own branch at
+ * the commit `top` stands at. `root` is where the member's runs will start; it has to be there afterwards.
+ *
+ * `again`: the copy is made anew for a member that had one (`/crew run`). It then stays on the member's own branch
+ * when his repo still has it: the commit that branch is parked at holds the member's path whatever his own folder
+ * has checked out by now, and nothing the member left on it is reset.
+ *
+ * `trees`: what the repo knows of its working trees, when the caller has just asked (`treesOf`).
+ *
+ * `exists`: something already lies at `path`; nothing was touched (a folder that is there is never taken over: it may
+ * be a copy with work in it that its repo has lost track of). `error`: git's first error line; what the try made is
+ * removed again (the branch only when this try made it). A branch that another worktree holds is named in that line.
+ */
+export async function makeCopy(sys: Sys, input: { top: string; name: string; path: string; root: string; again?: boolean; trees?: Tree[] }): Promise<'exists' | { error: string } | undefined> {
+  const { top, name, path } = input
+  const home = homeBranch(name)
+
+  if ((await sys.real(path)) !== undefined) return 'exists'
+
+  // What git still knows of a copy that is no longer on disk stands in the way of a new one: an entry at this very
+  // path (after a checkout that was cut off it is locked besides, hence the second `--force`), and an entry whose
+  // folder is gone that still holds a branch of this member (the office lay elsewhere then). Each is taken away by
+  // its own path. Never `git worktree prune`: it forgets every working tree whose folder git does not find at that
+  // moment, the copies of an office that was moved and a worktree of the boss's own on a drive that is not plugged
+  // in among them, and what was staged in them is lost with the entry (recorded).
+  const trees = input.trees ?? (await treesOf(sys, top))
+  // Git names a folder by its real path: an office that was opened through a link spells the copy's place otherwise.
+  const real = (await realOf(sys, path)) ?? path
+
+  for (const tree of Array.isArray(trees) ? trees : []) {
+    const here = sameFolder(tree.path, path) || sameFolder(tree.path, real)
+
+    if (here || (tree.gone && tree.branch.startsWith(`refs/heads/${branchPrefix(name)}`))) await git(sys, top, ['worktree', 'remove', '--force', ...(here ? ['--force'] : []), tree.path])
+  }
+
+  const kept = input.again === true && (await git(sys, top, ['rev-parse', '--verify', '--quiet', `refs/heads/${home}`])).code === 0
+  // `core.longpaths`: every path in the copy is longer than in his clone, and Git for Windows stops at 260 chars.
+  const added = await sys.exec([GIT, '-C', top, '-c', 'core.longpaths=true', 'worktree', 'add', ...(kept ? [path, home] : ['-B', home, path, 'HEAD'])], { timeoutMs: ADD_MS })
+  const inside = added.code === 0 ? await git(sys, input.root, ['rev-parse', '--is-inside-work-tree']) : added
+
+  if (inside.code === 0) return undefined
+
+  await dropCopy(sys, top, name, path, !kept)
+
+  return { error: gitError(inside) }
+}
+
+/**
+ * What git does not track in a folder of the boss's, ignored or not: names relative to that folder, a folder ending
+ * in `/`. Undefined when git could not say (the repo was moved or deleted).
+ */
+export async function untrackedIn(sys: Sys, folder: string): Promise<string[] | undefined> {
+  const out = await git(sys, folder, ['ls-files', '-z', '--others', '--directory'])
+
+  return out.code === 0 ? parseUntracked(out.stdout) : undefined
+}
+
+/**
+ * What a copy lacks (design E24 step 7), seen from the folder the boss hired: what git does not track there, how many
+ * tracked files of the repo are changed and not committed, and whether the repo has submodules (a worktree does not
+ * check them out). With it the branches his repo already holds under the member's name, the one its copy is parked on
+ * left out. What cannot be asked counts as nothing: the hire is made by then.
+ */
+export async function lacking(sys: Sys, folder: string, top: string, name: string): Promise<{ untracked: string[]; changed: number; submodules: boolean; branches: string[] }> {
+  const untracked = (await untrackedIn(sys, folder)) ?? []
+  // Without the optional locks: a plain `git status` refreshes his index and writes it back, and a command of his
+  // own that runs in that moment would find the index locked.
+  const status = await git(sys, folder, ['--no-optional-locks', 'status', '--porcelain', '-z'])
+  const refs = await git(sys, top, ['for-each-ref', `refs/heads/${branchPrefix(name)}`])
+
+  return {
+    untracked,
+    changed: status.code === 0 ? changedCount(status.stdout) : 0,
+    submodules: (await sys.real(join(top, '.gitmodules')))?.kind === 'file',
+    branches: refs.code === 0 ? parseBranches(refs.stdout).filter(branch => branch !== homeBranch(name)) : [],
+  }
+}
+
+/**
+ * What a repo knows of its working trees. Undefined when the repo cannot be asked (it was moved or deleted). `unrun`:
+ * git itself did not run (it is not there, or it took too long), with the line that says which; nothing is known
+ * then, and nobody is held on it. `-z` came with git 2.36: an older git refuses the switch (exit 129) and is asked
+ * again without it. So is a git whose answer holds no NUL at all: a member is held on this answer, and the plain form
+ * says the same, a line each, should the NULs not have arrived as git wrote them.
+ */
+export async function treesOf(sys: Sys, source: string): Promise<Tree[] | { unrun: string } | undefined> {
+  const out = await git(sys, source, ['worktree', 'list', '--porcelain', '-z'])
+  const listed = out.code === 129 || (out.code === 0 && !out.stdout.includes('\0')) ? await git(sys, source, ['worktree', 'list', '--porcelain']) : out
+
+  if (listed.code === -1) return { unrun: await unrun(sys, listed) }
+
+  return listed.code === 0 ? parseTrees(listed.stdout) : undefined
+}
+
+/** Whether a member's copy is on disk and among the working trees its repo counts as copies (`treesOf`, `standing`). */
+export async function copyListed(sys: Sys, trees: Tree[], worktree: string): Promise<boolean> {
+  const real = await sys.real(worktree)
+
+  return real !== undefined && real.kind === 'dir' && standing(trees).some(path => sameFolder(path, worktree) || sameFolder(path, real.path))
+}
+
+/**
+ * Tells a repo where a copy lies now, when the copy was moved with its office (`git worktree repair`): its branch,
+ * what is staged in it and its commits stay as they are. True when git was told.
+ *
+ * Only for a folder that is that very copy. Git finds the entry to repair by the entry's name, and every copy's
+ * folder is called `repo`: asked of a worktree of another repo, or of a folder that was copied and not moved, it
+ * hands a colleague's entry to that folder (recorded). So the folder has to be a working tree of this repo, and the
+ * one entry that has its branch checked out has to be an entry whose own folder git no longer finds. `trees`: what
+ * the repo knows of its working trees, when the caller has just asked.
+ */
+export async function relink(sys: Sys, source: string, path: string, trees?: Tree[]): Promise<boolean> {
+  if ((await sys.real(path))?.kind !== 'dir') return false
+
+  const asked = ['rev-parse', '--path-format=absolute', '--git-common-dir']
+  const mine = await git(sys, path, asked)
+
+  if (mine.code !== 0) return false
+
+  const his = await git(sys, source, asked)
+  const branch = await branchOf(sys, path)
+
+  if (his.code !== 0 || branch === '' || !sameFolder(mine.stdout.trim(), his.stdout.trim())) return false
+
+  const listed = trees ?? (await treesOf(sys, source))
+  const holders = Array.isArray(listed) ? listed.filter(tree => tree.branch === `refs/heads/${branch}`) : []
+
+  if (holders.length !== 1 || holders[0]?.gone !== true) return false
+
+  return (await git(sys, source, ['worktree', 'repair', path])).code === 0
+}
+
+/**
+ * `rel` (a path below `folder`, written with `/`) as the disk spells it. A disk that does not tell letter case apart
+ * (Windows, a Mac's by default) finds `config/app.json` where `Config/App.json` lies; git does tell them apart, and
+ * would call the typed name untracked. Each part is looked for in its folder's listing: the typed spelling when an
+ * entry has it, else the one entry that differs from it in case alone. A part that is not listed stays as typed.
+ */
+export async function spelled(sys: Sys, folder: string, rel: string): Promise<string> {
+  const parts: string[] = []
+  let at = folder
+
+  for (const part of rel.split('/')) {
+    const names = (await sys.list(at)).map(entry => entry.name)
+    const alike = names.includes(part) ? [part] : names.filter(name => name.toLowerCase() === part.toLowerCase())
+    const name = alike.length === 1 ? (alike[0] ?? part) : part
+
+    parts.push(name)
+    at = join(at, name)
+  }
+
+  return parts.join('/')
+}
+
+/** Whether git tracks `file` (a name below `folder`, taken letter for letter); undefined when git could not say. */
+export async function isTracked(sys: Sys, folder: string, file: string): Promise<boolean | undefined> {
+  const out = await sys.exec([GIT, '-C', folder, '--literal-pathspecs', 'ls-files', '-z', '--', file])
+
+  return out.code === 0 ? out.stdout !== '' : undefined
+}
+
+/**
+ * Copies one file byte for byte, making the folder it goes into (design E27): `robocopy` under a Windows home, `mkdir
+ * -p` and `cp -p` elsewhere. True only when the file is there afterwards: robocopy answers 0 for "nothing to copy".
+ */
+export async function copyFile(sys: Sys, from: string, to: string): Promise<boolean> {
+  const windows = sys.home !== undefined && isWindowsHome(sys.home)
+
+  for (const argv of copyArgv(windows, from, to)) {
+    if (!copied(windows, (await sys.exec(argv)).code)) return false
+  }
+
+  return (await sys.real(to))?.kind === 'file'
+}

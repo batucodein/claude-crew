@@ -1,0 +1,1036 @@
+// The office's files and registry (PROTOCOL 2): every read and write of them, on a `Sys`. Writes are whole files and
+// not atomic, so every reader here follows the reader rules: JSON is retried, crew.json and host.json have a second
+// copy to fall back on, JSONL counts only complete lines, and a file of unknown content is shaped field by field
+// before anyone uses it. No value read earlier stands in for a file: what is on disk is all there is.
+
+import { parseCard, renderCard } from '../core/cards'
+import { normalizeCrew, storedCrew } from '../core/config'
+import { newLedger } from '../core/ledger'
+import { isUnder, join, key, resolve, safeName } from '../core/paths'
+import { clip, completeLines, parseJson, utcDay } from '../core/text'
+import { OFFICE } from '../core/types'
+import type { Card, Category, CrewFile, Envelope, HostFile, Kind, Ledger, MailLine, MonthSpend, OpenItem, Ready, ReportStatus, ScopeStats, SeatStats, SpendKind, SpendLine, Sys } from '../core/types'
+
+// ---------------------------------------------------------------------------------------------------------------
+// Paths
+// ---------------------------------------------------------------------------------------------------------------
+
+// A seat, work or day name is one path segment. Names are checked where they are made (`seatNameError`, `openWork`);
+// this is the second lock: a name that arrives here in any other shape (a `work` typed by a model, say) is flattened,
+// so no path built from a name ever leaves its folder.
+function part(name: string): string {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) ? name : safeName(name)
+}
+
+/**
+ * Where everything lives under an office folder (PROTOCOL 2). Paths keep the office's own separator. An order's and a
+ * report's text is one file per envelope, written once: `<seat>-<id>.md`.
+ */
+export function officePaths(office: string): {
+  crew: string
+  crewBak: string
+  architecture: string
+  hostFile: string
+  hostBak: string
+  ledger: string
+  card: (seat: string) => string
+  cardMd: (seat: string) => string
+  workDir: (work: string) => string
+  order: (work: string, seat: string, id: string) => string
+  report: (work: string, seat: string, id: string) => string
+  desk: (seat: string) => string
+  member: (seat: string) => string
+  outboxDir: (owner: string) => string
+  outboxFile: (owner: string, day: string) => string
+  seq: (owner: string) => string
+  spendDir: string
+  spendFile: (month: string, nth: number) => string
+  costless: (seat: string) => string
+  windowDir: string
+  windowFile: (seat: string) => string
+  openDir: string
+  openSettings: string
+} {
+  return {
+    crew: join(office, 'crew.json'),
+    crewBak: join(office, 'crew.bak.json'),
+    architecture: join(office, 'ARCHITECTURE.md'),
+    hostFile: join(office, '.crew', 'host.json'),
+    hostBak: join(office, '.crew', 'host.bak.json'),
+    ledger: join(office, '.crew', 'ledger.json'),
+    card: seat => join(office, 'cards', `${part(seat)}.json`),
+    cardMd: seat => join(office, 'cards', `${part(seat)}.md`),
+    workDir: work => join(office, 'work', part(work)),
+    order: (work, seat, id) => join(office, 'work', part(work), 'orders', `${part(seat)}-${part(id)}.md`),
+    report: (work, seat, id) => join(office, 'work', part(work), 'reports', `${part(seat)}-${part(id)}.md`),
+    desk: seat => join(office, 'desks', part(seat)),
+    member: seat => join(office, 'members', part(seat)),
+    outboxDir: owner => join(office, '.crew', 'outbox', part(owner)),
+    outboxFile: (owner, day) => join(office, '.crew', 'outbox', part(owner), `${part(day)}.jsonl`),
+    seq: owner => join(office, '.crew', 'outbox', part(owner), 'seq.json'),
+    spendDir: join(office, '.crew', 'spend'),
+    // A month's first file, and the ones it is continued in once one is full: `2026-11.jsonl`, `2026-11.2.jsonl`.
+    spendFile: (month, nth) => join(office, '.crew', 'spend', `${part(month)}${nth > 1 ? `.${Math.floor(nth)}` : ''}.jsonl`),
+    // Written by a member's own session, read by the office: when the engine last gave that session no cost to hold its limit by.
+    costless: seat => join(office, '.crew', 'nocost', part(seat)),
+    // The turns the boss had with a member in its own window, one file per seat, written by that session.
+    windowDir: join(office, '.crew', 'window'),
+    windowFile: seat => join(office, '.crew', 'window', `${part(seat)}.jsonl`),
+    // The scripts that open a member's window, and the settings file such a window is started with.
+    openDir: join(office, '.crew', 'open'),
+    openSettings: join(office, '.crew', 'open', 'window.json'),
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Reading values of unknown type
+// ---------------------------------------------------------------------------------------------------------------
+
+type Raw = Record<string, unknown>
+
+function rec(value: unknown): Raw | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Raw) : undefined
+}
+
+/** A string with something in it. */
+function str(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+function num(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+/** A count or an amount: never negative, 0 when it is anything else. */
+function amount(value: unknown): number {
+  return Math.max(0, num(value) ?? 0)
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item !== '') : []
+}
+
+function rows<T>(value: unknown, each: (raw: unknown) => T | undefined): T[] {
+  return Array.isArray(value) ? value.flatMap(raw => each(raw) ?? []) : []
+}
+
+// `fromEntries` defines every key as the object's own, so a key like `__proto__` in a file stays a key.
+function table<T>(value: unknown, each: (raw: unknown) => T | undefined): Record<string, T> {
+  return Object.fromEntries(Object.entries(rec(value) ?? {}).flatMap(([name, raw]): [string, T][] => {
+    const kept = each(raw)
+
+    return kept === undefined ? [] : [[name, kept]]
+  }))
+}
+
+/** An outbox counter: a whole number from 1 up. */
+function counter(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 ? value : undefined
+}
+
+// A table's own entry: a key such as `constructor` is no entry.
+function own<T>(from: Record<string, T>, name: string): T | undefined {
+  return Object.hasOwn(from, name) ? from[name] : undefined
+}
+
+const STATUSES: readonly ReportStatus[] = ['done', 'blocked', 'partial']
+const CATEGORIES: readonly Category[] = ['architecture', 'contract', 'blocked', 'scope']
+const OPEN_KINDS: readonly OpenItem['kind'][] = ['order', 'ask', 'escalate']
+// The boss's direct line (`say`, and the `answer` the office wrote back) is gone (design E18). Books made before
+// that may still hold both: what the office itself stored of them is dropped at load, so no queue keeps a message
+// that no run will ever be started for. (An open `say` item goes the same way: its kind is not in `OPEN_KINDS`.)
+const GONE_KINDS: readonly string[] = ['say', 'answer']
+
+/**
+ * An envelope with exactly the fields of the type, in one fixed order, or undefined when a needed one is missing. The
+ * id must be letters (the tag) followed by `n` in decimal, so an id and a counter never disagree. A wrongly typed
+ * optional field is left out; the kind is not judged here (validation rule 1 does that at ingest).
+ *
+ * `owner` is the outbox the line belongs to. PROTOCOL 5 step 1: `from` is the owner of the folder, whatever the line
+ * says; only in the `office` folder may a line name another seat, and only with `auto`. `auto` and `urgent` are the
+ * office's own marks (the ingest re-check measures no text of an `auto` envelope),
+ * so on a line of any other outbox they are not read. `ride` is the office's too: mail that carries it is outside
+ * every count, which no other seat may claim for its own.
+ */
+function envelopeOf(raw: unknown, owner?: string): Envelope | undefined {
+  const r = rec(raw)
+
+  if (r === undefined) return undefined
+
+  const id = str(r.id)
+  const n = counter(r.n)
+  const ts = num(r.ts)
+  const named = str(r.from)
+  const from = owner === undefined ? named : owner === OFFICE && r.auto === true ? (named ?? owner) : owner
+  const to = str(r.to)
+  const kind = str(r.kind)
+
+  if (id === undefined || n === undefined || ts === undefined || from === undefined || to === undefined || kind === undefined || typeof r.text !== 'string') return undefined
+  if (!id.endsWith(String(n)) || !/^[A-Za-z]+$/.test(id.slice(0, id.length - String(n).length))) return undefined
+
+  const work = str(r.work)
+  const re = str(r.re)
+  const status = STATUSES.find(known => known === r.status)
+  const category = CATEGORIES.find(known => known === r.category)
+  const attach = strings(r.attach)
+  const cards = strings(r.with)
+  // No owner: an envelope the office itself stored (host.json), kept as it was routed.
+  const marks = owner === undefined || owner === OFFICE
+
+  return {
+    id,
+    n,
+    ts,
+    from,
+    to,
+    kind: kind as Kind,
+    text: r.text,
+    ...(work === undefined ? {} : { work }),
+    ...(re === undefined ? {} : { re }),
+    ...(status === undefined ? {} : { status }),
+    ...(category === undefined ? {} : { category }),
+    ...(r.force === true ? { force: true } : {}),
+    ...(attach.length === 0 ? {} : { attach }),
+    ...(cards.length === 0 ? {} : { with: cards }),
+    ...(marks && r.auto === true ? { auto: true } : {}),
+    ...(marks && r.urgent === true ? { urgent: true } : {}),
+    ...(marks && r.ride === true ? { ride: true } : {}),
+  }
+}
+
+function envelopesOf(raw: unknown): Envelope[] | undefined {
+  return Array.isArray(raw) ? rows(raw, one => envelopeOf(one)).filter(env => !GONE_KINDS.includes(env.kind)) : undefined
+}
+
+function openItemOf(raw: unknown): OpenItem | undefined {
+  const r = rec(raw)
+
+  if (r === undefined) return undefined
+
+  const id = str(r.id)
+  const kind = OPEN_KINDS.find(known => known === r.kind)
+  const from = str(r.from)
+  const to = str(r.to)
+  const scope = str(r.scope)
+
+  if (id === undefined || kind === undefined || from === undefined || to === undefined || scope === undefined) return undefined
+
+  const work = str(r.work)
+  const deliveredAt = num(r.deliveredAt)
+  const state = kind === 'order' && (r.state === 'blocked' || r.state === 'partial') ? r.state : undefined
+  // When the report that set `state` was sent (src/core/ledger.ts `deliver` reads it): kept through a load so an
+  // office that starts again treats the order as before.
+  const stateAt = state === undefined ? undefined : num(r.stateAt)
+  // The orders this order replaced (the send tool fills a report's `re` from it).
+  const replaces = kind === 'order' ? strings(r.replaces) : []
+  const handedAt = num(r.handedAt)
+  const item: OpenItem = {
+    id,
+    kind,
+    from,
+    to,
+    ...(work === undefined ? {} : { work }),
+    scope,
+    ts: amount(r.ts),
+    first: typeof r.first === 'string' ? r.first : '',
+    ...(deliveredAt === undefined ? {} : { deliveredAt }),
+    reminded: r.reminded === true,
+    ...(state === undefined ? {} : { state }),
+    ...(stateAt === undefined ? {} : { stateAt }),
+    ...(replaces.length === 0 ? {} : { replaces }),
+    ...(handedAt === undefined ? {} : { handedAt }),
+  }
+
+  return item
+}
+
+function scopeOf(raw: unknown): ScopeStats | undefined {
+  const r = rec(raw)
+
+  if (r === undefined) return undefined
+
+  return { total: amount(r.total), asks: table(r.asks, num), tells: table(r.tells, num), escalations: table(r.escalations, num), orders: table(r.orders, num), paused: r.paused === true }
+}
+
+/** How many ids of finished orders are kept (Ledger.doneOrders). */
+const DONE_ORDERS = 200
+
+function ledgerOf(raw: unknown): Ledger | undefined {
+  const r = rec(raw)
+
+  if (r === undefined || r.v !== 1) return undefined
+
+  return { v: 1, at: amount(r.at), seq: table(r.seq, counter), open: rows(r.open, openItemOf), scopes: table(r.scopes, scopeOf), doneOrders: strings(r.doneOrders).slice(-DONE_ORDERS) }
+}
+
+function seatStatsOf(raw: unknown): SeatStats | undefined {
+  const r = rec(raw)
+
+  if (r === undefined) return undefined
+
+  const lastError = str(r.lastError)
+  const hold = str(r.hold)
+  const doneOrder = str(r.doneOrder)
+  const compactedFor = str(r.compactedFor)
+  const lastBatch = strings(r.lastBatch)
+  const contextWindow = num(r.contextWindow)
+  // Absent is not zero: a total the books never saw is not one they cover (src/core/books.ts `unseenOf`).
+  const sessionUsd = num(r.sessionUsd)
+  const sessionId = str(r.sessionId)
+
+  return {
+    runs: amount(r.runs),
+    costUsd: amount(r.costUsd),
+    tokensIn: amount(r.tokensIn),
+    tokensOut: amount(r.tokensOut),
+    contextTokens: amount(r.contextTokens),
+    baseline: amount(r.baseline),
+    lastRunAt: amount(r.lastRunAt),
+    attempts: amount(r.attempts),
+    ...(lastError === undefined ? {} : { lastError }),
+    ...(lastBatch.length === 0 ? {} : { lastBatch }),
+    ...(hold === undefined ? {} : { hold }),
+    directorySeen: amount(r.directorySeen),
+    ...(r.fresh === true ? { fresh: true } : {}),
+    ...(r.cleared === true ? { cleared: true } : {}),
+    ...(doneOrder === undefined ? {} : { doneOrder }),
+    ...(compactedFor === undefined ? {} : { compactedFor }),
+    ...(contextWindow === undefined || contextWindow <= 0 ? {} : { contextWindow }),
+    ...(sessionUsd === undefined || sessionUsd < 0 ? {} : { sessionUsd }),
+    ...(sessionId === undefined ? {} : { sessionId }),
+    ...(r.cut === 'limit' ? { cut: 'limit' as const } : {}),
+  }
+}
+
+/** The month's record: a month only in the form the office writes it, an amount per seat. */
+function monthSpendOf(raw: unknown): MonthSpend {
+  const r = rec(raw)
+  const month = str(r?.month)
+
+  return { month: month !== undefined && /^\d{4}-\d{2}$/.test(month) ? month : '', seats: table(r?.seats, seat => (num(seat) === undefined ? undefined : amount(seat))) }
+}
+
+function mailLineOf(raw: unknown): MailLine | undefined {
+  const r = rec(raw)
+  const id = str(r?.id)
+  const from = str(r?.from)
+  const to = str(r?.to)
+  const kind = str(r?.kind)
+
+  if (r === undefined || id === undefined || from === undefined || to === undefined || kind === undefined || GONE_KINDS.includes(kind)) return undefined
+
+  return { id, ts: amount(r.ts), from, to, kind: kind as Kind, work: typeof r.work === 'string' ? r.work : '', first: typeof r.first === 'string' ? r.first : '' }
+}
+
+/** How many lines of the mail list are kept (HostFile.mail). */
+const MAIL = 40
+
+// A host file is usable only with its ledger: the ledger holds the cursor of every outbox, and a host that started
+// from an empty one would take all mail of all days in again. Every other field that is missing or wrongly typed takes
+// its default.
+function hostOf(raw: unknown): HostFile | undefined {
+  const r = rec(raw)
+  const ledger = ledgerOf(r?.ledger)
+
+  if (r === undefined || r.v !== 1 || ledger === undefined) return undefined
+
+  return {
+    v: 1,
+    ledger,
+    pending: table(r.pending, envelopesOf),
+    outgoing: table(r.outgoing, envelopesOf),
+    inflight: table(r.inflight, ids => (Array.isArray(ids) ? strings(ids) : undefined)),
+    seats: table(r.seats, seatStatsOf),
+    works: table(r.works, work => (rec(work) === undefined ? undefined : { costUsd: amount(rec(work)?.costUsd) })),
+    spend: monthSpendOf(r.spend),
+    onboardPending: strings(r.onboardPending),
+    directory: amount(r.directory),
+    archSynced: amount(r.archSynced),
+    hiredSinceSync: r.hiredSinceSync === true,
+    briefed: strings(r.briefed),
+    mail: rows(r.mail, mailLineOf).slice(-MAIL),
+    sizes: table(r.sizes, num),
+    told: strings(r.told),
+    windows: table(r.windows, counter),
+    compacting: strings(r.compacting),
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// JSON files
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Reader rule (PROTOCOL 2): a JSON file that fails to parse is read again up to 3 times, 50 ms apart. */
+const RETRIES = 3
+const RETRY_MS = 50
+
+type Settled = { is: 'missing' } | { is: 'broken' } | { is: 'ok'; text: string; value: unknown }
+
+// A missing file is not retried: nothing says it is being written, and waiting 150 ms for every file that was never
+// made (no ledger yet, no card yet) would be paid on each of those reads. A file caught mid-write shows as text that
+// does not parse (an empty one included), and that is what the retries are for. The wait is `sys.sleep`: the
+// runtime's timer in a session, the test's clock in a test.
+async function settled(sys: Sys, path: string): Promise<Settled> {
+  for (let attempt = 0; ; attempt++) {
+    const text = await sys.read(path)
+
+    if (text === undefined) return { is: 'missing' }
+
+    const value = parseJson<unknown>(text)
+
+    if (value !== undefined) return { is: 'ok', text, value }
+    if (attempt >= RETRIES) return { is: 'broken' }
+
+    await sys.sleep(RETRY_MS)
+  }
+}
+
+/** Reader rule: parse; on failure retry up to 3 times 50 ms apart; then undefined. A missing file is undefined at once. */
+export async function readJson<T>(sys: Sys, path: string): Promise<T | undefined> {
+  const got = await settled(sys, path)
+
+  return got.is === 'ok' ? (got.value as T) : undefined
+}
+
+type Loaded<T> = { state: 'ok'; value: T } | { state: 'none' } | { state: 'broken'; path: string }
+
+/**
+ * Reader rule for the two files that are written twice (PROTOCOL 2): the file, else its `.bak`. `none` only when
+ * neither is there; `broken`, naming the first of the two that is there, when none of what is there can be used.
+ * Then the office holds: the default would start a team with no roster, or take all mail of all days in again.
+ *
+ * `read` answers undefined for a file it cannot read as well as for one that is not there; `real` tells the two apart,
+ * so a file that is there and unreadable is never taken for "no file yet".
+ */
+async function loadPair<T>(sys: Sys, file: string, bak: string, shape: (raw: unknown) => T | undefined): Promise<Loaded<T>> {
+  let there: string | undefined
+
+  for (const path of [file, bak]) {
+    const got = await settled(sys, path)
+    const value = got.is === 'ok' ? shape(got.value) : undefined
+
+    if (value !== undefined) {
+      if (path !== file) sys.log(`${file} is ${there === undefined ? 'missing' : 'not usable'}; read ${bak}`)
+
+      return { state: 'ok', value }
+    }
+
+    if (got.is !== 'missing' || (await sys.real(path)) !== undefined) there ??= path
+  }
+
+  return there === undefined ? { state: 'none' } : { state: 'broken', path: there }
+}
+
+function pretty(value: unknown): string {
+  return JSON.stringify(value, null, 2) + '\n'
+}
+
+/**
+ * crew.json (else crew.bak.json) through `normalizeCrew`. `ok` with the crew; `none` when neither file exists;
+ * `broken` with the file's path when one exists and neither is a crew.
+ */
+export async function loadCrew(sys: Sys, office: string): Promise<{ state: 'ok'; crew: CrewFile } | { state: 'none' } | { state: 'broken'; path: string }> {
+  const paths = officePaths(office)
+  // With the office the file was read from: it is what a member's root is checked against (PROTOCOL 1 Roots).
+  const got = await loadPair(sys, paths.crew, paths.crewBak, raw => normalizeCrew(raw, office))
+
+  return got.state === 'ok' ? { state: 'ok', crew: got.value } : got
+}
+
+/**
+ * Writes crew.json, then crew.bak.json, one field per line: the boss reads and edits this file. A member that works in
+ * a copy is written without the two paths that follow from the office (`storedCrew`).
+ */
+export async function saveCrew(sys: Sys, office: string, crew: CrewFile): Promise<void> {
+  const paths = officePaths(office)
+  const text = pretty(storedCrew(crew, office))
+
+  await sys.write(paths.crew, text)
+  await sys.write(paths.crewBak, text)
+}
+
+/** The office's state before anything happened: every field of HostFile, empty. A fresh value each time. */
+export function newHost(): HostFile {
+  return {
+    v: 1,
+    ledger: newLedger(),
+    pending: {},
+    outgoing: {},
+    inflight: {},
+    seats: {},
+    works: {},
+    spend: { month: '', seats: {} },
+    onboardPending: [],
+    directory: 0,
+    archSynced: 0,
+    hiredSinceSync: false,
+    briefed: [],
+    mail: [],
+    sizes: {},
+    told: [],
+    windows: {},
+    compacting: [],
+  }
+}
+
+/**
+ * host.json (else host.bak.json) with every field in shape. `ok` with the host; `none` when neither file exists (the
+ * caller starts from `newHost()`); `broken` with the file's path when one exists and neither can be used.
+ */
+export async function loadHost(sys: Sys, office: string): Promise<{ state: 'ok'; host: HostFile } | { state: 'none' } | { state: 'broken'; path: string }> {
+  const paths = officePaths(office)
+  const got = await loadPair(sys, paths.hostFile, paths.hostBak, hostOf)
+
+  return got.state === 'ok' ? { state: 'ok', host: got.value } : got
+}
+
+/**
+ * Writes host.json, host.bak.json, then ledger.json (`host.ledger` with `at` = now, the same in all three). In that
+ * order a writer that dies leaves a host.json or a .bak that is whole, and ledger.json never runs ahead of them.
+ */
+export async function saveHost(sys: Sys, office: string, host: HostFile): Promise<void> {
+  const paths = officePaths(office)
+  const ledger: Ledger = { ...host.ledger, at: await sys.now() }
+  const text = JSON.stringify({ ...host, ledger }) + '\n'
+
+  await sys.write(paths.hostFile, text)
+  await sys.write(paths.hostBak, text)
+  await sys.write(paths.ledger, JSON.stringify(ledger) + '\n')
+}
+
+/**
+ * ledger.json, the part of the office's state a member validates a send against; `newLedger()` when it is missing.
+ * A ledger.json that is there and cannot be used is read from host.json instead (the same ledger, written a moment
+ * before it): an empty ledger would refuse every reply as answering nothing.
+ */
+export async function loadLedger(sys: Sys, office: string): Promise<Ledger> {
+  const path = officePaths(office).ledger
+  const got = await settled(sys, path)
+
+  if (got.is === 'missing') return newLedger()
+
+  const ledger = got.is === 'ok' ? ledgerOf(got.value) : undefined
+
+  if (ledger !== undefined) return ledger
+
+  const host = await loadHost(sys, office)
+
+  sys.log(`${path} is not usable; ${host.state === 'ok' ? 'read the ledger of host.json' : 'nothing to fall back on'}`)
+
+  return host.state === 'ok' ? host.host.ledger : newLedger()
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Outboxes
+// ---------------------------------------------------------------------------------------------------------------
+
+// One writer at a time per outbox in this process: a promise chain per office+owner. An append that fails does not
+// break the chain for the next one.
+const chains = new Map<string, Promise<unknown>>()
+
+export function locked<T>(name: string, task: () => Promise<T>): Promise<T> {
+  const run = (chains.get(name) ?? Promise.resolve()).then(task)
+  const tail = run.catch(() => undefined)
+
+  chains.set(name, tail)
+  // An idle chain is forgotten, so the Map holds only outboxes with an append under way.
+  void tail.then(() => {
+    if (chains.get(name) === tail) chains.delete(name)
+  })
+
+  return run
+}
+
+/** The day files of an outbox folder, oldest first. */
+async function dayFiles(sys: Sys, dir: string): Promise<{ day: string; size: number }[]> {
+  const found: { day: string; size: number }[] = []
+
+  for (const entry of await sys.list(dir)) {
+    const day = /^(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(entry.name)?.[1]
+
+    if (entry.kind === 'file' && day !== undefined) found.push({ day, size: entry.size })
+  }
+
+  return found.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))
+}
+
+/** The highest `n` among a day file's complete lines; 0 when there is none. */
+function highest(text: string | undefined): number {
+  let top = 0
+
+  for (const line of completeLines(text ?? '')) {
+    const n = counter(rec(parseJson<unknown>(line))?.n)
+
+    if (n !== undefined && n > top) top = n
+  }
+
+  return top
+}
+
+/**
+ * PROTOCOL 2 Append, under a mutex per office+owner: `n = max(seq.n, highest n in the newest day file) + 1`, id = `tag`
+ * + `n` in decimal, seq.json written first, then the day file as its complete lines plus the new line. Returns the
+ * envelope as it was written. `owner` names the outbox. `from` defaults to the owner and follows the rule a reader
+ * applies (PROTOCOL 5 step 1): it is the owner, except in the `office` outbox for an `auto` envelope, which the office
+ * writes in a member's name.
+ *
+ * seq.json goes first so that a rejected append has sent nothing: a failure between the two writes costs one unused
+ * number, never a line that is out while its sender was told it is not. A fragment a dead writer left at the end of
+ * the day file is dropped, never appended to.
+ *
+ * Rejects, and writes nothing, when the draft is not an envelope (no to, kind or text; a tag that is not letters) or
+ * when today's file is there but cannot be read: writing then would replace a day of mail with one line.
+ */
+export function appendOutbox(sys: Sys, office: string, owner: string, tag: string, draft: Ready): Promise<Envelope> {
+  const paths = officePaths(office)
+
+  return locked(`${key(office)}|${owner}`, async () => {
+    const ts = await sys.now()
+    const day = utcDay(ts)
+    const file = paths.outboxFile(owner, day)
+    const seq = counter(rec(parseJson<unknown>(await sys.read(paths.seq(owner))))?.n) ?? 0
+    const text = await sys.read(file)
+    const days = await dayFiles(sys, paths.outboxDir(owner))
+
+    // `read` answers undefined for a file it cannot read as well as for one that is not there; the listing tells the
+    // two apart.
+    if (text === undefined && days.some(entry => entry.day === day && entry.size > 0)) throw new Error(`Could not read ${file}; nothing was sent. Try again.`)
+
+    const inFile = highest(text)
+    let last = Math.max(seq, inFile)
+
+    // "The newest day file" is today's once it holds a number. Until then (the first line of a day), and for a file
+    // of a day still to come (the clock went back), the newest other day file that holds one is asked too, so a
+    // seq.json that is gone or fell behind never hands a number out twice. Numbers only grow, so the newest file that
+    // holds one holds the highest.
+    for (const entry of days.reverse()) {
+      if (entry.day === day || entry.size === 0) continue
+      if (entry.day < day && inFile > 0) break
+
+      const top = highest(await sys.read(paths.outboxFile(owner, entry.day)))
+
+      if (top > 0) {
+        last = Math.max(last, top)
+        break
+      }
+    }
+
+    const n = last + 1
+    const envelope = envelopeOf({ ...draft, id: tag + String(n), n, ts }, owner)
+
+    if (envelope === undefined) throw new Error('Not an envelope: to, kind and text are needed, and a tag of letters.')
+
+    // Only what ends in a line end is kept: a fragment is a line whose writer died, and a new line glued to it would
+    // be lost with it.
+    const whole = text ?? ''
+    const head = whole.slice(0, whole.lastIndexOf('\n') + 1)
+
+    await sys.write(paths.seq(owner), JSON.stringify({ n }) + '\n')
+    await sys.write(file, head + JSON.stringify(envelope) + '\n')
+
+    return envelope
+  })
+}
+
+/**
+ * The owner's envelopes of the given days, oldest first: the complete lines of each day file in file order, the days
+ * in calendar order. A day with no file gives nothing; lines that are not an envelope are left out. `from` is the
+ * owner, as at ingest.
+ */
+export async function readOutbox(sys: Sys, office: string, owner: string, days: string[]): Promise<Envelope[]> {
+  const paths = officePaths(office)
+  const found: Envelope[] = []
+
+  // ISO days sort as text.
+  for (const day of [...new Set(days)].sort()) {
+    const text = await sys.read(paths.outboxFile(owner, day))
+
+    for (const line of completeLines(text ?? '')) {
+      const envelope = envelopeOf(parseJson<unknown>(line), owner)
+
+      if (envelope !== undefined) found.push(envelope)
+    }
+  }
+
+  return found
+}
+
+// Lines already reported as unparsable, per `Sys` (a process has one; every test has its own): a line with no `n` is
+// met again on every read of its file, and is logged the first time only.
+const reported = new WeakMap<Sys, Set<string>>()
+
+function logOnce(sys: Sys, mark: string, text: string): void {
+  const seen = reported.get(sys) ?? new Set<string>()
+
+  reported.set(sys, seen)
+
+  if (seen.has(mark)) return
+
+  seen.add(mark)
+  sys.log(text)
+}
+
+/**
+ * PROTOCOL 5: every day file of the owner whose size differs from the one in `sizes` (key `<owner>/<UTC-day>`; no
+ * entry = changed), oldest day first; from each, in file order, the envelopes of its complete lines whose `n` is above
+ * `cursor`. The cursor moves with every envelope taken, so one `n` is taken once. `from` is forced to the owner unless
+ * the owner is `office` and the line has `auto` (step 1). A complete line that is not an envelope is skipped and
+ * logged once.
+ *
+ * Returns the envelopes and the new sizes: `sizes` with the listed size of every file that was read. A file that
+ * cannot be read keeps its old entry, so the next scan tries it again. Neither argument is changed.
+ */
+export async function scanOutbox(sys: Sys, office: string, owner: string, cursor: number, sizes: Record<string, number>): Promise<{ envelopes: Envelope[]; sizes: Record<string, number> }> {
+  const paths = officePaths(office)
+  const envelopes: Envelope[] = []
+  const read: [string, number][] = []
+  let top = cursor
+
+  for (const { day, size } of await dayFiles(sys, paths.outboxDir(owner))) {
+    const fileKey = `${owner}/${day}`
+
+    if (own(sizes, fileKey) === size) continue
+
+    const text = await sys.read(paths.outboxFile(owner, day))
+
+    if (text === undefined) continue
+
+    completeLines(text).forEach((line, index) => {
+      const envelope = envelopeOf(parseJson<unknown>(line), owner)
+
+      if (envelope === undefined) {
+        logOnce(sys, `${key(office)}|${fileKey}|${index}`, `outbox ${fileKey} line ${index + 1} is not an envelope; skipped`)
+      } else if (envelope.n > top) {
+        envelopes.push(envelope)
+        top = envelope.n
+      }
+    })
+
+    read.push([fileKey, size])
+  }
+
+  return { envelopes, sizes: { ...sizes, ...Object.fromEntries(read) } }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The spend log (`.crew/spend/<YYYY-MM>.jsonl`, written by the office alone)
+// ---------------------------------------------------------------------------------------------------------------
+
+const SPEND_KINDS: readonly SpendKind[] = ['run', 'compact', 'turn', 'window', 'unseen']
+
+/**
+ * A month's file is continued in the next one past this size (the listing's): a read or a write of more than 4 MiB is
+ * refused by the engine, and a file that can no longer be read can no longer be added to.
+ */
+const SPEND_FILE_MAX = 3 * 1024 * 1024
+
+/** A spend line with exactly the fields of the type, in one fixed order; undefined when it names no seat, kind or time. */
+function spendLineOf(raw: unknown): SpendLine | undefined {
+  const r = rec(raw)
+  const ts = num(r?.ts)
+  const seat = str(r?.seat)
+  const kind = SPEND_KINDS.find(known => known === r?.kind)
+
+  if (r === undefined || ts === undefined || seat === undefined || kind === undefined) return undefined
+
+  return { ts, seat, kind, works: strings(r.works), model: typeof r.model === 'string' ? r.model : '', in: amount(r.in), out: amount(r.out), usd: amount(r.usd) }
+}
+
+/** The files of the spend log, a month's in the order they were filled; of one month, or of every month oldest first. */
+async function spendFiles(sys: Sys, office: string, month?: string): Promise<{ month: string; nth: number; size: number }[]> {
+  const found: { month: string; nth: number; size: number }[] = []
+
+  for (const entry of await sys.list(officePaths(office).spendDir)) {
+    // The first file of a month has no number; the ones it is continued in count from 2.
+    const name = /^(\d{4}-\d{2})(?:\.([2-9]|[1-9]\d+))?\.jsonl$/.exec(entry.name)
+
+    if (entry.kind !== 'file' || name === null || (month !== undefined && name[1] !== month)) continue
+
+    found.push({ month: name[1] ?? '', nth: name[2] === undefined ? 1 : Number(name[2]), size: entry.size })
+  }
+
+  return found.sort((a, b) => (a.month < b.month ? -1 : a.month > b.month ? 1 : a.nth - b.nth))
+}
+
+// One reader or writer of the log at a time in this process: a read never meets a file half rewritten. A seat cannot
+// be named like this (a name starts with a letter), so the chain is no outbox's.
+const spendLock = (office: string): string => `${key(office)}|.spend`
+
+/**
+ * Adds lines to the log of `month` (`YYYY-MM`), under a mutex per office: the newest file of the month is written
+ * again as its complete lines plus the new ones (there is no append), or the next file is begun when that one is full.
+ * Rejects, and writes nothing, when the file is there but cannot be read (whatever the folder's listing says of it):
+ * writing then would replace a month of records with one line.
+ */
+export function appendSpend(sys: Sys, office: string, month: string, lines: SpendLine[]): Promise<void> {
+  const paths = officePaths(office)
+
+  return locked(spendLock(office), async () => {
+    const written = lines.flatMap(line => spendLineOf(line) ?? [])
+
+    if (written.length === 0) return
+
+    const last = (await spendFiles(sys, office, month)).pop()
+    const full = last !== undefined && last.size > SPEND_FILE_MAX
+    const file = paths.spendFile(month, last === undefined ? 1 : full ? last.nth + 1 : last.nth)
+    const text = full ? '' : await sys.read(file)
+
+    // `read` answers undefined for a file it cannot read as well as for one that is not there. The listing tells the
+    // two apart, and where it shows no file `real` does: a listing that failed reads as an empty folder (src/io/sys.ts),
+    // and the month would be taken for one that has no file yet.
+    if (text === undefined && ((last !== undefined && last.size > 0) || (await sys.real(file)) !== undefined)) throw new Error(`Could not read ${file}; the spend was not recorded.`)
+
+    // Only what ends in a line end is kept: a fragment is a line whose writer died.
+    const whole = text ?? ''
+    const head = whole.slice(0, whole.lastIndexOf('\n') + 1)
+
+    await sys.write(file, head + written.map(line => JSON.stringify(line) + '\n').join(''))
+  })
+}
+
+/**
+ * The lines of the spend log, oldest first: of one month (all of its files), or of every month when none is named.
+ * Lines that are no spend line are left out. `unreadable` names a file that is there and cannot be read (or the log's
+ * folder, when a month's file is there and the folder's listing does not show it): its figures are not known, which
+ * is not the same as "nothing was spent". Read under the writer's mutex.
+ */
+export function readSpend(sys: Sys, office: string, month?: string): Promise<{ lines: SpendLine[] } | { unreadable: string }> {
+  const paths = officePaths(office)
+
+  return locked(spendLock(office), async () => {
+    const lines: SpendLine[] = []
+    const files = await spendFiles(sys, office, month)
+
+    // A month the listing shows no file of, whose first file is there: the folder could not be listed (that reads as
+    // an empty folder, src/io/sys.ts), and which files the month has is not known.
+    if (month !== undefined && files.length === 0 && (await sys.real(paths.spendFile(month, 1))) !== undefined) return { unreadable: paths.spendDir }
+
+    for (const one of files) {
+      const file = paths.spendFile(one.month, one.nth)
+      const text = await sys.read(file)
+
+      if (text === undefined && one.size > 0) return { unreadable: file }
+
+      for (const line of completeLines(text ?? '')) {
+        const spent = spendLineOf(parseJson<unknown>(line))
+
+        if (spent !== undefined) lines.push(spent)
+      }
+    }
+
+    return { lines }
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Cards and attachments
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The cards of `names` that exist and parse, by seat name. The file's place says whose card it is, whatever name it holds. */
+export async function loadCards(sys: Sys, office: string, names: string[]): Promise<Record<string, Card>> {
+  const paths = officePaths(office)
+  const cards = await Promise.all(
+    names.map(async (name): Promise<[string, Card][]> => {
+      const got = await settled(sys, paths.card(name))
+      const card = got.is === 'ok' ? parseCard(got.text) : undefined
+
+      return card === undefined ? [] : [[name, { ...card, name }]]
+    }),
+  )
+
+  return Object.fromEntries(cards.flat())
+}
+
+/** Writes `cards/<name>.json` and `cards/<name>.md` (the text of `renderCard`). */
+export async function saveCard(sys: Sys, office: string, card: Card): Promise<void> {
+  const paths = officePaths(office)
+
+  await sys.write(paths.card(card.name), pretty(card))
+  await sys.write(paths.cardMd(card.name), renderCard(card) + '\n')
+}
+
+/**
+ * Text of an office-relative file, cut at `max` chars (a cut text ends in ` …`); undefined when missing or when the
+ * path leaves the office (`../`, or an absolute path that is not under it).
+ */
+export async function readAttachment(sys: Sys, office: string, rel: string, max: number): Promise<string | undefined> {
+  if (rel.trim() === '') return undefined
+
+  const path = resolve(office, rel)
+
+  if (!isUnder(office, path) || key(path) === key(office)) return undefined
+
+  const text = await sys.read(path)
+
+  if (text === undefined) return undefined
+  // The cut mark ` …` needs two chars of its own; under a smaller cap (a crew file may set 0) the bare start is all.
+  if (max < 2) return text.slice(0, Math.max(0, max))
+
+  // `clip` counts UTF-16 units; half of a two-unit character left at the cut is dropped.
+  return clip(text, max).replace(/[\ud800-\udbff](?= …$)/, '')
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Registry (`$.store`, one writer per key)
+// ---------------------------------------------------------------------------------------------------------------
+
+// A lookup that fails reads as "not registered": the session then stays inert, which is the safe side.
+async function stored(sys: Sys, name: string): Promise<Raw | undefined> {
+  try {
+    return rec(await sys.storeGet(name))
+  } catch (error) {
+    sys.log(`store read of ${name} failed: ${error instanceof Error ? error.message : String(error)}`)
+
+    return undefined
+  }
+}
+
+/** Store key `seat:<sessionId>` → `{ office, seat }`. */
+export function registerSeat(sys: Sys, sessionId: string, office: string, seat: string): Promise<void> {
+  return sys.storeSet(`seat:${sessionId}`, { office, seat })
+}
+
+export async function lookupSeat(sys: Sys, sessionId: string): Promise<{ office: string; seat: string } | undefined> {
+  const raw = await stored(sys, `seat:${sessionId}`)
+  const office = str(raw?.office)
+  const seat = str(raw?.seat)
+
+  return office === undefined || seat === undefined ? undefined : { office, seat }
+}
+
+/** Stores null: `Sys` has no call that removes a key, and null reads as "not registered". */
+export function forgetSeat(sys: Sys, sessionId: string): Promise<void> {
+  return sys.storeSet(`seat:${sessionId}`, null)
+}
+
+/**
+ * Store key `crew:<product>` → `{ office }`, and the product's entry in the row `crews` (name → folder: what `/crew
+ * open` lists). The list has no writer of its own, so it is read and written whole; when that fails the office is
+ * registered all the same.
+ */
+export async function registerCrew(sys: Sys, product: string, office: string): Promise<void> {
+  await sys.storeSet(`crew:${product}`, { office })
+
+  try {
+    const known = rec(await sys.storeGet('crews')) ?? {}
+
+    if (known[product] !== office) await sys.storeSet('crews', { ...known, [product]: office })
+  } catch (error) {
+    sys.log(`store write of crews failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+/** The row `crews` as it was stored: name → folder. Empty when there is none or it cannot be read. */
+export async function storedCrews(sys: Sys): Promise<Record<string, string>> {
+  const known = (await stored(sys, 'crews')) ?? {}
+
+  return Object.fromEntries(Object.entries(known).flatMap(([name, office]) => (typeof office === 'string' && office !== '' ? [[name, office]] : [])))
+}
+
+/**
+ * The folders the rows `crew:<product>` name: an office that was registered before the row `crews` was kept has only
+ * that. Empty when the store's keys cannot be listed.
+ */
+export async function registeredCrews(sys: Sys): Promise<string[]> {
+  let keys: string[]
+
+  try {
+    keys = await sys.storeKeys()
+  } catch (error) {
+    sys.log(`store keys failed: ${error instanceof Error ? error.message : String(error)}`)
+
+    return []
+  }
+
+  const folders: string[] = []
+
+  for (const name of keys) {
+    const office = name.startsWith('crew:') ? await lookupCrew(sys, name.slice('crew:'.length)) : undefined
+
+    if (office !== undefined) folders.push(office)
+  }
+
+  return folders
+}
+
+export async function lookupCrew(sys: Sys, product: string): Promise<string | undefined> {
+  return str((await stored(sys, `crew:${product}`))?.office)
+}
+
+/**
+ * PROTOCOL 1 One office: another office's beat counts while it is younger than this. Three times the slowest tick: an
+ * office with nothing to do looks at its files every 15 s.
+ */
+const BEAT_FRESH_MS = 45_000
+/**
+ * An office writes its own beat at most this often. The store is a file, a tick comes every 2 s while the team works,
+ * and a terminal left open overnight should not write that file 40,000 times.
+ */
+const BEAT_EVERY_MS = 10_000
+
+/**
+ * The office heartbeat (PROTOCOL 1 One office per office folder), store key `office:<office>` → `{ nonce, beat }`.
+ * `mine` when the key is absent, stale (its beat is 45 s old or more) or holds this nonce — and then `{ nonce, beat:
+ * now }` is written, unless this nonce's own beat is younger than 10 s; `other` when another nonce holds it with a
+ * fresh beat, and nothing is written.
+ *
+ * The key is spelled with `key(office)`, so two spellings of one folder share it. A beat from the future counts as
+ * stale once it is 45 s off, so a clock that was set back cannot keep a dead office alive. The store has no
+ * compare-and-set: of two sessions that start in the same moment both may answer `mine` once; the next beat of the
+ * one that wrote first reads the other's nonce and answers `other`. A store that cannot be read or written is
+ * logged and answers `mine`: the guard is against a second terminal, and failing it must not stop the only office.
+ */
+export async function beat(sys: Sys, office: string, nonce: string, now: number): Promise<'mine' | 'other'> {
+  const name = `office:${key(office)}`
+  const held = await stored(sys, name)
+  const holder = str(held?.nonce)
+  const last = num(held?.beat)
+
+  if (holder !== undefined && holder !== nonce && last !== undefined && Math.abs(now - last) < BEAT_FRESH_MS) return 'other'
+  // Its own beat is young enough to hold the folder until the next tick: nothing to write.
+  if (holder === nonce && last !== undefined && now >= last && now - last < BEAT_EVERY_MS) return 'mine'
+
+  try {
+    await sys.storeSet(name, { nonce, beat: now })
+  } catch (error) {
+    sys.log(`store write of ${name} failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+
+  return 'mine'
+}
+
+/**
+ * Whether an office runs this folder now, whichever process it is in: its beat is younger than 45 s. A member's own
+ * window asks (it draws `office closed`, and takes no run for going on, when none does). One store read; never rejects.
+ */
+export async function officeAlive(sys: Sys, office: string, now: number): Promise<boolean> {
+  const last = num((await stored(sys, `office:${key(office)}`))?.beat)
+
+  return last !== undefined && Math.abs(now - last) < BEAT_FRESH_MS
+}
+
+/**
+ * Whether an office other than this process's own holds the folder right now: a look at the beat that writes nothing
+ * (a session that only asks must not take the folder from anybody). A store that cannot be read answers false.
+ */
+export async function held(sys: Sys, office: string, nonce: string, now: number): Promise<boolean> {
+  const found = await stored(sys, `office:${key(office)}`)
+  const holder = str(found?.nonce)
+  const last = num(found?.beat)
+
+  return holder !== undefined && holder !== nonce && last !== undefined && Math.abs(now - last) < BEAT_FRESH_MS
+}
+
+/**
+ * The office of this nonce stops by itself (its session ends): its beat is made stale, so the next office on the
+ * folder need not wait 45 s. Another nonce's beat is left alone. Never rejects.
+ */
+export async function unbeat(sys: Sys, office: string, nonce: string): Promise<void> {
+  const name = `office:${key(office)}`
+
+  try {
+    if (str((await stored(sys, name))?.nonce) === nonce) await sys.storeSet(name, { nonce, beat: 0 })
+  } catch (error) {
+    sys.log(`store write of ${name} failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}

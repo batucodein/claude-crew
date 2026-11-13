@@ -1,0 +1,6 @@
+{
+  "name": "claude-crew",
+  "description": "Crew: run a product as a team of Claude Code sessions",
+  "owner": { "name": "Batuhan" },
+  "plugins": [{ "name": "crew", "source": "./" }]
+}
