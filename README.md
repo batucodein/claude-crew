@@ -53,10 +53,11 @@ Windows, on `PATH`).
 /plugin install crew --marketplace batucodein/claude-crew
 ```
 
-Claude Code asks whether to add the marketplace and for which scope to install: take the user scope, and `/crew` is
-in every session. From a shell it is the same line with `claude` in front:
-`claude plugin install crew --marketplace batucodein/claude-crew`. A session that is not on a team is left alone: a
-few environment reads and one store read at its start, and the one command.
+Claude Code asks `Add marketplace?` (press `y`), then shows the plugin and where to install it: take `Install for
+you (user scope)`, and `/crew` is in every session. From a shell the same line with `claude` in front asks nothing:
+`claude plugin install crew --marketplace batucodein/claude-crew` adds the marketplace and installs at the user
+scope. A session that is not on a team is left alone: a few environment reads and one store read at its start, and
+the one command.
 
 **From a folder**, for one session, without installing anything. Most of Crew's real runs were made this way:
 
