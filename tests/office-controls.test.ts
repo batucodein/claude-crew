@@ -377,7 +377,8 @@ describe('clear (E12): Office.clear', () => {
 
     expect(starts(sim, 'orders')).toEqual(['--resume', '--resume', '--session-id'])
     expect(sim.sys.spawned.filter(req => req.env.CREW_SEAT === 'orders').at(-1)?.argv).toContain(sim.member('orders').sessionId)
-    expect(first).toStartWith('[crew] your earlier conversation is gone; re-read .crew/SERVICE.md. Your open orders:\n\n')
+    // G10: what the cleared conversation left stands before the head and its open orders.
+    expect(first).toStartWith('[crew] left by your last conversation (2026-11-10)\n  task     W-1 Build the checkout endpoint.\n  last     ok\n  changed  0 files · main · fef4adb\n\n[crew] your earlier conversation is gone; re-read .crew/SERVICE.md. Your open orders:\n\n')
     expect(first).toContain('\n\n#m1 order from manager · W-1\n  Build the checkout endpoint.\n--- file work/W-1/contracts/orders.md\n  POST /orders returns 201 with the order id.\n\n')
     expect(first).toContain('\n\n#pa1 ask from payments — answer with send kind=reply re=pa1\n  Which currency do you price in?\n\n[crew] 1 message\n\n')
     expect(first).toContain('\n\n[crew] directory\n')

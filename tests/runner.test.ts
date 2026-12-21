@@ -74,8 +74,10 @@ const RESULT = lineWhere(TOOLS_RUN, event => event.type === 'result')
 const FIRST_CONTEXT = 2 + 7717 + 8109 + 4
 const LAST_CONTEXT = 2 + 16_238 + 71 + 4
 
-/** How the recorded member run ended. */
-const LOADED_END = { ok: true, text: 'ok', costUsd: 0.00244633, tokensIn: 8 + 8592 + 55_863, tokensOut: 337, contextTokens: LAST_CONTEXT, denials: [], modLoaded: true, sessionUsd: 0.00244633, model: 'claude-haiku-5-5', contextWindow: 1_000_000, firstContext: FIRST_CONTEXT }
+const NOON = Date.UTC(2026, 10, 10, 12, 0, 0)
+
+/** How the recorded member run ended. Its own conversation wrote 8,592 tokens to the cache, all for an hour; its last answer came at the machine's noon. */
+const LOADED_END = { ok: true, text: 'ok', costUsd: 0.00244633, tokensIn: 8 + 8592 + 55_863, tokensOut: 337, contextTokens: LAST_CONTEXT, denials: [], modLoaded: true, sessionUsd: 0.00244633, model: 'claude-haiku-5-5', contextWindow: 1_000_000, cacheWrite: { short: 0, long: 8592 }, firstContext: FIRST_CONTEXT, answeredAt: NOON }
 
 /** What the observers of the recorded run are told, in order. */
 const LOADED_SEEN = ['Bash echo crew-stream-fixture', '(tool result)', 'Read does-not-exist.txt', '(tool result)', 'ping', '(tool result)', 'thinking']
@@ -84,7 +86,6 @@ const LOADED_SEEN = ['Bash echo crew-stream-fixture', '(tool result)', 'Read doe
 // The run under test
 // ---------------------------------------------------------------------------------------------------------------
 
-const NOON = Date.UTC(2026, 10, 10, 12, 0, 0)
 const ARGV = ['/Users/b/.local/bin/claude', '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--resume', '5e551000-0000-4000-8000-000000000001', '-n', 'shop-orders']
 const ENV = { CREW_SEAT: 'orders', CREW_OFFICE: '/Users/b/crew/shop', CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '1000' }
 const INPUT = stdinLine('[crew] 1 message\n\n#m1 order from manager · W-1\n  Build the checkout endpoint.')
@@ -437,8 +438,11 @@ describe('startRun: reading the stream (PROTOCOL 5: a tool result in a run’s s
       sessionUsd: 0.00302471,
       model: 'claude-haiku-5-5',
       contextWindow: 1_000_000,
+      // A compaction's result names no cache write of the conversation's own, and its stream shows no answer.
+      cacheWrite: { short: 0, long: 0 },
       compacted: { pre: 16_315, post: 557 },
       firstContext: 0,
+      answeredAt: 0,
     })
     expect(compacted.seen).toEqual(['compacting'])
 
@@ -588,7 +592,7 @@ describe('startRun: the mod (PROTOCOL 6 Failures: the mod not in `system/init.pl
 
     const end = await ended(handle)
 
-    expect(end).toEqual({ ok: false, text: '', error: 'no mod', costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, denials: [], modLoaded: false, sessionUsd: 0, model: 'claude-haiku-5-5', contextWindow: 0, firstContext: 0 })
+    expect(end).toEqual({ ok: false, text: '', error: 'no mod', costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, denials: [], modLoaded: false, sessionUsd: 0, model: 'claude-haiku-5-5', contextWindow: 0, cacheWrite: { short: 0, long: 0 }, firstContext: 0, answeredAt: 0 })
     // Nothing changes until the boss acts.
     expect(failureMove(end)).toBe('hold')
   })
@@ -659,7 +663,7 @@ describe('startRun: stop (PROTOCOL 6: a run with no result after runTimeoutMs is
     const end = await ended(handle)
 
     expect(kid.stopped()).toBe(true)
-    expect(end).toEqual({ ok: false, text: '', error: 'timeout', costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: FIRST_CONTEXT, denials: [], modLoaded: true, sessionUsd: 0, model: 'claude-haiku-5-5', contextWindow: 0, firstContext: FIRST_CONTEXT })
+    expect(end).toEqual({ ok: false, text: '', error: 'timeout', costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: FIRST_CONTEXT, denials: [], modLoaded: true, sessionUsd: 0, model: 'claude-haiku-5-5', contextWindow: 0, cacheWrite: { short: 0, long: 0 }, firstContext: FIRST_CONTEXT, answeredAt: NOON })
     expect(failureMove(end)).toBe('retry')
   })
 
@@ -681,7 +685,7 @@ describe('startRun: stop (PROTOCOL 6: a run with no result after runTimeoutMs is
 
     handle.stop('stopped')
 
-    expect(await ended(handle)).toEqual({ ok: false, text: '', error: 'stopped', costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, denials: [], modLoaded: false, sessionUsd: 0, model: '', contextWindow: 0, firstContext: 0 })
+    expect(await ended(handle)).toEqual({ ok: false, text: '', error: 'stopped', costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, denials: [], modLoaded: false, sessionUsd: 0, model: '', contextWindow: 0, cacheWrite: { short: 0, long: 0 }, firstContext: 0, answeredAt: 0 })
     expect(kid.stopped()).toBe(true)
   })
 
@@ -737,7 +741,9 @@ describe('startRun: a run that failed (PROTOCOL 6 Failures)', () => {
       sessionUsd: 0,
       model: '',
       contextWindow: 0,
+      cacheWrite: { short: 0, long: 0 },
       firstContext: 0,
+      answeredAt: 0,
     })
     expect(failureMove(end)).toBe('hold')
   })
@@ -952,7 +958,8 @@ describe('startRun: done never rejects', () => {
       },
     })
 
-    expect(await ended(run.handle)).toEqual(LOADED_END)
+    // The third run on this machine: the two before it each waited out their 2 s on its clock.
+    expect(await ended(run.handle)).toEqual({ ...LOADED_END, answeredAt: NOON + 4000 })
     expect(run.seen).toEqual(LOADED_SEEN)
     expect(sys.logs.filter(text => text.includes('no look'))).toEqual(['run observer failed: Error: no look'])
   })
@@ -971,5 +978,87 @@ describe('startRun: done never rejects', () => {
 
     expect(await ended(handle)).toEqual(LOADED_END)
     expect(kid.stopped()).toBe(true)
+  })
+})
+
+describe('startRun: when the run’s own model last answered (G1)', () => {
+  const MINUTE = 60_000
+  /** A line of the recorded run's subagent would be: the Bash call, as a subagent writes one. */
+  const SUB_CALL = edited(BASH_CALL, event => void (event.parent_tool_use_id = 'toolu_01AAAAAAAAAAAAAAAAAAAA04'))
+  const TOOL_RESULT = lineWhere(TOOLS_RUN, event => event.type === 'user')
+
+  test('answeredAt is the arrival of the last answer, not the end of the run: a run that hangs in a command for 45 minutes and is ended at the time limit', async () => {
+    const sys = fakeSys({ now: NOON })
+    const { handle, seen, kid } = await drive(sys)
+
+    kid.write(stdout(LOADED_RUN.slice(0, 6)))
+    await until(() => seen.length === 1, 'the child is at work')
+    await turns()
+
+    // The command the model started never comes back; the office ends the run at its time limit.
+    sys.clock.now = NOON + 45 * MINUTE
+    handle.stop('timeout')
+
+    expect(await ended(handle)).toMatchObject({ ok: false, error: 'timeout', answeredAt: NOON })
+  })
+
+  test('each answer of the run’s own model moves it; a tool result, a subagent’s line and the result itself do not', async () => {
+    const sys = fakeSys({ now: NOON })
+    const { handle, seen, kid } = await drive(sys)
+
+    kid.write(stdout(LOADED_RUN.slice(0, 6)))
+    await until(() => seen.length === 1, 'the first answer')
+    await turns()
+
+    sys.clock.now = NOON + 10_000
+    kid.write(stdout([TOOL_RESULT, SUB_CALL]))
+    await turns()
+
+    sys.clock.now = NOON + 20_000
+    kid.write(stdout([TEXT_MESSAGE]))
+    await turns()
+
+    sys.clock.now = NOON + 30_000
+    kid.write(stdout([RESULT]))
+    kid.exit(0)
+
+    expect(await ended(handle)).toMatchObject({ ok: true, answeredAt: NOON + 20_000 })
+  })
+
+  test('a run whose model never answered has none: a conversation that is gone, a compaction', async () => {
+    const gone = fakeSys({ now: NOON })
+
+    plays(gone, stdout(NO_CONVERSATION_RUN), 1, { stderr: NO_CONVERSATION_STDERR })
+    expect((await ended(start(gone).handle)).answeredAt).toBe(0)
+
+    const compaction = fakeSys({ now: NOON })
+
+    plays(compaction, stdout(withSend(COMPACT_RUN)))
+    expect((await ended(start(compaction).handle)).answeredAt).toBe(0)
+  })
+
+  test('a clock that does not answer leaves the stamp of the answer before it, and the run is read to its end', async () => {
+    const fake = fakeSys({ now: NOON })
+    let asked = 0
+    const sys = {
+      ...fake,
+      // The first reading answers; every later one fails.
+      now: async (): Promise<number> => {
+        asked += 1
+
+        if (asked > 1) throw new Error('the clock is gone')
+
+        return fake.clock.now
+      },
+    }
+
+    plays(fake, stdout(LOADED_RUN))
+
+    const run = start(sys)
+
+    expect(await ended(run.handle)).toEqual(LOADED_END)
+    expect(run.seen).toEqual(LOADED_SEEN)
+    // One reading for each of the five lines of the run's own model.
+    expect(asked).toBe(5)
   })
 })

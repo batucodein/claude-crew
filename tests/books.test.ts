@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { DUST, contextBase, contextPercent, monthTotals, periodOf, spendText, tokenCount, unseenOf } from '../src/core/books'
+import { DUST, WARM_MS, WARM_SHORT_MS, contextBase, contextPercent, lastOf, monthTotals, nextPromptUsd, periodOf, spendText, taskOf, tokenCount, unseenOf, warmthOf } from '../src/core/books'
+import { LIMIT_CUT, NESTED_SESSION } from '../src/core/frames'
 import type { SpendKind, SpendLine } from '../src/core/types'
 
 // The books in figures: how full a conversation is, what a running total says was spent, what the spend log says a
@@ -171,5 +172,155 @@ describe('the spend log in figures', () => {
   test('a period with nothing on record says so in one line', () => {
     expect(spendText('2026-11', [])).toBe('spend 2026-11 · nothing recorded')
     expect(spendText('all', [])).toBe('spend all · nothing recorded')
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// Warm or cold (G2), the price of a cold seat's next prompt (G4), what a seat last did (G6)
+// ---------------------------------------------------------------------------------------------------------------
+
+const MINUTE = 60_000
+const KEY = 'sonnet|medium|Bash,Read||'
+
+/** What the books hold of a seat's last request: made `ago` before noon, by a run started with `KEY`. */
+const asked = (ago: number, more: { cacheShort?: boolean; launchKey?: string } = {}): { lastRequestAt: number; cacheShort: boolean; launchKey: string } => ({ lastRequestAt: NOON - ago, cacheShort: false, launchKey: KEY, ...more })
+
+describe('warm or cold (G2)', () => {
+  test('the 55 minutes are the figure the office holds the team’s shared start to, and a five-minute entry is given four', () => {
+    expect(WARM_MS).toBe(55 * MINUTE)
+    expect(WARM_SHORT_MS).toBe(4 * MINUTE)
+  })
+
+  test('a seat is warm while its last request is younger than 55 minutes, and cold from then on; the age is that of the request', () => {
+    expect(warmthOf(asked(0), NOON, { key: KEY })).toEqual({ word: 'warm', ageMs: 0 })
+    expect(warmthOf(asked(12 * MINUTE), NOON, { key: KEY })).toEqual({ word: 'warm', ageMs: 12 * MINUTE })
+    expect(warmthOf(asked(55 * MINUTE - 1), NOON, { key: KEY })).toEqual({ word: 'warm', ageMs: 55 * MINUTE - 1 })
+    expect(warmthOf(asked(55 * MINUTE), NOON, { key: KEY })).toEqual({ word: 'cold', ageMs: 55 * MINUTE })
+    expect(warmthOf(asked(3 * 60 * MINUTE), NOON, { key: KEY })).toEqual({ word: 'cold', ageMs: 3 * 60 * MINUTE })
+  })
+
+  test('a seat whose last run wrote five-minute entries is warm for 4 minutes only', () => {
+    expect(warmthOf(asked(4 * MINUTE - 1, { cacheShort: true }), NOON, { key: KEY })).toEqual({ word: 'warm', ageMs: 4 * MINUTE - 1 })
+    expect(warmthOf(asked(4 * MINUTE, { cacheShort: true }), NOON, { key: KEY })).toEqual({ word: 'cold', ageMs: 4 * MINUTE })
+    expect(warmthOf(asked(12 * MINUTE, { cacheShort: true }), NOON, { key: KEY })?.word).toBe('cold')
+  })
+
+  test('a seat whose base is another one than the base of its last run is cold whatever the clock says; books that name no base of a last run make no seat cold', () => {
+    expect(warmthOf({ ...asked(MINUTE), launchBase: 'main' }, NOON, { key: KEY, base: 'main' })).toEqual({ word: 'warm', ageMs: MINUTE })
+    expect(warmthOf({ ...asked(MINUTE), launchBase: 'main' }, NOON, { key: KEY, base: 'release/2.5' })).toEqual({ word: 'cold', ageMs: MINUTE })
+    // Hired on no branch, and given a base later.
+    expect(warmthOf({ ...asked(MINUTE), launchBase: '' }, NOON, { key: KEY, base: 'main' })?.word).toBe('cold')
+    // The books of a build that kept no base: the upgrade alone turns nobody cold.
+    expect(warmthOf(asked(MINUTE), NOON, { key: KEY, base: 'release/2.5' })).toEqual({ word: 'warm', ageMs: MINUTE })
+    // A seat without a copy has no base to hold against anything.
+    expect(warmthOf({ ...asked(MINUTE), launchBase: 'main' }, NOON, { key: KEY })?.word).toBe('warm')
+    // The price of a cold seat's next prompt does not leave with the base: the model that will answer is the same.
+    expect(nextPromptUsd({ contextTokens: 90_000, model: 'claude-fable-5-2', cacheShort: false, launchKey: KEY }, { word: 'cold', ageMs: MINUTE }, { key: KEY })).toBe(1.44)
+  })
+
+  test('a seat whose settings no longer give the key of its last run is cold whatever the clock says', () => {
+    expect(warmthOf(asked(MINUTE), NOON, { key: 'opus|medium|Bash,Read||' })).toEqual({ word: 'cold', ageMs: MINUTE })
+    expect(warmthOf(asked(MINUTE, { launchKey: '' }), NOON, { key: KEY })?.word).toBe('cold')
+    // The manager has no settings here: no key is given, and only the clock decides.
+    expect(warmthOf(asked(MINUTE, { launchKey: '' }), NOON)).toEqual({ word: 'warm', ageMs: MINUTE })
+  })
+
+  test('a seat that made no request in its present conversation has no word', () => {
+    expect(warmthOf(undefined, NOON, { key: KEY })).toBeUndefined()
+    expect(warmthOf({ lastRequestAt: 0, cacheShort: false, launchKey: '' }, NOON, { key: KEY })).toBeUndefined()
+    expect(warmthOf({ lastRequestAt: 0, cacheShort: true, launchKey: KEY }, NOON)).toBeUndefined()
+  })
+
+  test('a seat whose run is in progress is warm, whatever the books say of its last request', () => {
+    expect(warmthOf(undefined, NOON, { running: true })).toEqual({ word: 'warm', ageMs: 0 })
+    expect(warmthOf(asked(3 * 60 * MINUTE), NOON, { key: KEY, running: true })).toEqual({ word: 'warm', ageMs: 0 })
+    expect(warmthOf(asked(MINUTE), NOON, { key: 'another', running: true })).toEqual({ word: 'warm', ageMs: 0 })
+  })
+
+  test('a clock that was set back makes no request one of the future', () => {
+    expect(warmthOf(asked(-5 * MINUTE), NOON, { key: KEY })).toEqual({ word: 'warm', ageMs: 0 })
+  })
+
+  test('the stats are not changed', () => {
+    const stats = frozen(asked(12 * MINUTE))
+
+    expect(warmthOf(stats, NOON, frozen({ key: KEY }))?.word).toBe('warm')
+  })
+})
+
+describe('what the next prompt of a cold seat costs (G4)', () => {
+  const COLD = { word: 'cold', ageMs: 2 * 60 * MINUTE } as const
+  const WARM = { word: 'warm', ageMs: 12 * MINUTE } as const
+  const seat = (more: Partial<{ contextTokens: number; model: string; cacheShort: boolean; launchKey: string }> = {}): { contextTokens: number; model: string; cacheShort: boolean; launchKey: string } => ({ contextTokens: 230_000, model: 'claude-fable-5-2', cacheShort: false, launchKey: KEY, ...more })
+
+  test('its conversation at the price of writing it to the cache for the model that last ran: 230,000 tokens on Fable are $3.68', () => {
+    expect(micro(nextPromptUsd(seat(), COLD, { key: KEY }) ?? 0)).toBe(3_680_000)
+    expect(micro(nextPromptUsd(seat({ contextTokens: 90_000, model: 'claude-haiku-5-5-20261001' }), COLD, { key: KEY }) ?? 0)).toBe(18_000)
+    // The manager: no key to compare.
+    expect(micro(nextPromptUsd(seat({ contextTokens: 100_000, launchKey: '' }), COLD) ?? 0)).toBe(1_600_000)
+  })
+
+  test('only a cold seat has a price: a warm one and one with no word have none', () => {
+    expect(nextPromptUsd(seat(), WARM, { key: KEY })).toBeUndefined()
+    expect(nextPromptUsd(seat(), undefined, { key: KEY })).toBeUndefined()
+    expect(nextPromptUsd(undefined, COLD, { key: KEY })).toBeUndefined()
+  })
+
+  test('a seat whose model has no price shows none, until the boss enters one in crew.json', () => {
+    const own = { 'claude-sonnet-5': { input: 3, cacheWrite: 6, cacheRead: 0.3, output: 15 } }
+
+    expect(nextPromptUsd(seat({ model: 'claude-sonnet-5' }), COLD, { key: KEY })).toBeUndefined()
+    expect(nextPromptUsd(seat({ model: '' }), COLD, { key: KEY })).toBeUndefined()
+    expect(micro(nextPromptUsd(seat({ model: 'claude-sonnet-5', contextTokens: 50_000 }), COLD, { key: KEY, own }) ?? 0)).toBe(300_000)
+    // His own figure for a model the table knows wins.
+    expect(micro(nextPromptUsd(seat({ contextTokens: 50_000 }), COLD, { key: KEY, own: { 'claude-fable-5-2': { input: 1, cacheWrite: 2, cacheRead: 0.1, output: 5 } } }) ?? 0)).toBe(100_000)
+  })
+
+  test('no price when the seat’s settings changed since its last run: the model that will answer has not run yet', () => {
+    expect(nextPromptUsd(seat(), COLD, { key: 'haiku|medium|Bash,Read||' })).toBeUndefined()
+  })
+
+  test('no price for a seat whose entries live five minutes: that rate is not in the table', () => {
+    expect(nextPromptUsd(seat({ cacheShort: true }), COLD, { key: KEY })).toBeUndefined()
+  })
+
+  test('no price while the books hold no size of the conversation', () => {
+    expect(nextPromptUsd(seat({ contextTokens: 0 }), COLD, { key: KEY })).toBeUndefined()
+  })
+})
+
+describe('what a seat last did, in two lines (G6)', () => {
+  test('task: the work id and the first line of the order, cut to 80 characters; nothing without an order', () => {
+    expect(taskOf({ work: 'W-3', text: 'Add discount codes to checkout\n\nThe codes are in the catalog service.' })).toBe('W-3 Add discount codes to checkout')
+    expect(taskOf({ work: 'W-3', text: '\n\n  Add discount codes  \n' })).toBe('W-3 Add discount codes')
+    expect(taskOf({ work: 'W-3', text: 'x'.repeat(200) })).toBe(`W-3 ${'x'.repeat(78)} …`)
+    expect(taskOf({ work: 'W-3', text: '' })).toBe('W-3')
+    expect(taskOf({ text: 'An order outside any work' })).toBe('An order outside any work')
+    expect(taskOf(undefined)).toBe('')
+  })
+
+  test('task: the onboarding order is the office’s own text, so its task is the work id alone', () => {
+    expect(taskOf({ work: 'onboard', text: 'Read your repo, write your service document, save your card.' })).toBe('onboard')
+  })
+
+  test('last: the first line of the run’s last report, cut to 120 characters', () => {
+    expect(lastOf('Discount codes are validated in checkout.ts; tests pass\n\nDetails follow.', 'done')).toBe('Discount codes are validated in checkout.ts; tests pass')
+    expect(lastOf('y'.repeat(300), 'done')).toBe(`${'y'.repeat(118)} …`)
+  })
+
+  test('last: without a report, the first line of the run’s final text', () => {
+    expect(lastOf(undefined, 'I asked payments which queue to use.\nWaiting for the answer.')).toBe('I asked payments which queue to use.')
+    expect(lastOf('   ', 'Nothing to do.')).toBe('Nothing to do.')
+  })
+
+  test('last: never one of the mod’s own texts (the closing word, the line of a cut turn, the line of a nested session)', () => {
+    expect(lastOf(undefined, 'done')).toBe('')
+    expect(lastOf(undefined, ' Done.\n')).toBe('')
+    expect(lastOf(undefined, 'DONE')).toBe('')
+    expect(lastOf(undefined, LIMIT_CUT)).toBe('')
+    expect(lastOf(undefined, NESTED_SESSION)).toBe('')
+    expect(lastOf(undefined, '')).toBe('')
+    // A sentence of the model's own that begins with the word is its own.
+    expect(lastOf(undefined, 'Done with the refund path; the tests pass.')).toBe('Done with the refund path; the tests pass.')
   })
 })

@@ -16,6 +16,7 @@ import {
   isOpenWork,
   isSeat,
   launchArgv,
+  launchKey,
   nameFromPath,
   newCrew,
   normalizeCrew,
@@ -1798,4 +1799,81 @@ test('names: the words no product can be named are still read: the file names a 
   expect(normalizeCrew({ v: 1, product: '' })).toBeUndefined()
   expect(normalizeCrew({ v: 1, product: ' \n ' })).toBeUndefined()
   expect(normalizeCrew({ v: 1, product: ['shop'] })).toBeUndefined()
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// The settings a seat's cache depends on (G1), and the boss's own prices (G4)
+// ---------------------------------------------------------------------------------------------------------------
+
+test('launchKey: the same settings give the same key, and a change of the model, the effort, the tools, MCP or the user settings gives another', () => {
+  const base = launchKey(SERVICE_DEFAULTS)
+
+  expect(base).toBe(`sonnet|medium|${LEAN_TOOLS}||`)
+  expect(launchKey({ ...SERVICE_DEFAULTS })).toBe(base)
+  expect(launchKey(CUSTOM_DEFAULTS)).toBe('sonnet|medium||mcp|user')
+
+  const changed = [launchKey({ ...SERVICE_DEFAULTS, model: 'opus' }), launchKey({ ...SERVICE_DEFAULTS, effort: 'high' }), launchKey({ ...SERVICE_DEFAULTS, tools: 'Bash,Read' }), launchKey({ ...SERVICE_DEFAULTS, mcp: true }), launchKey({ ...SERVICE_DEFAULTS, userSettings: true })]
+
+  expect(new Set([base, ...changed]).size).toBe(6)
+  // A key is never the empty text the books keep for a seat that has not run.
+  expect(launchKey({ ...SERVICE_DEFAULTS, model: null, effort: null, tools: null })).toBe('||||')
+})
+
+test('launchKey: what does not reach the start of a request does not move the key (the limit, when it is compacted, push, the permission mode)', () => {
+  const base = launchKey(SERVICE_DEFAULTS)
+
+  expect(launchKey({ ...SERVICE_DEFAULTS, limit: 5, compactAt: 40, push: true, autocompact: '100k', permissionMode: 'acceptEdits' })).toBe(base)
+  // A value the argv leaves out is the same as none.
+  expect(launchKey({ ...SERVICE_DEFAULTS, model: '  ' })).toBe(launchKey({ ...SERVICE_DEFAULTS, model: null }))
+})
+
+test('launchKey: it follows the member’s effective settings, its own over the defaults of its kind', () => {
+  const made = addMember(crewOf(), { name: 'orders', kind: 'service', root: '/code/orders', office: OFFICE, protect: [PLUGIN], home: HOME, sessionId: SID_ORDERS, now: 2000 })
+
+  if ('error' in made) throw new Error(made.error)
+
+  const set = setMember(made.crew, 'orders', { model: 'haiku' })
+
+  if ('error' in set) throw new Error(set.error)
+
+  const orders = findMember(set, 'orders')
+
+  if (orders === undefined) throw new Error('no member')
+
+  expect(launchKey(effective(made.crew, made.member))).toBe(`sonnet|medium|${LEAN_TOOLS}||`)
+  expect(launchKey(effective(set, orders))).toBe(`haiku|medium|${LEAN_TOOLS}||`)
+})
+
+test('crew.json `prices`: a map of model id to four rates is kept through a read; a crew without one has none', () => {
+  const prices = { 'claude-sonnet-5': { input: 3, cacheWrite: 6, cacheRead: 0.3, output: 15 }, 'my-own-model': { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 } }
+  const read = normalizeCrew({ ...JSON.parse(JSON.stringify(newCrew('shop', 'm', 1))), prices })
+
+  expect(read?.prices).toEqual(prices)
+  // Read again, as the office does after it wrote the file back.
+  expect(normalizeCrew(JSON.parse(JSON.stringify(read)))).toEqual(read)
+  expect(normalizeCrew(JSON.parse(JSON.stringify(newCrew('shop', 'm', 1)))) !== undefined && 'prices' in (normalizeCrew(JSON.parse(JSON.stringify(newCrew('shop', 'm', 1)))) ?? {})).toBe(false)
+})
+
+test('crew.json `prices`: an entry counts only whole; one that lacks a rate, or names one below zero or one that is no number, is left out', () => {
+  const whole = { input: 3, cacheWrite: 6, cacheRead: 0.3, output: 15 }
+  const read = normalizeCrew({
+    v: 1,
+    product: 'shop',
+    prices: {
+      ' claude-sonnet-5 ': { ...whole, note: 'list price' },
+      'no-write': { input: 3, cacheRead: 0.3, output: 15 },
+      negative: { ...whole, cacheRead: -1 },
+      text: { ...whole, output: '15' },
+      infinite: { ...whole, input: Number.POSITIVE_INFINITY },
+      list: [3, 6, 0.3, 15],
+      '': whole,
+      constructor: whole,
+    },
+  })
+
+  // The name is trimmed, what is no rate is dropped, and a name every object answers to is a key like any other.
+  expect(read?.prices).toEqual({ 'claude-sonnet-5': whole, constructor: whole })
+  expect(Object.hasOwn(read?.prices ?? {}, 'constructor')).toBe(true)
+
+  for (const prices of [undefined, null, 'none', 7, [], {}, { broken: {} }]) expect('prices' in (normalizeCrew({ v: 1, product: 'shop', prices }) ?? {}), JSON.stringify(prices)).toBe(false)
 })

@@ -907,7 +907,8 @@ describe('failed runs (PROTOCOL 6 Failures)', () => {
 
     expect(starts(sim, 'orders')).toEqual(['--resume', '--resume', '--session-id'])
     expect(sim.trace).toContain('refused orders: no conversation')
-    expect(again).toStartWith('[crew] your earlier conversation is gone; re-read .crew/SERVICE.md')
+    // G10: what the lost conversation left stands before the head and its open orders.
+    expect(again).toStartWith('[crew] left by your last conversation (2026-11-10)\n  task     W-1 Build the checkout endpoint.\n  last     The endpoint is in; the webhook is not.\n  changed  0 files · main · fef4adb\n\n[crew] your earlier conversation is gone; re-read .crew/SERVICE.md')
     expect(again).toContain('\n\n#m1 order from manager · W-1\n  Build the checkout endpoint.\n--- file work/W-1/contracts/orders.md\n  POST /orders returns 201 with the order id.\n--- card payments\n  payments — (no card yet)\n\n')
     expect(again).toContain('\n\n[crew] 1 message\n\n#pa1 ask from payments — answer with send kind=reply re=pa1\n  Which currency do you price in?\n\n')
     expect(again).toEndWith('  orders — (no card yet)\n  payments — (no card yet)\n  manager — plans and coordinates')

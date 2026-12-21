@@ -1,12 +1,17 @@
 // What the boss sees: the office's state as rows for the pane, the `status` tool and the status line (PROTOCOL 10).
 // Pure: a state in, plain data and text out. Labels, actions, numbers; nothing explains itself.
 
-import { atLimit, contextPercent, limitNote } from './books'
-import { budgetOf, effective, findMember, limitOf } from './config'
+import { atLimit, contextBase, contextPercent, limitNote, nextPromptUsd, warmthOf } from './books'
+import { behindRow } from './behind'
+import type { BehindFacts } from './behind'
+import { budgetOf, effective, findMember, launchKey, limitOf } from './config'
+import { coreBaseRow, coreCase, coreRow } from './coresync'
+import { commandLine, hooksOf, secondsOf, whomText } from './harness'
+import type { Harness } from './harness'
 import { live, openFrom, openTo, statsOf } from './ledger'
 import { age, firstLine, usd } from './text'
 import { MANAGER, ONBOARD } from './types'
-import type { CrewFile, HostFile, OpenItem, Phase, PlanInput, SeatRow, View, WorkRow } from './types'
+import type { CrewFile, HookRow, HostFile, InstructionRow, OpenItem, Phase, PlanInput, Price, SeatRow, SeatStats, View, WorkRow } from './types'
 
 /** How many mail lines a view carries (types/index.d.ts). */
 const MAIL_LINES = 40
@@ -125,6 +130,35 @@ function actionOf(input: PlanInput, seat: string): SeatRow['action'] {
   return atLimit(crew, host, seat) ? '' : 'pause'
 }
 
+/**
+ * A seat's word about the provider's cache and what goes with it (G2, G4). `key`: `launchKey` of the settings it has
+ * now (none for the manager); `base`: the base it has now (a member in a copy); `running`: a run or a turn of it is in progress; `own`: the boss's prices.
+ *
+ * The age is in whole minutes, and only a warm seat at rest has one: the view is stored whenever it changes, and a
+ * figure that moved with every look would store it with every look.
+ */
+function cacheOf(
+  stats: Pick<SeatStats, 'lastRequestAt' | 'cacheShort' | 'launchKey' | 'launchBase' | 'contextTokens' | 'model'> | undefined,
+  now: number,
+  seat: { key?: string; base?: string; running: boolean; own?: Readonly<Record<string, Price>> },
+): Pick<SeatRow, 'warmth' | 'warmMin' | 'nextUsd'> {
+  const warmth = warmthOf(stats, now, seat)
+
+  return {
+    warmth: warmth?.word ?? '',
+    warmMin: warmth?.word === 'warm' && !seat.running ? Math.floor(warmth.ageMs / 60_000) : null,
+    nextUsd: nextPromptUsd(stats, warmth, seat) ?? null,
+  }
+}
+
+function headOf(head: { branch: string; commit: string } | undefined): SeatRow['head'] {
+  return head === undefined ? null : { branch: head.branch, commit: head.commit }
+}
+
+function behindOf(facts: BehindFacts | undefined, now: number): SeatRow['behind'] {
+  return facts === undefined ? null : behindRow(facts, now)
+}
+
 function seatRow(input: PlanInput, seat: string, office: string): SeatRow {
   const { crew, host, runtime } = input
   const ledger = host.ledger
@@ -133,6 +167,17 @@ function seatRow(input: PlanInput, seat: string, office: string): SeatRow {
   const stats = host.seats[seat]
   const owed = openTo(ledger, seat)
   const works = [...new Set(owed.flatMap(item => (item.kind === 'order' && item.work !== undefined ? [item.work] : [])))]
+  // The manager's seat keeps no record: its work is the boss's own conversation.
+  const record = member === undefined ? undefined : stats?.record
+  // A compaction in progress is a run too. The manager has no settings here, so no key: only the clock makes it cold.
+  const cache = cacheOf(stats, input.now, {
+    ...(settings === undefined ? {} : { key: launchKey(settings) }),
+    ...(member?.worktree === undefined ? {} : { base: member.base ?? '' }),
+    running: member === undefined ? runtime.managerBusy : runtime.running[seat] !== undefined,
+    ...(crew.prices === undefined ? {} : { own: crew.prices }),
+  })
+  // Its core (step 7, part B), from the books and from what the caller's last look knew.
+  const core = member === undefined ? undefined : coreCase(input, member, cache.nextUsd)
 
   return {
     name: seat,
@@ -151,6 +196,21 @@ function seatRow(input: PlanInput, seat: string, office: string): SeatRow {
     contextTokens: stats?.contextTokens ?? 0,
     // A member is compacted by the engine at its `autocompact` setting; the manager has none of its own.
     contextPercent: contextPercent(stats?.contextTokens ?? 0, stats?.contextWindow ?? 0, settings?.autocompact ?? null),
+    contextBase: contextBase(stats?.contextWindow ?? 0, settings?.autocompact ?? null) ?? null,
+    ...cache,
+    // The record stays through a clear: what the seat last did is still what its folder holds.
+    task: record?.task ?? '',
+    last: record?.last ?? '',
+    files: record?.files ?? null,
+    branch: record?.branch ?? '',
+    commit: record?.commit ?? '',
+    names: [...(record?.names ?? [])],
+    // Where its folder stands now (G11), as the caller's last look read it: a copy, so the view shares nothing.
+    head: headOf(runtime.heads?.[seat]),
+    // How far that branch is behind (step 7), from what the caller's last look knew and the clock of this view.
+    behind: behindOf(member === undefined ? undefined : runtime.behind?.[seat], input.now),
+    core: core === undefined ? null : coreRow(core),
+    coreBase: core === undefined ? null : coreBaseRow(core),
     work: works.join(', '),
     sessionId: member === undefined ? crew.manager.sessionId : member.sessionId,
     root: member === undefined ? office : member.root,
@@ -185,8 +245,31 @@ function workRow(input: PlanInput, id: string, title: string, open: boolean): Wo
   }
 }
 
-/** The pane's view model: the manager's row first, then one per member in roster order; every work item, open or closed. */
-export function buildView(given: PlanInput, office: string, script = ''): View {
+/**
+ * The pane's `harness` tab (G7): one row for each instruction of the office's copy, in its order. A name that is no
+ * seat of `crew` is marked `(no such seat)`. No copy, no rows.
+ */
+export function instructionRows(crew: CrewFile, harness: Harness | undefined): InstructionRow[] {
+  const seats = [MANAGER, ...crew.members.map(member => member.name)]
+
+  return (harness?.instructions ?? []).map(one => ({ id: one.id, whom: whomText(one.for, seats), text: one.text }))
+}
+
+/**
+ * The pane's `harness` tab (G8): one row for each hook of the office's copy, in its order, a name that is no seat
+ * marked as in an instruction's row. No copy, no rows; none either for a copy whose hooks cannot be read.
+ */
+export function hookRows(crew: CrewFile, harness: Harness | undefined): HookRow[] {
+  const seats = [MANAGER, ...crew.members.map(member => member.name)]
+
+  return (harness === undefined ? [] : (hooksOf(harness) ?? [])).map(one => ({ id: one.id, whom: whomText(one.for, seats), kind: one.kind, when: one.when, tool: one.tool, match: one.match ?? '', run: commandLine(one.run), timeoutSec: secondsOf(one) }))
+}
+
+/**
+ * The pane's view model: the manager's row first, then one per member in roster order; every work item, open or
+ * closed; the instructions and the hooks of `harness`, the office's copy of the boss's harness (absent = none).
+ */
+export function buildView(given: PlanInput, office: string, script = '', harness?: Harness): View {
   const input = given.runtime.halted === OFFICE_ELSEWHERE ? lookingOn(given) : given
   const { crew, host, runtime } = input
 
@@ -198,6 +281,8 @@ export function buildView(given: PlanInput, office: string, script = ''): View {
     rows: [MANAGER, ...crew.members.map(member => member.name)].map(seat => seatRow(input, seat, office)),
     works: crew.works.map(work => workRow(input, work.id, work.title, work.closedAt === null)),
     mail: host.mail.slice(-MAIL_LINES),
+    instructions: instructionRows(crew, harness),
+    hooks: hookRows(crew, harness),
   }
 }
 
@@ -225,7 +310,9 @@ function lookingOn(input: PlanInput): PlanInput {
 /**
  * What a member's own window knows of the team: the books as they are on disk, whom the office is using by them (a
  * run, a compaction), whose own window is open (by its beat), whether an office is there at all, and the session's
- * own context as the engine reads it now.
+ * own figures as it has them now (`own`): its context as the engine reads it (`tokens` 0 = no reading), when its last
+ * turn in this window ended and which model answered it (`turnAt` 0 = none yet), and whether a turn of it is in
+ * progress (`busy`).
  */
 export type WindowInput = {
   now: number
@@ -235,14 +322,46 @@ export type WindowInput = {
   compacting: string[]
   open: string[]
   closed: boolean
-  own?: { seat: string; tokens: number; window: number }
+  own?: { seat: string; tokens: number; window: number; turnAt?: number; model?: string; busy?: boolean }
+  /** The office's copy of the boss's harness as the session read it; absent when there is none or it cannot be read. */
+  harness?: Harness
+  /** The branch each seat's folder stands on now, as the session read it itself (G11); a seat that is not named shows none. */
+  heads?: Record<string, { branch: string; commit: string }>
+  /** How far each seat is behind, as the session read it from what the office stored and from the seats' own files (step 7); a seat that is not named shows nothing of it. */
+  behind?: Record<string, BehindFacts>
+}
+
+/**
+ * The window's own row from the session's own figures (G2: warm from the window's own last turn, not from the books).
+ * The books hold what the office booked last, and no office may be there to book. The session's own turn is not held
+ * against the seat's settings: it runs with what it was started with, and its own cache is its own.
+ *
+ * not run: how long the provider keeps what a turn typed in a member's own window wrote. The row takes the hour that
+ * was measured for a member's run (`WARM_MS` in src/core/books.ts).
+ */
+function ownRow(row: SeatRow, input: WindowInput, own: NonNullable<WindowInput['own']>): SeatRow {
+  const { now, crew, host } = input
+  const mine = findMember(crew, own.seat)
+  const autocompact = mine === undefined ? null : effective(crew, mine).autocompact
+  const stats = host.seats[own.seat]
+  const turnAt = own.turnAt ?? 0
+  const busy = own.busy === true
+  const model = own.model === undefined || own.model === '' ? (stats?.model ?? '') : own.model
+  const sized: Partial<SeatRow> = own.tokens > 0 ? { contextTokens: own.tokens, contextPercent: contextPercent(own.tokens, own.window, autocompact), contextBase: contextBase(own.window, autocompact) ?? null } : {}
+  // A turn the office has booked already is in the books, with the key it was booked under.
+  const cache = busy || turnAt > (stats?.lastRequestAt ?? 0)
+    ? cacheOf({ lastRequestAt: turnAt, cacheShort: stats?.cacheShort ?? false, launchKey: '', contextTokens: own.tokens > 0 ? own.tokens : (stats?.contextTokens ?? 0), model }, now, { running: busy, ...(crew.prices === undefined ? {} : { own: crew.prices }) })
+    : {}
+
+  return { ...row, ...sized, ...cache }
 }
 
 /**
  * The team as a member's own window shows it (design E21): the same rows the manager's pane draws, built by a session
  * that runs no office. Who works is what the books name, with no activity note (that is in the office's memory); with
  * the office closed nobody is drawn as working, and the view says so where a halted office says why. The window's own
- * row takes its context from the live reading: the books hold the figures of the turn the office booked last.
+ * row takes its context from the live reading and its warmth from its own last turn: the books hold the figures of
+ * the turn the office booked last.
  */
 export function windowView(input: WindowInput, office: string): View {
   const { now, crew, host, own } = input
@@ -258,14 +377,11 @@ export function windowView(input: WindowInput, office: string): View {
 
   for (const seat of input.open) windows[seat] = 'open'
 
-  const view = buildView({ now, crew, host, runtime: { running, elsewhere: [], managerBusy: false, turnOrigin: 'boss', submitting: [], retryAt: {}, windows, opening: {}, compactAsked: {}, ...(input.closed ? { halted: OFFICE_CLOSED } : {}) } }, office)
+  const view = buildView({ now, crew, host, runtime: { running, elsewhere: [], managerBusy: false, turnOrigin: 'boss', submitting: [], retryAt: {}, windows, opening: {}, compactAsked: {}, ...(input.heads === undefined ? {} : { heads: input.heads }), ...(input.behind === undefined ? {} : { behind: input.behind }), ...(input.closed ? { halted: OFFICE_CLOSED } : {}) } }, office, '', input.harness)
 
-  if (own === undefined || own.tokens <= 0) return view
+  if (own === undefined) return view
 
-  const mine = findMember(crew, own.seat)
-  const autocompact = mine === undefined ? null : effective(crew, mine).autocompact
-
-  return { ...view, rows: view.rows.map(row => (row.name === own.seat ? { ...row, contextTokens: own.tokens, contextPercent: contextPercent(own.tokens, own.window, autocompact) } : row)) }
+  return { ...view, rows: view.rows.map(row => (row.name === own.seat ? ownRow(row, input, own) : row)) }
 }
 
 /** `2 waiting · close to deliver`: the status line of a member's own window while mail waits for its seat (the office delivers once the window is closed); undefined when none does. */
@@ -279,7 +395,10 @@ function parts(list: string[]): string {
   return list.filter(part => part !== '').join(' · ')
 }
 
-/** The manager's `status` tool and `/crew status`: one line per seat and per open work, compact. */
+/**
+ * The manager's `status` tool and `/crew status`: one line per seat and per open work, compact. A seat's line ends
+ * with how full its conversation is and with `warm` or `cold` (G6), so the manager's model can answer for both.
+ */
 export function statusText(view: View): string {
   const seats = view.rows.map(row =>
     parts([
@@ -291,6 +410,8 @@ export function statusText(view: View): string {
       row.pending > 0 ? `${row.pending} pending` : '',
       // The month's figure, as the pane shows it and a limit counts it; the all-time one stays on the row.
       row.monthUsd > 0 ? usd(row.monthUsd) : '',
+      row.contextPercent === null ? '' : `${row.contextPercent}%`,
+      row.warmth,
     ]),
   )
   const works = view.works

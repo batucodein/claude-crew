@@ -74,6 +74,9 @@ export function windowLineOf(raw: unknown): WindowLine | undefined {
     branch: typeof r.branch === 'string' ? r.branch : '',
     commit: typeof r.commit === 'string' ? r.commit : '',
     files: typeof r.files === 'number' && Number.isSafeInteger(r.files) && r.files >= 0 ? r.files : null,
+    // Absent is not '': '' says that the conversation was told its instructions are gone (G7).
+    ...(typeof r.harness === 'string' ? { harness: r.harness } : {}),
+    ...(r.arrival === true ? { arrival: true as const } : {}),
   }
 }
 
@@ -108,6 +111,23 @@ export function withWindowLine(text: string | undefined, cursor: number, turn: O
 /** What the lines above the office's cursor cost together: what a window has spent that the books do not hold yet. */
 export function unbookedUsd(lines: WindowLine[], cursor: number): number {
   return lines.reduce((sum, line) => (line.n > cursor ? sum + line.usd : sum), 0)
+}
+
+/**
+ * What a conversation has read of the boss's instructions by the lines above the office's cursor (G7): the `harness`
+ * of the newest such line of that conversation that names one ('' = it was told that he took them back). Undefined
+ * when none does: then the books say what it holds.
+ */
+export function toldInWindow(lines: WindowLine[], cursor: number, sessionId: string): string | undefined {
+  return lines.reduce<string | undefined>((told, line) => (line.n > cursor && line.sessionId === sessionId && line.harness !== undefined ? line.harness : told), undefined)
+}
+
+/**
+ * Whether a line above the office's cursor says that a conversation was given what a new one is given (G9, G10): the
+ * window told it, and the office has not booked that yet.
+ */
+export function arrivedInWindow(lines: WindowLine[], cursor: number, sessionId: string): boolean {
+  return lines.some(line => line.n > cursor && line.sessionId === sessionId && line.arrival === true)
 }
 
 /**

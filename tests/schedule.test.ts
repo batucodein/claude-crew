@@ -71,7 +71,7 @@ describe('able (PROTOCOL 6 Member runs)', () => {
   })
 
   test('error hold: not able', () => {
-    const held = tweak(world, w => void ((w.host.seats.orders ?? (w.host.seats.orders = { runs: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0 })).hold = 'no mod'))
+    const held = tweak(world, w => void ((w.host.seats.orders ?? (w.host.seats.orders = { runs: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, lastRequestAt: 0, model: '', cacheShort: false, launchKey: '' })).hold = 'no mod'))
 
     expect(able(inputOf(held), 'orders')).toBe(false)
     expect(able(inputOf(held), 'payments')).toBe(true)
@@ -516,7 +516,7 @@ describe('startable: the seats worth watching closely (the live check and the fa
     const queued = order(newWorld(), 'orders')
 
     expect(startable(inputOf(setMember(queued, 'orders', { paused: true })))).toEqual([])
-    expect(startable(inputOf(tweak(queued, d => void ((d.host.seats.orders ?? (d.host.seats.orders = { runs: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0 })).hold = 'no mod'))))).toEqual([])
+    expect(startable(inputOf(tweak(queued, d => void ((d.host.seats.orders ?? (d.host.seats.orders = { runs: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, lastRequestAt: 0, model: '', cacheShort: false, launchKey: '' })).hold = 'no mod'))))).toEqual([])
     expect(startable(inputOf(tweak(queued, d => void (d.runtime.retryAt.orders = d.now + 60_000))))).toEqual([])
     expect(startable(inputOf(tweak(queued, d => void (d.runtime.halted = 'claude not found'))))).toEqual([])
     // Its run is in progress: nothing more to start for it.

@@ -11,8 +11,27 @@ import type { Child, Chunk, DirEntry, Sys } from '../core/types'
 /** `$.process.run` kills a command after ten minutes at most; a longer wish is cut to that. */
 const MAX_EXEC_MS = 600_000
 
+/** How long `$.process.run` lets a command run when no limit is named. */
+const RUN_MS = 30_000
+/**
+ * A command that was refused this close to its limit counts as stopped at it: a timer may fire a little early.
+ *
+ * not run: how early the engine's timer fires, and how long a command that cannot start takes to be refused, was
+ * never measured on a real system.
+ */
+const LIMIT_SLACK_MS = 50
+
 function reason(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+// The engine's clock, or undefined when it cannot be asked: whoever asks goes on without the time.
+async function clockOf($: EngineInterface): Promise<number | undefined> {
+  try {
+    return await $.clock.now()
+  } catch {
+    return undefined
+  }
 }
 
 function filled(value: string | undefined): string | undefined {
@@ -117,10 +136,12 @@ function childOf($: EngineInterface, req: { argv: string[]; cwd: string; env: Re
  * The `Sys` of this session. Reads the home folder once (`USERPROFILE`, else `HOME`: on Windows `HOME` is often unset
  * or a POSIX-style spelling from Git Bash). `read` answers undefined for a missing or unreadable file and returns
  * `clean` text; `list` answers [] for a missing folder; `exec` never rejects (code -1 and the reason in `stderr` when
- * the command cannot start or outlasts its time); `classify` answers undefined on any failure; `spawn` wraps
+ * the command cannot start or outlasts its time, and `failed` says which, told by the clock; `cut` where the engine
+ * handed on only the first part of what the command wrote); `classify` answers undefined on any failure; `spawn` wraps
  * `$.process.spawn`: chunks until the child ends, `exit` with its code (-1 when it could not start, null when it was
  * stopped), `stop()` = the stream's `return()`; `real` = `$.fs.stat(path, { resolve: true })` as `{ path: realPath ??
- * path, kind }`, undefined when nothing is there; `sleep` = `$.clock.sleep`.
+ * path, kind }`, undefined when nothing is there; `sleep` = `$.clock.sleep`; `sshEnv` reads the two variables that
+ * name git's ssh program, and one that cannot be read counts as unset.
  */
 export async function sysOf($: EngineInterface): Promise<Sys> {
   const home = filled(await $.env.get('USERPROFILE').catch(() => undefined)) ?? filled(await $.env.get('HOME').catch(() => undefined))
@@ -149,15 +170,32 @@ export async function sysOf($: EngineInterface): Promise<Sys> {
     },
 
     exec: async (argv, opts) => {
+      const limit = opts?.timeoutMs === undefined ? RUN_MS : Math.max(1, Math.min(opts.timeoutMs, MAX_EXEC_MS))
+      const from = await clockOf($)
+
       try {
         const ran = await $.process.run(argv, {
           ...(opts?.cwd === undefined ? {} : { cwd: opts.cwd }),
-          ...(opts?.timeoutMs === undefined ? {} : { timeoutMs: Math.max(1, Math.min(opts.timeoutMs, MAX_EXEC_MS)) }),
+          ...(opts?.timeoutMs === undefined ? {} : { timeoutMs: limit }),
+          ...(opts?.stdin === undefined ? {} : { stdin: opts.stdin }),
+          // not run: that a variable set to the empty text reaches a child as set and empty was never watched through
+          // the engine, on no system; on Windows an empty variable may count as unset.
+          ...(opts?.env === undefined ? {} : { env: { ...opts.env } }),
         })
 
-        return { code: ran.exitCode, stdout: ran.stdout, stderr: ran.stderr }
+        // The engine hands on the first 4 MiB of a stream and says when it dropped the rest. That word is handed
+        // on: a caller that reads a list to its end (the office's question about git's settings) must know.
+        // not run: no real command ever wrote that much through the engine, on no system.
+        return { code: ran.exitCode, stdout: ran.stdout, stderr: ran.stderr, ...(ran.isStdoutTruncated === true ? { cut: true as const } : {}) }
       } catch (error) {
-        return { code: -1, stdout: '', stderr: reason(error) }
+        // The call rejects for a command that cannot start and for one that is still running at its limit, and
+        // nothing in the rejection is declared to tell the two apart. The clock does: a command that cannot start is
+        // refused at once, one that was stopped has used up its time.
+        // not run: no real command was ever left to run into its limit, on no system.
+        const until = await clockOf($)
+        const late = from !== undefined && until !== undefined && until - from >= limit - LIMIT_SLACK_MS
+
+        return { code: -1, stdout: '', stderr: reason(error), failed: late ? 'time' : 'start' }
       }
     },
 
@@ -204,6 +242,14 @@ export async function sysOf($: EngineInterface): Promise<Sys> {
     sleep: ms => $.clock.sleep(ms > 0 ? ms : 0),
 
     home,
+
+    // The names are spelled out at each call: the engine takes a variable's name only as a string literal.
+    sshEnv: async () => {
+      const command = filled(await $.env.get('GIT_SSH_COMMAND').catch(() => undefined))
+      const program = filled(await $.env.get('GIT_SSH').catch(() => undefined))
+
+      return { ...(command === undefined ? {} : { command }), ...(program === undefined ? {} : { program }) }
+    },
   }
 }
 

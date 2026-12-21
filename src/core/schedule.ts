@@ -6,6 +6,7 @@
 
 import { atLimit, contextPercent } from './books'
 import { effective, findMember, isOpenWork } from './config'
+import { coreNow } from './coresync'
 import { nudgeText } from './frames'
 import { live, openFrom, openTo } from './ledger'
 import { BOSS, MANAGER, OFFICE, ONBOARD } from './types'
@@ -273,9 +274,13 @@ export function plan(input: PlanInput): Action[] {
     slots -= 1
   }
 
+  // A sync of the member's core that the boss ordered for now (step 7, part B) starts a run as urgent mail would,
+  // with no mail of its own: nothing stands in a queue for it, and no message of the day is used. This clause is the
+  // only place where a sync starts a run; one that rides the next mail starts none.
+  const syncs = (seat: string): boolean => coreNow(input, seat)
   const runnable = crew.members
-    .filter(member => runtime.running[member.name] === undefined && !asked.has(member.name) && unable(input, member.name) === undefined && wakes(member.name))
-    .map(member => ({ member, oldest: Math.min(...queueOf(member.name).map(env => env.ts)) }))
+    .filter(member => runtime.running[member.name] === undefined && !asked.has(member.name) && unable(input, member.name) === undefined && (wakes(member.name) || syncs(member.name)))
+    .map(member => ({ member, oldest: Math.min(...queueOf(member.name).map(env => env.ts), syncs(member.name) ? (host.seats[member.name]?.coreSync?.at ?? now) : Infinity) }))
     .sort((a, b) => a.oldest - b.oldest)
 
   for (const { member } of runnable) {
@@ -284,8 +289,8 @@ export function plan(input: PlanInput): Action[] {
     const batch = batchFor(queueOf(member.name), ledger, policy, host.sizes)
     const stats = host.seats[member.name]
 
-    // A run is never started with an empty batch.
-    if (batch.length === 0) continue
+    // A run is never started with an empty batch, but for a sync that was ordered for now.
+    if (batch.length === 0 && !syncs(member.name)) continue
 
     // `again`: its last run was cut off with part of this mail in it, so that mail goes a second time (new mail for a
     // seat whose cut-off run had nothing left to send again is not "sent again"). `fresh`: the conversation starts anew.

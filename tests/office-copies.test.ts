@@ -21,6 +21,14 @@ import type { MemberRun, Sim } from './helpers/sim'
 const SOURCE_DENY = "That folder is the owner's own copy. Work in your worktree."
 
 const dir = (name: string): string => `${OFFICE}/members/${name}`
+
+// The office also asks, once for each seat's folder, where its git folder lies (the branch a seat stands on now:
+// tests/office-heads.test.ts). That question is none of the copies': these tests count git's commands without it.
+const HEAD_DIR = 'rev-parse --absolute-git-dir'
+// Nor what the office asks for its own fetch and for how far a seat is behind (tests/office-behind.test.ts).
+const FETCH_ASK = /^(for-each-ref --format=%\(refname\)%00|remote get-url |config --get-regexp |fetch |rev-parse refs\/|rev-list --count )/
+const copyAsks = (sim: Sim, from = 0): string[] => sim.git.asked.slice(from).filter(words => words !== HEAD_DIR && !FETCH_ASK.test(words))
+const copyRuns = (sim: Sim, from = 0): string[][] => sim.git.ran.slice(from).filter(argv => !argv.includes('--absolute-git-dir') && !FETCH_ASK.test(argv.slice(3).join(' ')))
 const tree = (name: string): string => `${dir(name)}/repo`
 
 /** A new hire that does what the onboarding order says: it saves its card, then reports. */
@@ -107,7 +115,7 @@ describe('a service is hired into a copy of the boss’s repo (design E24)', () 
 
     sim.script('orders', onboards)
     expect(await hire(sim, '/code/orders')).toBe('hired orders · sonnet·medium')
-    expect(sim.git.asked).toEqual([
+    expect(copyAsks(sim)).toEqual([
       'rev-parse --path-format=absolute --show-toplevel --show-prefix --git-common-dir',
       'cat-file -e HEAD^{tree}',
       'symbolic-ref -q --short HEAD',
@@ -165,8 +173,10 @@ describe('a service is hired into a copy of the boss’s repo (design E24)', () 
       [tree('catalog'), 'crew/catalog/_home'],
       [tree('pay'), 'crew/pay/_home'],
     ])
-    await sim.until(() => sim.sys.spawned.length === 2, 'both hires are running')
-    expect(sim.sys.spawned.map(run => run.cwd)).toEqual([`${tree('catalog')}/services/catalog`, `${tree('pay')}/services/payments`])
+    // Which of two runs of one look is started first is not a rule (a new hire's start looks for its service
+    // document first, G9): both were started, each in its own path.
+    await sim.until(() => new Set(sim.sys.spawned.map(run => run.cwd)).size === 2, 'both hires are running')
+    expect([...new Set(sim.sys.spawned.map(run => run.cwd))].sort()).toEqual([`${tree('catalog')}/services/catalog`, `${tree('pay')}/services/payments`])
   })
 
   test('refused when another member has the same repo and one path holds the other; nothing is made for it', async () => {
@@ -174,6 +184,9 @@ describe('a service is hired into a copy of the boss’s repo (design E24)', () 
 
     shop(sim)
     await hire(sim, '/code/shop/services/catalog')
+    // Its first run is settled first: where a run ends git is asked what the member left, and that is no question of
+    // the hires below.
+    await sim.settle()
 
     const asked = sim.git.asked.length
 
@@ -217,7 +230,8 @@ describe('a service is hired into a copy of the boss’s repo (design E24)', () 
     sim.git.repo('/code/shop', { untracked: ['services/catalog/.env'] })
     expect(await sim.office.bring('catalog', '.env')).toBe('catalog: brought .env')
     expect(sim.sys.files.get(`${tree('catalog')}/services/catalog/.env`)).toBe('FEATURE=1\n')
-    expect(sim.git.ran.at(-1)).toEqual(['cp', '-p', '/code/shop-feature/services/catalog/.env', `${tree('catalog')}/services/catalog/.env`])
+    // The last copy that was made (git is also asked what the member's first run left, whenever that run ends).
+    expect(sim.git.ran.filter(argv => argv[0] === 'cp').at(-1)).toEqual(['cp', '-p', '/code/shop-feature/services/catalog/.env', `${tree('catalog')}/services/catalog/.env`])
 
     // Both of his folders are closed to the seats, not only the repo's main one.
     const me = sim.member('catalog')
@@ -241,7 +255,7 @@ describe('a service is hired into a copy of the boss’s repo (design E24)', () 
     sim.sys.links.set('/Users/b/work', '/code/orders')
     expect(await hire(sim, '/Users/b/work')).toBe('hired orders · sonnet·medium')
     expect(sim.member('orders')).toMatchObject({ source: '/code/orders', owns: '' })
-    expect(sim.git.ran[0]).toEqual(['git', '-C', '/code/orders', 'rev-parse', '--path-format=absolute', '--show-toplevel', '--show-prefix', '--git-common-dir'])
+    expect(copyRuns(sim)[0]).toEqual(['git', '-C', '/code/orders', 'rev-parse', '--path-format=absolute', '--show-toplevel', '--show-prefix', '--git-common-dir'])
     await sim.settle()
   })
 
@@ -686,10 +700,10 @@ describe('the check of the copies at an office’s start, and /crew run making a
     await hire(sim, '/code/orders')
     await sim.settle()
 
-    const asked = sim.git.ran.length
+    const before = sim.git.ran.length
 
     await sim.restart('next-session')
-    expect(sim.git.ran.slice(asked)).toEqual([
+    expect(copyRuns(sim, before)).toEqual([
       ['git', '-C', '/code/shop', 'worktree', 'list', '--porcelain', '-z'],
       ['git', '-C', '/code/orders', 'worktree', 'list', '--porcelain', '-z'],
     ])
@@ -697,11 +711,11 @@ describe('the check of the copies at an office’s start, and /crew run making a
     expect(sim.shown.toasts).toEqual([])
   })
 
-  test('an office whose members all work in place asks git nothing', async () => {
+  test('an office whose members all work in place asks git nothing about copies', async () => {
     const sim = await simOf({ members: ['orders', 'payments'] })
 
     await sim.restart('next-session')
-    expect(sim.git.ran).toEqual([])
+    expect(copyRuns(sim)).toEqual([])
   })
 
   test('a copy that is gone: the member is held ("needs you", "copy gone: <path>") and nothing is started for it', async () => {
@@ -799,7 +813,8 @@ describe('the check of the copies at an office’s start, and /crew run making a
     drop(sim, '/code/orders')
     await sim.restart('next-session')
     expect(sim.row('orders')).toMatchObject({ phase: 'needs you', note: 'repo moved or gone: /code/orders' })
-    expect(sim.shown.toasts).toEqual(['orders cannot run: repo moved or gone: /code/orders'])
+    // The office's own fetch of that repository failed for the same reason, and says so once in its own line.
+    expect(sim.shown.toasts.sort()).toEqual(["/code/orders: fetch failed: fatal: cannot change to '/code/orders': No such file or directory", 'orders cannot run: repo moved or gone: /code/orders'])
     expect(await sim.office.run('orders')).toBe('orders: repo moved or gone: /code/orders')
     expect(sim.host().seats.orders?.hold).toBe('repo moved or gone: /code/orders')
     expect(sim.git.asked.filter(words => words.startsWith('worktree add'))).toHaveLength(1)
@@ -1310,7 +1325,7 @@ describe('an office that was moved keeps its team (design E24 step 6)', () => {
     const again = sim.git.asked.length
 
     await sim.restart('third-session')
-    expect(sim.git.asked.slice(again)).toEqual(['worktree list --porcelain -z'])
+    expect(copyAsks(sim, again)).toEqual(['worktree list --porcelain -z'])
   })
 
   test('one more hire into the moved office, before anything was relinked, forgets nobody: the colleagues’ entries are as they were, and the next start relinks them', async () => {
@@ -1443,10 +1458,10 @@ describe('/crew bring (design E27)', () => {
 
   test('/crew bring <member> <file> copies the file into the copy, byte for byte, and keeps its name in crew.json', async () => {
     const sim = await monorepo()
-    const ran = sim.git.ran.length
+    const before = sim.git.ran.length
 
     expect(await sim.office.bring('catalog', 'secrets/dev.env')).toBe('catalog: brought secrets/dev.env')
-    expect(sim.git.ran.slice(ran)).toEqual([
+    expect(copyRuns(sim, before)).toEqual([
       ['git', '-C', '/code/shop/services/catalog', '--literal-pathspecs', 'ls-files', '-z', '--', 'secrets/dev.env'],
       ['mkdir', '-p', `${tree('catalog')}/services/catalog/secrets`],
       ['cp', '-p', '/code/shop/services/catalog/secrets/dev.env', `${tree('catalog')}/services/catalog/secrets/dev.env`],

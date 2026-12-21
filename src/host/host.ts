@@ -4,31 +4,84 @@
 // One rule holds the state together: everything that reads-then-writes `crew`, `host` or `runtime` runs under one mutex
 // (`serial`). A member run is outside it; when it ends it leaves a settlement on a queue and the next cycle applies it.
 
-import { DUST, atLimit, contextPercent, leftOf, limitLine, limitNote, monthTotals, periodOf, spendText, unseenOf } from '../core/books'
+import { docSection, leftText } from '../core/arrival'
+import { FETCH_OFF, FETCH_ON, FETCH_USAGE, ROUND_MS, baseAnswer, baseRefusal, baseWords, behindSeats, fetchingText, noAnswer, noBranch, noCopy, onRemotesWords, parseRemotes, remoteWith, REMOTES_WORDS } from '../core/behind'
+import type { BehindFacts, BehindSeat } from '../core/behind'
+import { DUST, WARM_MS, atLimit, contextPercent, lastOf, leftOf, limitLine, limitNote, monthTotals, nextPromptUsd, periodOf, spendText, taskOf, turnRecord, unseenOf } from '../core/books'
 import { directoryText, renderCard } from '../core/cards'
 import { draftOf } from '../core/draft'
-import { addBring, addMember, budgetOf, closeWork, effective, findMember, isOpenWork, launchArgv, limitOf, newCrew, openWork, parseSet, raiseBudget, relPath, removeMember, setCompactAt, setLimit, setMember, windowArgv, worktreeOf } from '../core/config'
-import { COPY_GONE, REPO_GONE, lacksText, sortUntracked } from '../core/copies'
+import { addBring, addMember, budgetOf, closeWork, effective, findMember, isOpenWork, launchArgv, launchKey, limitOf, newCrew, openWork, parseSet, raiseBudget, relPath, removeMember, setBase, setCompactAt, setLimit, setMember, windowArgv, worktreeOf } from '../core/config'
+import { COPY_GONE, REPO_GONE, copyDoc, lacksText, sortUntracked } from '../core/copies'
+import {
+  HEAD_WORDS,
+  SYNC_USAGE,
+  againSync,
+  branchOrders,
+  branchWords,
+  coreCase,
+  coreMail,
+  coreNow,
+  coreRefusal,
+  coreSendable,
+  doneAnswer,
+  doneRefusal,
+  endedSync,
+  holdsWords,
+  lacksAnswer,
+  marksKey,
+  moveSynced,
+  noAnswerLine,
+  hiredMarks,
+  noMarks,
+  notDoneLine,
+  objectOf,
+  offAnswer,
+  onboardedMarks,
+  onboardedOf,
+  orderBranch,
+  orderedAnswer,
+  orderedSync,
+  pairOf,
+  pairWords,
+  sentSync,
+  yesNoOf,
+} from '../core/coresync'
+import type { CoreAnswers, CoreCase, CoreLookInput, CoreMarks, CoreSync } from '../core/coresync'
 import type { Tree } from '../core/copies'
-import { COMPACT_PROMPT, LIMIT_CUT, NOT_SENT, bossContext as bossBlocks, managerRules, onboardText, receipt, renderBatch, stdinLine, syncText } from '../core/frames'
+import { LIMIT_CUT, NOT_SENT, bossContext as bossBlocks, compactPrompt, managerRules, onboardText, receipt, renderBatch, stdinLine, syncText } from '../core/frames'
 import type { FrameCtx } from '../core/frames'
+import { FETCH_ASKED_MS, FETCH_MS, ahead, targetOf } from '../core/fetch'
+import type { FetchEnd, Follows } from '../core/fetch'
 import type { GuardCtx } from '../core/guard'
+import { HARNESS_UNKNOWN, INSTRUCT_USAGE, MAX_BEFORE, UNHOOK_USAGE, UNINSTRUCT_USAGE, addHook, addInstruction, checkHarness, dropHook, dropInstruction, droppedLine, emptied, emptyHarness, fileError, harnessDelivery, hookTyped, hookedLine, hooksOf, hooksText, instructedLine, instructionsFor, instructionsText, isBlank, noSuchSeats, ownerFile, safeText, unhookedLine, whomOf } from '../core/harness'
+import type { Harness } from '../core/harness'
+import { headFolders } from '../core/head'
+import type { Head } from '../core/head'
+import { hookOfToldKey, hookToldKey } from '../core/hooks'
 import { admissible, deliver, dropSeat, dropWork, fold, handed, openTo, remind, scopeOf, statsOf, unpause } from '../core/ledger'
 import { basename, expandHome, isUnder, join, key, resolve } from '../core/paths'
 import { validate } from '../core/policy'
+import { isCommit } from '../core/refs'
 import { plan, retryDelay, rideAlong, startable } from '../core/schedule'
 import { failureMove } from '../core/stream'
+import { emptySync, marksOut, syncText as syncFileText } from '../core/sync'
+import type { SyncFile, SyncSeat } from '../core/sync'
 import { clip, dayBefore, firstLine, localMonth, oneLine, usd, utcDay, uuid } from '../core/text'
 import { MANAGER, OFFICE, ONBOARD, PLUGIN } from '../core/types'
-import type { CrewFile, Envelope, HostFile, Member, OpenItem, PlanInput, Platform, Reading, Runtime, SeatStats, SpendKind, SpendLine, Sys, View, WindowBeat, WindowLine } from '../core/types'
+import type { CrewFile, Envelope, HostFile, Member, OpenItem, PlanInput, Platform, Reading, Runtime, SeatRecord, SeatStats, SpendKind, SpendLine, Sys, View, WindowBeat, WindowLine } from '../core/types'
 import { OFFICE_ELSEWHERE, buildView, statusText } from '../core/view'
 import { isOpen, noteOf, noteText, scriptFile, scriptText, TERMINAL_MS, terminalArgv, terminalStarted } from '../core/window'
+import { baseRow, hisBranchOf, lookOn, storedFacts } from '../io/behind'
 import { liveSessions, resolveClaude } from '../io/claude'
-import { branchOf, copyFile, copyListed, dropCopy, isTracked, lacking, locate, makeCopy, relink, spelled, treesOf, uncommitted, untrackedIn } from '../io/git'
+import { coreSys, coresOf } from '../io/coresync'
+import { fetchBase, followsOf } from '../io/fetch'
+import { branchOf, copyFile, copyListed, dropCopy, headsOf, isTracked, lacking, locate, makeCopy, relink, spelled, stateOf, treesOf, uncommitted, untrackedIn } from '../io/git'
 import { endLeftovers } from '../io/procs'
-import { appendOutbox, appendSpend, beat, forgetSeat, loadCards, loadCrew, loadHost, newHost, officePaths, readOutbox, readSpend, registerSeat, saveCrew, saveHost, scanOutbox, unbeat } from '../io/office'
+import { appendOutbox, appendSpend, beat, forgetSeat, harnessStamp as copyStamp, loadCards, loadCrew, loadHarness, loadHost, newHost, officePaths, readHarnessFile, readHookLines, readOutbox, readServiceDoc, readSpend, registerSeat, saveCrew, saveHarness, saveHarnessFile, saveHost, scanOutbox, serviceDocPath, unbeat } from '../io/office'
 import { localOffset } from '../io/sys'
 import { realOf } from '../io/real'
+import { countsOf, readSync, refsOf, writeSync } from '../io/refs'
+import type { Seen } from '../io/refs'
 import { platformOf, readBeat, readWindow, syncLauncher, writeScript } from '../io/window'
 import { startRun } from './runner'
 import type { RunEnd, RunHandle } from './runner'
@@ -95,18 +148,60 @@ export type Office = {
    */
   left: (usd: number | null) => Promise<number | undefined>
   /**
-   * What rides a prompt the boss typed: held mail, what waits on the manager, and the manager rules when this
-   * conversation has not read them. `fresh`: the conversation has made no request yet, so its system prompt will
-   * carry the rules (a section added later does not reach a conversation that has already sent one).
+   * What rides a prompt the boss typed: held mail, what waits on the manager, the manager rules when this
+   * conversation has not read them, and the boss's instructions for the manager when it has not read them as they
+   * are now (G7). `fresh`: the conversation has made no request yet, so its system prompt will carry the rules (a
+   * section added later does not reach a conversation that has already sent one).
    */
   bossContext: (fresh?: boolean) => Promise<{ blocks: string[]; entered: () => void; dropped: () => void }>
   /** The same for a prompt the office hands over itself: the rules, when this conversation has not read them. */
   mailContext: (fresh?: boolean) => Promise<{ blocks: string[]; entered: () => void }>
+  /**
+   * `/crew instruct <all|manager|name[,name]> <text>` (G7): one more instruction of the boss's for the seats named,
+   * written to his `harness.json` and to the office's copy. Each of those seats reads its whole list with its next
+   * prompt. `whom` is the first word as he typed it, `text` the rest of the line.
+   */
+  instruct: (whom: string, text: string) => Promise<string>
+  /** `/crew instructions`: one line for each instruction in force. */
+  instructions: () => Promise<string>
+  /** `/crew uninstruct <id>`: that instruction is dropped; a seat whose list is then empty is told that he took it back. */
+  uninstruct: (id: string) => Promise<string>
+  /**
+   * `/crew hook <all|manager|name[,name]> <guard|help> <before|after> <tool|*> <command>` (G8): one more hook of the
+   * boss's, written to his `harness.json` and to the office's copy. `typed` is everything after `hook`, as he typed
+   * it. Nothing is started here: the command is stored as words.
+   */
+  hook: (typed: string) => Promise<string>
+  /** `/crew hooks`: one line for each hook in force. */
+  hooks: () => Promise<string>
+  /** `/crew unhook <id>`: that hook is dropped. */
+  unhook: (id: string) => Promise<string>
+  /** The boss's harness as it is in force: the office's copy of his `harness.json`. */
+  harness: () => Harness
   hire: (input: { path?: string; name?: string; custom?: boolean; job?: string; cwd: string }) => Promise<string>
   fire: (name: string) => Promise<string>
   /** `file` empty: lists what is not in the member's copy. Else copies that one file into it, for good. */
   bring: (name: string, file: string) => Promise<string>
+  /**
+   * `/crew set <name> <setting>=<value> …`. `base=<branch>` is set by itself: the member's new work is cut from that
+   * branch from its next wake on. It must be a local branch of the owner's repository; git is asked outside the mutex.
+   */
   set: (name: string, words: string[]) => Promise<string>
+  /**
+   * `/crew fetch` (`word` ''): a round of fetches now, also while fetching is off; the answer comes at once and waits
+   * for no fetch. `/crew fetch off` and `/crew fetch on`: the switch of the office's own fetches, kept in
+   * `.crew/sync.json`.
+   */
+  fetch: (word: string) => Promise<string>
+  /**
+   * `/crew sync <name>` (`words` empty): a sync of the member's core now, a run that is started for it.
+   * `/crew sync <name> later`: the sync rides the member's next mail and starts no run. `/crew sync <name> off`:
+   * a sync that is ordered is taken back. `/crew sync <name> done`: the owner says the core is in order; git is
+   * asked whether the member's folder holds the target's commit, and no run is started. Any other words: the usage.
+   * The answer is the line the owner reads, word for word as the rules have it (src/core/coresync.ts); every
+   * refusal is one too.
+   */
+  coreSync: (name: string, words: string[]) => Promise<string>
   pause: (name: string, on: boolean) => Promise<string>
   run: (name: string) => Promise<string>
   /**
@@ -127,8 +222,32 @@ export type Office = {
  * `directory`: the value of `HostFile.directory` the frame's directory was written from; undefined when it had none.
  * `booked`: its spend is in the books. A settlement that throws is applied again, and must not book a second time.
  * `asked`: a compaction the boss asked for himself: he is told how it ended.
+ * `launchKey`: `launchKey` of the settings the run was started with; undefined when it never got as far as its start.
+ * `launchBase`: the base the run's member had then, for a member that works in a copy.
+ * `harness`: the run's frame was headed with the boss's instructions (or the line that takes them back): the
+ * conversation it was written for and the digest of the list (G7); undefined when the frame carried nothing of them.
+ * `arrival`: the run's frame was the first mail of a new conversation, this one (G9, G10): whatever a new one is
+ * given stood in it; undefined for every other frame.
  */
-type Settlement = { seat: string; batch: Envelope[]; end: RunEnd; compact: boolean; directory: number | undefined; elsewhere: boolean; booked?: boolean; asked?: boolean }
+type Settlement = { seat: string; batch: Envelope[]; end: RunEnd; compact: boolean; directory: number | undefined; elsewhere: boolean; booked?: boolean; asked?: boolean; launchKey?: string; launchBase?: string; harness?: { sessionId: string; digest: string }; arrival?: { sessionId: string }; core?: { commit: string; written: boolean } }
+
+/**
+ * What a question about a seat's core found, beside the cycle; the cycle takes it into the books (`applyCore`).
+ * - `seed`: the first look at a seat that has no marks: the commit its folder stands on.
+ * - `look`: one look, with the base, the marks and the record of an open sync it was asked for.
+ * - `onboard`: the commit the seat's folder stood on when its onboarding run was settled.
+ * - `confirm`: whether the seat's branch holds the commit of a sync that ended. `answer` undefined: git did not say.
+ *   `forward`: that commit may become `synced`: it holds the one the core was checked against before, there was
+ *   none, or today's target no longer holds that one (the target was rewritten).
+ */
+type CoreFound =
+  | { kind: 'seed'; seat: string; base: string; commit: string }
+  | { kind: 'look'; seat: string; base: string; asked: string; record: string; marks: CoreMarks; answers: CoreAnswers }
+  | { kind: 'onboard'; seat: string; commit: string }
+  | { kind: 'confirm'; seat: string; commit: string; synced: string | undefined; answer: 'yes' | 'no' | undefined; forward: boolean }
+
+/** A mail run that was settled, whose record (G6) is written once the cycle has read what the run sent. `since`: when the run started. */
+type RecordDue = { seat: string; batch: Envelope[]; text: string; since: number; at: number; syncAlone?: boolean }
 
 /** What is booked for a seat in one go (`book`). */
 type Spent = {
@@ -154,8 +273,6 @@ const MAX_ATTEMPTS = 6
 const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 /** Passes one kick may make in a row before it leaves the rest to the timer. */
 const MAX_PASSES = 16
-/** How long after a run the provider's cache is taken to hold the team's shared prefix (it lives one hour). */
-const WARM_MS = 55 * 60_000
 /** The longest a cold start holds the other runs back for the first one's answer. */
 const STAGGER_MS = 10_000
 /** The longest the books wait for the engine to answer one reading of the manager's session. */
@@ -167,13 +284,19 @@ const MAX_UNLOGGED = 1000
 const OPENING_TOLD_MS = 60_000
 /** After this long a window that never reported is no longer waited for (the first start of a member's folder asks the boss whether he trusts it). */
 const OPENING_MAX_MS = 10 * 60_000
+/**
+ * How long the boss's `harness.json` has to be gone before the office takes his instructions back (G7). An editor
+ * that saves a file by writing another one and renaming it leaves no file for a moment: a look that falls into that
+ * moment must not tell every seat that its instructions are gone.
+ */
+const HARNESS_GONE_MS = 10_000
 
 function zeroStats(): SeatStats {
-  return { runs: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0 }
+  return { runs: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, lastRequestAt: 0, model: '', cacheShort: false, launchKey: '' }
 }
 
 function failedEnd(error: string): RunEnd {
-  return { ok: false, text: '', error, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, denials: [], modLoaded: false, sessionUsd: 0, model: '', contextWindow: 0, firstContext: 0 }
+  return { ok: false, text: '', error, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, denials: [], modLoaded: false, sessionUsd: 0, model: '', contextWindow: 0, cacheWrite: { short: 0, long: 0 }, firstContext: 0, answeredAt: 0 }
 }
 
 function text(value: unknown): string | undefined {
@@ -231,6 +354,11 @@ export function createOffice(deps: HostDeps): Office {
   const waiters: Array<() => void> = []
   // Runs in a row that ended with "start it the other way" (fresh / resume), by seat: three and it is an ordinary failure.
   const flips: Record<string, number> = {}
+  // G9, G10: conversations whose own window said, on a line this office took, that it gave them what a new
+  // conversation is given. The office may follow such a conversation only afterwards (`arrive`). In memory alone:
+  // an office that was started in between gives the two parts once more. An id leaves when the conversation under
+  // it ends: one that starts again under the same id (a lost transcript) has read nothing.
+  const toldInWindows = new Set<string>()
   // Reasons of failures already said on screen (see `trouble`).
   const troubles = new Set<string>()
   // Seats seen live elsewhere on the last check: the boss is told on the second sighting, not on a process still exiting.
@@ -271,6 +399,78 @@ export function createOffice(deps: HostDeps): Office {
   let scriptLayout = false
   // Each member's window file as it was when its lines were last taken (size:mtime): an unchanged file is not read again.
   let windowSeen: Record<string, string> = {}
+  // G8: what each seat's file of hook lines looked like when the office last read it (size:mtime).
+  let hookSeen: Record<string, string> = {}
+  // What a seat last did (G6). A run's last sends are often taken in by the cycle that settles it, after the
+  // settlement: the record is written behind the ingest of that cycle, from the last report the run sent.
+  const recordsDue: RecordDue[] = []
+  /** The last report each seat sent in its run in progress, or in the run whose record is due. */
+  const reported = new Map<string, Envelope>()
+  /** How many questions to git about a record are out (`gitWords`), and readings of the branches (`readHeads`): the office is not at rest before they are back. */
+  let asking = 0
+  // The branch each seat's folder stands on now (G11): what this office has learnt of where each folder's git folder
+  // lies, and whether a reading of the branches is out (`readHeads`). Memory only: an office that starts asks anew.
+  const heads = headsOf(sys)
+  let headsOut = false
+  // How far each seat is behind (step 7). `refs` and `counts`: what this office has read of each seat's two commits
+  // and counted for them (src/io/refs.ts has their rules for the cost). `sync`: the office's own copy of
+  // `.crew/sync.json`, the file's only writer while this office holds the folder; `syncState`: not read yet since
+  // this office took the folder, read (or not there), or there and not readable (`broken`: the switch is not known,
+  // so nothing is fetched by itself and nothing is written until it reads again or he sets the switch).
+  const refs = refsOf(sys)
+  const counts = countsOf(sys)
+  let sync: SyncFile = emptySync()
+  let syncState: 'unread' | 'ok' | 'broken' = 'unread'
+  let syncLoading: Promise<void> | undefined
+  // The file is on the disk (it was read, or this office wrote it): an office with nothing to say writes none.
+  let syncThere = false
+  let syncWrites: Promise<void> = Promise.resolve()
+  // A sync of a seat's core (step 7, part B). `baseRefs`: the commit of each seat's local base, read as `refs` reads
+  // the other two (a reader of its own: `refs` keeps one target for each folder). `cores`: the questions to git
+  // under their limits (src/io/coresync.ts). `coreFound`: what those questions found, for the cycle to take into the
+  // books. `confirming`: seats whose ended sync is being asked about; `confirmMissAt`: when that question last got no
+  // answer.
+  const baseRefs = refsOf(coreSys(sys))
+  const cores = coresOf(sys)
+  const coreFound: CoreFound[] = []
+  const confirming = new Set<string>()
+  const confirmMissAt: Record<string, number> = {}
+  // The commit that was handed to the cycle as a seat's first mark: handed over once, whatever the cycle does with it.
+  const seeded = new Map<string, string>()
+  let behindOut = false
+  // A look came while one was out (a fetch ended meanwhile): one more follows when that one is back.
+  let behindAgain = false
+  // The rounds of fetches. `firstRound`: the round of this office's start was started. `roundAt`: when the last
+  // round ended. `roundsOut`: rounds under way. `flying`: the fetch under way for a base (whoever asks meanwhile
+  // takes its result); `questions`: the bases for which what is under way only asks what the base follows and
+  // fetches nothing; `repoBusy`: the last fetch that was queued for a repository (one at a time for each).
+  // `stoppedAt`: bases whose fetch was stopped at its time, and when: no regular round tries those again.
+  // `hisFetch`: the owner's own last fetch of each repository, as the looks read it. `fetched`: fetches that ended
+  // and are not in the books yet; the next cycle applies them under the mutex.
+  let firstRound = false
+  let roundAt: number | undefined
+  let roundsOut = 0
+  const flying = new Map<string, Promise<void>>()
+  const questions = new Set<string>()
+  const repoBusy = new Map<string, Promise<void>>()
+  const stoppedAt = new Map<string, number>()
+  // Bases that came to the team after the round of the office's start (a hire, a base set by hand in crew.json) and
+  // were fetched once for it, without waiting for the next round.
+  const metAt = new Map<string, number>()
+  const hisFetch = new Map<string, number>()
+  const fetched: { source: string; base: string; follows: Follows | undefined; end: FetchEnd | undefined; at: number; only: boolean }[] = []
+  // The boss's harness (G7). `harness`: the office's copy as it is in force, read from its file once this office
+  // holds the folder (`harnessLoaded`). `harnessStamp`: what his file looked like on disk when the office last read
+  // or wrote it (size:mtime, '' = no file); undefined = it is read at the next look whatever it looks like.
+  // `harnessKept`: the copy's file as it was last read or written ('' = there is none). `harnessError`: what is wrong
+  // with his file now.
+  // `harnessGoneAt`: when his file was first found gone while the copy still held something.
+  let harness: Harness = emptyHarness()
+  let harnessLoaded = false
+  let harnessStamp: string | undefined
+  let harnessKept = ''
+  let harnessError: string | undefined
+  let harnessGoneAt: number | undefined
 
   // -------------------------------------------------------------------------------------------------------------
   // The mutex and the cycle's pacing
@@ -291,7 +491,7 @@ export function createOffice(deps: HostDeps): Office {
   }
 
   function quiet(): boolean {
-    return !cycling && settlements.length === 0 && runtime.submitting.length === 0 && Object.keys(runtime.running).length === 0 && unbooked === 0
+    return !cycling && settlements.length === 0 && runtime.submitting.length === 0 && Object.keys(runtime.running).length === 0 && unbooked === 0 && asking === 0
   }
 
   function release(): void {
@@ -390,6 +590,129 @@ export function createOffice(deps: HostDeps): Office {
     host.seats[name] = made
 
     return made
+  }
+
+  /** A seat's conversation is another one from here on: what the books knew of the old one's requests goes (G1). */
+  function unstamp(stats: SeatStats): void {
+    stats.lastRequestAt = 0
+    stats.model = ''
+    stats.cacheShort = false
+    stats.launchKey = ''
+    delete stats.launchBase
+  }
+
+  /**
+   * G7: the digest of the boss's instructions that a conversation holds, by the books: '' when that conversation has
+   * read none (a new one after a clear, one the books do not name). The conversation the seat read them in last, or,
+   * in the manager's seat, one it held before that.
+   */
+  function seenBy(stats: SeatStats | undefined, sessionId: string): string {
+    if (stats?.harnessSeen?.sessionId === sessionId) return stats.harnessSeen.digest
+
+    return stats?.harnessBefore?.find(one => one.sessionId === sessionId)?.digest ?? ''
+  }
+
+  /** G7: the books hold something of the boss's instructions for some conversation of the seat. */
+  function seenAny(stats: SeatStats | undefined): boolean {
+    return stats?.harnessSeen !== undefined || (stats?.harnessBefore?.length ?? 0) > 0
+  }
+
+  /**
+   * G7: a conversation has read the boss's instructions as they are now; '' = it was told that he took them back.
+   * `former`: the seat's conversations change without the office and may come back (the manager's: `/clear`, then a
+   * resume of the one before), so the conversation this one takes the place of stays known by what it read. A
+   * member's seat holds one conversation, and the one it left never runs again.
+   */
+  function noteSeen(stats: SeatStats, sessionId: string, digest: string, former = false): void {
+    if (seenBy(stats, sessionId) === digest) return
+
+    const last = stats.harnessSeen
+    const left = former && digest !== '' && last !== undefined && last.sessionId !== sessionId ? [last] : []
+    const before = [...(stats.harnessBefore ?? []), ...left].filter(one => one.sessionId !== sessionId).slice(-MAX_BEFORE)
+
+    if (digest !== '') stats.harnessSeen = { sessionId, digest }
+    else if (last?.sessionId === sessionId) delete stats.harnessSeen
+
+    if (before.length > 0) stats.harnessBefore = before
+    else delete stats.harnessBefore
+
+    dirty = true
+  }
+
+  /**
+   * G7: a conversation of the seat was compacted. What its summary kept of the boss's instructions is not known: it
+   * gets its list again with its next prompt, and is told so should the list be empty by then. `sessionId`: which
+   * conversation, where the seat may be in another than the books name last (the manager's); absent = that one.
+   */
+  function blurSeen(stats: SeatStats, sessionId?: string): void {
+    const last = stats.harnessSeen
+
+    if (last !== undefined && (sessionId === undefined || last.sessionId === sessionId)) {
+      if (last.digest === HARNESS_UNKNOWN) return
+
+      stats.harnessSeen = { ...last, digest: HARNESS_UNKNOWN }
+      dirty = true
+
+      return
+    }
+
+    const before = stats.harnessBefore
+
+    if (before === undefined || !before.some(one => one.sessionId === sessionId && one.digest !== HARNESS_UNKNOWN)) return
+
+    stats.harnessBefore = before.map(one => (one.sessionId === sessionId ? { ...one, digest: HARNESS_UNKNOWN } : one))
+    dirty = true
+  }
+
+  /** G7: the seat's conversation is a new one, or its transcript is gone: it holds nothing of the boss's instructions. */
+  function unseen(stats: SeatStats): void {
+    if (!seenAny(stats)) return
+
+    delete stats.harnessSeen
+    delete stats.harnessBefore
+    dirty = true
+  }
+
+  /**
+   * G9, G10: a member's conversation is a new one from here on, in place of one that ended (a clear, a clear typed
+   * in its window, a lost transcript). Its first prompt is given the seat's service document and `left`, the seat's
+   * record as the conversation before left it.
+   *
+   * `typed`: the conversation was started in the member's own window and the office follows it now. Such a one is
+   * not marked when its window has told it already (its lines were taken before the clear was followed). Every other
+   * conversation is marked whatever was told under its id before: after a lost transcript the id is the old one,
+   * and what its window once told the conversation that is gone says nothing of the one that starts in its place.
+   */
+  function arrive(stats: SeatStats, sessionId: string, left: SeatRecord | undefined, typed = false): void {
+    if (typed && toldInWindows.has(sessionId)) delete stats.arrival
+    else stats.arrival = { sessionId, ...(left === undefined ? {} : { left }) }
+
+    if (!typed) toldInWindows.delete(sessionId)
+
+    dirty = true
+  }
+
+  /**
+   * G9, G10: the first prompt of a new conversation was read (a run that ended well, a turn in the member's own
+   * window): that conversation is given neither part again.
+   */
+  function arrived(stats: SeatStats, sessionId: string): void {
+    if (stats.arrival?.sessionId !== sessionId) return
+
+    delete stats.arrival
+    dirty = true
+  }
+
+  /**
+   * G9, G10: whether a member's conversation is one whose first prompt is still to come, and what the conversation
+   * before it left. A conversation that took the place of one that ended is marked in the books (`arrival`); a new
+   * hire's first conversation has no mark and nothing left: it is known by never having run, in a seat that was not
+   * cleared. Undefined for every other conversation: a second mail, and a compaction, give nothing.
+   */
+  function arriving(stats: SeatStats | undefined, member: Member): { left: SeatRecord | undefined } | undefined {
+    if (stats?.arrival?.sessionId === member.sessionId) return { left: stats.arrival.left }
+
+    return !member.started && stats?.cleared !== true ? { left: undefined } : undefined
   }
 
   function push(box: Record<string, Envelope[]>, key: string, env: Envelope): void {
@@ -592,10 +915,66 @@ export function createOffice(deps: HostDeps): Office {
     }
   }
 
-  async function stampOfCrew(): Promise<string> {
-    const entry = (await sys.list(office)).find(one => one.name === 'crew.json')
+  /**
+   * G8: what the boss's hooks left in the members' runs (`.crew/harness/<seat>.jsonl`, written by the member's own
+   * session, which has no screen). He is told once for each hook and reason of a seat, the way he is told once of a
+   * file that is not valid; a hook that is dropped takes what was told of it along, so its id's lines are not said
+   * again and a line of a hook that is gone is not said at all. Looked at only while there is a hook: one listing of
+   * a folder each look, and one read for each file that changed. Nothing while the hooks cannot be read. Never throws.
+   *
+   * The manager's own hooks leave their lines in his transcript themselves (the wiring), as a member's own window does.
+   */
+  async function hookNotices(team: CrewFile): Promise<void> {
+    try {
+      const list = harnessLoaded ? hooksOf(harness) : undefined
+
+      if (list === undefined) return
+
+      const ids = list.map(hook => hook.id)
+
+      for (const key of host.told) {
+        const id = hookOfToldKey(key)
+
+        if (id !== undefined && !ids.includes(id)) untell(key)
+      }
+
+      if (list.length === 0) return
+
+      const got = await readHookLines(
+        sys,
+        office,
+        team.members.map(one => one.name),
+        hookSeen,
+      )
+
+      hookSeen = got.seen
+
+      for (const [seat, lines] of Object.entries(got.lines)) {
+        for (const line of lines) {
+          if (!ids.includes(line.hook)) continue
+
+          // The file is another session's. A failure's line is written anew from its fields, which are Crew's own
+          // words (`hookLineOf`); of a refusal's line only what stands behind the office's own head is the file's:
+          // the first line the command wrote, one safe line, and none when the line does not begin as it must.
+          const head = `${seat}: hook ${line.hook} ${line.about}`
+
+          tell(hookToldKey(seat, line), line.about === 'failed' ? `${head}: ${line.reason}` : line.line.startsWith(`${head}: `) ? line.line : head)
+        }
+      }
+    } catch (error) {
+      warn('the lines of the hooks could not be read', error)
+    }
+  }
+
+  /** What a file of the office folder looks like on disk: its size and time; '' when the folder's listing shows none. */
+  async function stampOf(name: string): Promise<string> {
+    const entry = (await sys.list(office)).find(one => one.name === name)
 
     return entry === undefined ? '' : `${entry.size}:${entry.mtimeMs}`
+  }
+
+  function stampOfCrew(): Promise<string> {
+    return stampOf('crew.json')
   }
 
   /**
@@ -671,6 +1050,255 @@ export function createOffice(deps: HostDeps): Office {
   }
 
   // -------------------------------------------------------------------------------------------------------------
+  // The boss's harness (G7): his harness.json, and the office's copy of it under .crew
+  // -------------------------------------------------------------------------------------------------------------
+
+  /**
+   * `next` is the copy in force from here on: kept in memory, and written when its file does not hold it already.
+   * An office that never had a harness writes no file for an empty one.
+   */
+  async function keepHarness(next: Harness): Promise<void> {
+    const text = JSON.stringify(next)
+
+    harness = next
+
+    if (text === harnessKept || (harnessKept === '' && isBlank(next))) return
+
+    await saveHarness(sys, office, next)
+    harnessKept = text
+  }
+
+  /** His file does not count: the copy stays in force, and he is told once for each state of the file what is wrong. */
+  function harnessBroken(stamp: string, error: string): void {
+    const told = `harness:${stamp}:${error}`
+
+    harnessError = error
+
+    if (host.told.includes(told)) return
+
+    untell('harness')
+    tell(told, fileError(error))
+  }
+
+  /**
+   * The boss's harness.json as it is on disk (G7). The office is its one reader: at its start, again when the file's
+   * size or time changed, and before every command that changes it. A file that is valid becomes the office's copy,
+   * which every session reads; an entry he wrote without an id gets one, in his file too. A file that is not valid
+   * changes nothing: the copy stays in force and he is told once what is wrong. A file that is gone takes his
+   * instructions back, once it has been gone for ten seconds (see `HARNESS_GONE_MS`); `sure`: at once, because a
+   * command is about to write the file. An office that has neither file writes neither.
+   *
+   * Answers what keeps his file from counting now, as `fileError` takes it (what is wrong with it, or that it could
+   * not be looked at); undefined when it counts, or when there is none. Under the mutex, by the office that holds
+   * the folder. Never throws.
+   */
+  async function readHarness(sure = false): Promise<string | undefined> {
+    try {
+      if (!harnessLoaded) {
+        // The copy holds the counter of the ids and what was last valid: an office that starts goes on from it.
+        const copy = await loadHarness(sys, office)
+
+        harness = copy.state === 'ok' ? copy.harness : emptyHarness()
+        // A file that is there and is no copy is written anew by whatever is kept next.
+        harnessKept = copy.state === 'ok' ? JSON.stringify(copy.harness) : copy.state === 'none' ? '' : 'broken'
+        harnessStamp = undefined
+        harnessError = undefined
+        harnessGoneAt = undefined
+        harnessLoaded = true
+      }
+
+      const stamp = await stampOf('harness.json')
+
+      // It is there (again): a moment in which it was gone is over.
+      if (stamp !== '') harnessGoneAt = undefined
+      if (stamp === harnessStamp) return harnessError
+
+      const file = await readHarnessFile(sys, office)
+
+      if (file.state === 'none') {
+        const holds = harness.instructions.length > 0 || harness.hooks !== undefined
+        const at = holds && !sure ? await sys.now() : 0
+
+        // Gone for a moment only (an editor that saves by renaming): looked at again at the next look.
+        if (holds && !sure && at - (harnessGoneAt ??= at) < HARNESS_GONE_MS) return undefined
+
+        // A file under `.crew` that is there and is no copy is written anew as well: a member's own window cannot
+        // tell "nothing is in force" from "not known" while it stands.
+        // His hooks go with his instructions, at the same moment and by the same rule (G8).
+        if (holds || harnessKept === 'broken') await keepHarness(emptied(harness))
+
+        harnessStamp = ''
+        harnessError = undefined
+        harnessGoneAt = undefined
+        untell('harness')
+
+        return undefined
+      }
+
+      harnessGoneAt = undefined
+
+      const checked = file.state === 'ok' ? checkHarness(file.value, harness) : { error: file.why }
+
+      if ('error' in checked) {
+        harnessBroken(stamp, checked.error)
+        // A file that cannot be read may be held by another program for a moment: looked at again at the next look.
+        harnessStamp = file.state === 'broken' && file.why === 'cannot be read' ? undefined : stamp
+
+        return checked.error
+      }
+
+      let seen = stamp
+
+      // An entry he wrote without an id has one now: it is in his file too, or the next read would give it another.
+      if (checked.numbered) {
+        await saveHarnessFile(sys, office, ownerFile(checked.harness))
+        seen = await stampOf('harness.json')
+      }
+
+      await keepHarness(checked.harness)
+      harnessStamp = seen
+      harnessError = undefined
+      untell('harness')
+
+      return undefined
+    } catch (error) {
+      warn('harness.json could not be looked at', error)
+
+      return 'could not be looked at'
+    }
+  }
+
+  /**
+   * G8: the office's copy is the office's alone, and the office never takes it away. One that is gone while it should
+   * hold hooks is written again as it is in force: a session that read hooks from it takes its absence for "not
+   * known", and a member refuses every tool call until a copy is there (src/io/hooks.ts). Looked at only while the
+   * harness has hooks: one listing of `.crew` each look. Never throws.
+   */
+  async function restoreCopy(): Promise<void> {
+    try {
+      if (!harnessLoaded || harness.hooks === undefined || harnessKept === '' || harnessKept === 'broken') return
+      if ((await copyStamp(sys, office)) !== '') return
+
+      await saveHarness(sys, office, harness)
+      harnessKept = JSON.stringify(harness)
+    } catch (error) {
+      warn('the copy of the harness could not be written again', error)
+    }
+  }
+
+  /**
+   * A command changed the harness: his file is written first and the office's copy second, so a writer that dies in
+   * between leaves a file the next look reads.
+   */
+  async function writeHarness(next: Harness): Promise<void> {
+    await saveHarnessFile(sys, office, ownerFile(next))
+    harnessStamp = await stampOf('harness.json')
+    await keepHarness(next)
+    deps.ui.changed()
+  }
+
+  /** `/crew instruct`. */
+  function instruct(who: string, typed: string): Promise<string> {
+    return act(async team => {
+      const whom = whomOf(who.trim())
+
+      if (whom === undefined || safeText(typed) === '') return INSTRUCT_USAGE
+
+      // A typed name is checked like every command's: a name that is no seat stays only where he wrote it by hand.
+      const strangers = noSuchSeats(whom, [MANAGER, ...team.members.map(one => one.name)])
+
+      if (strangers.length > 0) return `no member ${strangers.join(', ')}`
+
+      // His file as it is now: a command that started from the copy would undo what he edited by hand since.
+      const wrong = await readHarness(true)
+
+      if (wrong !== undefined) return fileError(wrong)
+
+      const added = addInstruction(harness, whom, typed)
+
+      if ('error' in added) return added.error
+
+      await writeHarness(added.harness)
+
+      return instructedLine(added.instruction)
+    })
+  }
+
+  /** `/crew uninstruct <id>`. */
+  function uninstruct(word: string): Promise<string> {
+    return act(async () => {
+      if (!/^\d{1,9}$/.test(word.trim())) return UNINSTRUCT_USAGE
+
+      const wrong = await readHarness(true)
+
+      if (wrong !== undefined) return fileError(wrong)
+
+      const dropped = dropInstruction(harness, Number(word.trim()))
+
+      if ('error' in dropped) return dropped.error
+
+      await writeHarness(dropped.harness)
+
+      return droppedLine(dropped.instruction)
+    })
+  }
+
+  /** `/crew instructions`. */
+  function instructions(): Promise<string> {
+    return act(async team => instructionsText(harness, [MANAGER, ...team.members.map(one => one.name)], await readHarness()))
+  }
+
+  /** `/crew hook` (G8). The words of the command are stored; nothing is started. */
+  function hook(text: string): Promise<string> {
+    return act(async team => {
+      const typed = hookTyped(text)
+
+      if ('error' in typed) return typed.error
+
+      // As for an instruction: a typed name that is no seat is refused.
+      const strangers = noSuchSeats(typed.whom, [MANAGER, ...team.members.map(one => one.name)])
+
+      if (strangers.length > 0) return `no member ${strangers.join(', ')}`
+
+      const wrong = await readHarness(true)
+
+      if (wrong !== undefined) return fileError(wrong)
+
+      const added = addHook(harness, typed)
+
+      if ('error' in added) return added.error
+
+      await writeHarness(added.harness)
+
+      return hookedLine(added.hook)
+    })
+  }
+
+  /** `/crew unhook <id>`. */
+  function unhook(word: string): Promise<string> {
+    return act(async () => {
+      if (!/^\d{1,9}$/.test(word.trim())) return UNHOOK_USAGE
+
+      const wrong = await readHarness(true)
+
+      if (wrong !== undefined) return fileError(wrong)
+
+      const dropped = dropHook(harness, Number(word.trim()))
+
+      if ('error' in dropped) return dropped.error
+
+      await writeHarness(dropped.harness)
+
+      return unhookedLine(dropped.hook)
+    })
+  }
+
+  /** `/crew hooks`. */
+  function hooks(): Promise<string> {
+    return act(async team => hooksText(harness, [MANAGER, ...team.members.map(one => one.name)], await readHarness()))
+  }
+
+  // -------------------------------------------------------------------------------------------------------------
   // The cycle (PROTOCOL 5-6, docs/HOST.md)
   // -------------------------------------------------------------------------------------------------------------
 
@@ -683,6 +1311,10 @@ export function createOffice(deps: HostDeps): Office {
     const team = crew
 
     if (team === undefined) return
+
+    // Before the books are read and before another office can end the look: an office that is only a view shows the
+    // branches too. A look that ended above (crew.json is missing or cannot be read) reads none: it draws its reason alone.
+    headsLook(team)
 
     // host.json is read at start, and again by every cycle of an office that does not hold the folder (below).
     if (!hostLoaded) {
@@ -703,6 +1335,7 @@ export function createOffice(deps: HostDeps): Office {
 
       // The runs it ended are the other office's to settle (it finds them in `inflight`), not this one's.
       settlements.length = 0
+      recordsDue.length = 0
       // Nor is the log this one's to write: its lines go with the books it gives up. What they were of and the other
       // office's books lack, that office finds in the conversations' totals.
       unlogged = []
@@ -710,7 +1343,21 @@ export function createOffice(deps: HostDeps): Office {
       // Which windows are open is the other office's to know: this one shows the books, and looks at its slow pace.
       runtime.windows = {}
 
+      // The instructions it shows are those of the other office's copy as it is on disk now (the pane's `harness`
+      // tab, view only). A copy that cannot be read leaves what was last shown. Read anew when this office takes over.
+      const copy = await loadHarness(sys, office).catch(() => undefined)
+
+      if (copy?.state === 'ok') harness = copy.harness
+      else if (copy?.state === 'none') harness = emptyHarness()
+
+      harnessLoaded = false
       hostLoaded = false
+      // What a fetch of this office brought is the other office's to know by its own fetches.
+      fetched.length = 0
+      // And what git said of a seat's core is the other office's to ask.
+      coreFound.length = 0
+      // It draws what the other office stored, and starts no process for it.
+      behindLook(team, false)
 
       return block(OFFICE_ELSEWHERE)
     }
@@ -725,9 +1372,22 @@ export function createOffice(deps: HostDeps): Office {
       runtime.compactAsked = {}
       copiesDue = team.members.some(one => one.worktree !== undefined)
       copiesAsked = false
+      // `.crew/sync.json` is read anew, a round of fetches follows as at a start, and a base whose fetch was stopped
+      // at its time is tried again.
+      syncState = 'unread'
+      firstRound = false
+      roundAt = undefined
+      stoppedAt.clear()
+      metAt.clear()
+      fetched.length = 0
+      coreFound.length = 0
+      seeded.clear()
       // The window lines are taken against the books as they were just read, and the scripts are this office's to write.
       windowSeen = {}
+      hookSeen = {}
       scriptsDue = true
+      // The harness is read anew: another office may have written its copy since this one last looked.
+      harnessLoaded = false
 
       // A run that was in flight when the office last stopped was cut off with it.
       for (const [name, ids] of Object.entries(host.inflight)) failed(name, 'the office stopped during its run', ids)
@@ -743,8 +1403,16 @@ export function createOffice(deps: HostDeps): Office {
       }
     }
 
+    // Step 7: fetches that ended are taken into the books, then every seat's two commits are looked at. The look is
+    // started and not awaited, and so is any fetch it finds due.
+    applyFetched(team)
+    behindLook(team, true)
+
     // Before a run is settled into it and before anything is judged by it, the spend record is this month's.
     await turnMonth(now)
+    // The boss's harness: his file is read again when it changed on disk under us (G7).
+    await readHarness()
+    await restoreCopy()
 
     if (reloaded) {
       reloaded = false
@@ -778,6 +1446,14 @@ export function createOffice(deps: HostDeps): Office {
       settlements.shift()
     }
 
+    // Step 7, part B: what git said of the seats' cores is taken into the books, and each record of an open sync is
+    // held against what is in flight. After the settlements: a run that just ended has moved its record.
+    applyCore(team)
+    coreSweep(team)
+
+    // What the boss's hooks left in the members' runs (G8): after the settlements, so a run that just ended is in it.
+    await hookNotices(team)
+
     // The members' own windows: which are open (nobody is run in one the boss holds), and what the boss did in them.
     // After the settlements: a run ended before the window's turns, and a conversation's total is booked in order.
     await windowsLook()
@@ -796,6 +1472,13 @@ export function createOffice(deps: HostDeps): Office {
       }
 
       for (const env of scan.envelopes) await take(owner, env, team)
+    }
+
+    // What each run that was settled above last did (G6): now that its last sends are in the books.
+    while (recordsDue.length > 0) {
+      const due = recordsDue.shift()
+
+      if (due !== undefined) await noteRecord(team, due)
     }
 
     // Cards: a card file that changed means the directory did.
@@ -855,6 +1538,12 @@ export function createOffice(deps: HostDeps): Office {
         for (const one of launches) {
           delete runtime.running[one.seat]
           delete inflight[one.seat]
+
+          // Step 7, part B: a sync that was to go with that run was not sent. Ordered again here and not at the
+          // next cycle's sweep: until then the row would read `syncing` with no run at work, and `off` be refused.
+          const order = one.compact ? undefined : host.seats[one.seat]?.coreSync
+
+          if (order?.state === 'sent') seat(one.seat).coreSync = againSync(order)
           // A compaction the boss asked for has not started either: his request stands for the next look.
           if (one.asked === true) runtime.compactAsked[one.seat] = true
         }
@@ -873,6 +1562,1276 @@ export function createOffice(deps: HostDeps): Office {
       copiesAsked = true
       void checkCopies()
     }
+  }
+
+  /**
+   * The branch each seat's folder stands on now (G11), read at every look, of an office that is only a view too.
+   * The look only starts the reading and does not wait for it: the cycle is not made longer by a file for each seat,
+   * and a process (the one question to git about a folder, `headsOf`) is not fast enough to stand under the mutex.
+   * A reading that is still out when the next look comes is not started a second time.
+   *
+   * At every look, a reading out or not, the team's folders are named to `heads`: what it knew of a folder that left
+   * the team is forgotten there, and a member that comes back at the same place (crew.json edited by hand) is asked
+   * about anew (`headsOf` says why: its old git folder may be a colleague's by then).
+   */
+  function headsLook(team: CrewFile): void {
+    const seats = headFolders(team, office)
+
+    heads.only(seats.map(one => one.folder))
+
+    if (!headsOut) void readHeads(seats)
+  }
+
+  /**
+   * Reads every seat's `HEAD` file, then asks git about the folders that are due for the question (`headsOf` has the
+   * rule) and reads those again. What was read is kept in memory for the view, and the pane is drawn when it differs from what was there:
+   * a branch that changed where nothing else did reaches the screen by this call, not by the look's own. Nothing is
+   * written, in the books or anywhere else. Never rejects.
+   */
+  async function readHeads(seats: { seat: string; folder: string }[]): Promise<void> {
+    headsOut = true
+    asking += 1
+
+    try {
+      const seen: Record<string, Head> = {}
+      const show = (): void => {
+        // In the seats' own order, whichever order they were read in (a seat that git was asked about is read last):
+        // the same branches are then the same text, and a look that found nothing new asks for no drawing.
+        const next: Record<string, Head> = {}
+
+        for (const one of seats) {
+          const head = seen[one.seat]
+
+          if (head !== undefined) next[one.seat] = head
+        }
+
+        if (stopped || JSON.stringify(runtime.heads ?? {}) === JSON.stringify(next)) return
+
+        runtime.heads = next
+        deps.ui.changed()
+      }
+      const at = await sys.now()
+      const ask: { seat: string; folder: string }[] = []
+
+      for (const one of seats) {
+        const head = await heads.peek(one.folder)
+
+        if (head !== null) seen[one.seat] = head
+        // Also where the file could be read: one that was missed at an earlier look is asked about once more.
+        if (heads.due(one.folder, at)) ask.push(one)
+      }
+
+      // Before git is asked: what the files said is on the screen while a slow git has yet to answer.
+      show()
+
+      for (const one of ask) {
+        await heads.find(one.folder, at)
+
+        const head = await heads.peek(one.folder)
+
+        if (head !== null) seen[one.seat] = head
+        else delete seen[one.seat]
+      }
+
+      if (ask.length > 0) show()
+    } catch (error) {
+      sys.log(`the branches could not be read: ${String(error)}`)
+    } finally {
+      headsOut = false
+      asking -= 1
+      release()
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------------------------
+  // How far each seat is behind, and the office's own fetch (step 7)
+  // -------------------------------------------------------------------------------------------------------------
+  //
+  // Three things run here beside the cycle and never inside it: the look at each seat's two commits (`readBehind`),
+  // a round of fetches (`startRound`), and the write of `.crew/sync.json` (`saveSync`). What a fetch brought enters
+  // the books in the cycle, under the mutex (`applyFetched`), because a line for the owner is kept in host.json.
+  //
+  // not run: never with a real git or a real session, and nothing on Windows. Not watched: whether the engine's time
+  // limit ends git's own helpers with git (a fetch that is stopped may leave ssh or `git-remote-https` at work for a
+  // while, and the next fetch of that repository is then started beside it), and what two offices on one folder do
+  // to `.crew/sync.json` in the moment one takes over from the other (each writes the whole file).
+
+  const baseId = (one: { source: string; base: string }): string => `${key(one.source)}\n${one.base}`
+
+  /** Each base of each repository once, however many members share it. */
+  function basesOf(team: CrewFile): { source: string; base: string }[] {
+    const seen = new Set<string>()
+
+    return behindSeats(team).flatMap(one => {
+      if (seen.has(baseId(one))) return []
+
+      seen.add(baseId(one))
+
+      return [{ source: one.source, base: one.base }]
+    })
+  }
+
+  /**
+   * Reads `.crew/sync.json` into this office's copy, once since it took the folder (and again at each look while the
+   * file is there and cannot be read). Numbers that are written down are handed to `counts`, so an office that starts
+   * does not count again what nothing moved since. One file read, no process. Never rejects.
+   */
+  function loadSync(): Promise<void> {
+    syncLoading ??= (async () => {
+      const got = await readSync(sys, office)
+
+      if (syncState === 'ok') return
+
+      if (got.state === 'broken') {
+        // The switch is not known: a file that cannot be read must not turn fetching back on. The line names the
+        // file without the office's folder: `trouble` cuts a reason at 160 characters, and behind a long folder
+        // (a user's folder on Windows) the words that say what to do would be what is cut.
+        if (syncState !== 'broken') trouble('fetching waits', '.crew/sync.json cannot be read; /crew fetch on writes it anew')
+
+        syncState = 'broken'
+        // A file is there: `/crew fetch on` writes it anew also where the office has nothing else to say.
+        syncThere = true
+
+        return
+      }
+
+      sync = got.file
+      syncState = 'ok'
+      syncThere = got.state === 'read'
+
+      for (const [name, seat] of Object.entries(sync.seats)) {
+        if (seat.behind !== undefined && seat.commit !== undefined && seat.target !== undefined) counts.put(name, seat.commit, seat.target.commit, seat.behind)
+      }
+    })()
+      .catch(error => sys.log(`.crew/sync.json could not be read: ${String(error)}`))
+      .finally(() => {
+        syncLoading = undefined
+      })
+
+    return syncLoading
+  }
+
+  /**
+   * Writes this office's copy to `.crew/sync.json`, when its text differs from the file's. One write after the other.
+   * Only while this office holds the folder and knows what the file said. Never rejects.
+   */
+  function saveSync(): Promise<void> {
+    asking += 1
+    syncWrites = syncWrites
+      .then(async () => {
+        if (stopped || !hostLoaded || syncState !== 'ok') return
+        // Nothing known and nothing switched: no file is made for it (a team without a copy never gets one).
+        if (!syncThere && syncFileText(sync) === syncFileText(emptySync())) return
+
+        await writeSync(sys, office, sync)
+        syncThere = true
+      })
+      .catch(error => trouble('.crew/sync.json could not be written', error))
+      .finally(() => {
+        asking -= 1
+        release()
+      })
+
+    return syncWrites
+  }
+
+  /**
+   * The look at how far each seat is behind, of an office that only looks too. Like the look at the branches it is
+   * started and not awaited, and one that is still out is not started a second time (one more look follows it). At
+   * every look the team's seats are named to `refs` and `counts`: what they kept of a seat that left the team is
+   * forgotten.
+   */
+  function behindLook(team: CrewFile, holding: boolean): void {
+    const seats = behindSeats(team)
+
+    refs.only(seats.map(one => one.folder))
+    baseRefs.only(seats.map(one => one.folder))
+    counts.only(seats.map(one => one.seat))
+    cores.only(team.members.map(one => one.name))
+
+    if (behindOut) behindAgain = true
+    else void readBehind(team, seats, holding)
+  }
+
+  /**
+   * One look. An office that only looks draws what is stored (`lookOn`): no process. The office that holds the folder:
+   *
+   * 1. reads `.crew/sync.json` if it has not yet, and starts a round of fetches when one is due (`roundDue`);
+   * 2. reads each seat's two commits from files and shows what is known;
+   * 3. asks git where the files cannot say it (a packed ref, the reftable format), and counts for each seat whose pair
+   *    of commits has no number; `refs` and `counts` hold the limits, so a look where nothing moved starts nothing;
+   * 4. shows again, and writes `.crew/sync.json` when its text changed.
+   *
+   * Never rejects.
+   */
+  async function readBehind(team: CrewFile, seats: BehindSeat[], holding: boolean): Promise<void> {
+    behindOut = true
+    asking += 1
+
+    try {
+      const at = await sys.now()
+      const show = (next: Record<string, BehindFacts>): void => {
+        if (stopped || JSON.stringify(runtime.behind ?? {}) === JSON.stringify(next)) return
+
+        runtime.behind = next
+        deps.ui.changed()
+      }
+
+      if (!holding) return show(await lookOn(sys, team, office, heads, refs, at))
+
+      if (syncState !== 'ok') await loadSync()
+      if (stopped || !hostLoaded) return
+
+      roundDue(team, at)
+
+      const seenBy = new Map<string, Seen>()
+      const lookOf = (seat: BehindSeat): { folder: string; dir: string; target: string } | undefined => {
+        const follows = baseRow(sync, seat.source, seat.base)?.follows
+        const target = follows === undefined ? undefined : targetOf(seat.base, follows)
+        const dir = heads.dir(seat.folder)
+
+        return dir === undefined || target === undefined ? undefined : { folder: seat.folder, dir, target: target.ref }
+      }
+      const peek = async (seat: BehindSeat): Promise<Seen | undefined> => {
+        const look = lookOf(seat)
+        const seen = look === undefined ? undefined : await refs.peek(look, at)
+
+        if (seen === undefined) seenBy.delete(seat.seat)
+        else seenBy.set(seat.seat, seen)
+
+        if (seen?.hisFetchAt !== undefined) hisFetch.set(key(seat.source), seen.hisFetchAt)
+
+        return seen
+      }
+      // What was read of a seat counts only for the target the books name now: a fetch that ended meanwhile, or a
+      // new base, may have given the seat another one.
+      const usable = (seat: BehindSeat): Seen | undefined => {
+        const seen = seenBy.get(seat.seat)
+
+        return seen?.target !== undefined && seen.target.ref === lookOf(seat)?.target ? seen : undefined
+      }
+      // Part B. The commit of each seat's local base where its target is a branch of a remote (for a local target
+      // the base is the target itself), read from files as the other two are; and the branch the owner's own
+      // folder stands on, from its `HEAD` file. No process.
+      const baseBy = new Map<string, string>()
+      const hisBy = new Map<string, string>()
+      const remote = (seat: BehindSeat): boolean => baseRow(sync, seat.source, seat.base)?.follows?.kind === 'remote'
+      const baseLook = (seat: BehindSeat): { folder: string; dir: string; target: string } | undefined => {
+        const dir = heads.dir(seat.folder)
+
+        return dir === undefined || !remote(seat) ? undefined : { folder: seat.folder, dir, target: `refs/heads/${seat.base}` }
+      }
+      const peekBase = async (seat: BehindSeat): Promise<boolean> => {
+        const look = baseLook(seat)
+        const seen = look === undefined ? undefined : await baseRefs.peek(look, at)
+
+        if (seen?.target !== undefined && isCommit(seen.target.commit)) baseBy.set(seat.seat, seen.target.commit)
+        else baseBy.delete(seat.seat)
+
+        if (look !== undefined) {
+          const his = await hisBranchOf(sys, seat.source)
+
+          if (his === undefined) hisBy.delete(seat.seat)
+          else hisBy.set(seat.seat, his)
+        }
+
+        return seen?.due === true
+      }
+      // The commits of a seat as this look read them, when the folder's and the target's are both known.
+      const commitsOf = (seat: BehindSeat): { folder: string; target: string; base?: string } | undefined => {
+        const seen = usable(seat)
+
+        if (seen?.target === undefined || !isCommit(seen.folder.commit) || !isCommit(seen.target.commit)) return undefined
+
+        const base = remote(seat) ? baseBy.get(seat.seat) : seen.target.commit
+
+        return { folder: seen.folder.commit, target: seen.target.commit, ...(base === undefined ? {} : { base }) }
+      }
+      const facts = (): Record<string, BehindFacts> => {
+        const next: Record<string, BehindFacts> = {}
+
+        for (const seat of seats) {
+          const one = storedFacts(sync, seat)
+          const seen = usable(seat)
+          const count = seen?.target === undefined ? undefined : counts.get(seat.seat, seen.folder.commit, seen.target.commit)
+          const commits = commitsOf(seat)
+          const core = sync.seats[seat.seat]?.core
+          const his = hisBy.get(seat.seat)
+
+          if (seen !== undefined) one.shallow = seen.shallow
+          if (seen?.hisFetchAt !== undefined) one.hisAt = seen.hisFetchAt
+          if (count !== undefined) one.count = count
+          if (commits !== undefined) one.commits = commits
+          // What the last look at its core found, while it is of these very commits.
+          if (commits !== undefined && core !== undefined && core.target === commits.target && core.folder === commits.folder) one.core = core
+          if (his !== undefined) one.hisBranch = his
+
+          next[seat.seat] = one
+        }
+
+        return next
+      }
+
+      const asks: BehindSeat[] = []
+      const baseAsks: BehindSeat[] = []
+
+      for (const seat of seats) {
+        if ((await peek(seat))?.due === true) asks.push(seat)
+        if (await peekBase(seat)) baseAsks.push(seat)
+      }
+
+      // Before git is asked: what the files said is on the screen while a slow git has yet to answer.
+      show(facts())
+
+      for (const seat of asks) {
+        const look = lookOf(seat)
+
+        if (look === undefined) continue
+
+        await refs.ask(look, at)
+        await peek(seat)
+      }
+
+      // A local base whose ref is packed: git names its commit, once for that state of the file, as it does the others'.
+      for (const seat of baseAsks) {
+        const look = baseLook(seat)
+
+        if (look === undefined) continue
+
+        await baseRefs.ask(look, at)
+        await peekBase(seat)
+      }
+
+      await Promise.all(
+        seats.map(async seat => {
+          const seen = usable(seat)
+
+          if (seen?.target !== undefined) await counts.count(seat.seat, seat.source, seen.folder.commit, seen.target.commit, at)
+        }),
+      )
+
+      // The team is another one than this look started with (a hire, a let-go, a new base): what it read is of seats
+      // as they were, and the look that follows reads them as they are.
+      if (stopped || !hostLoaded || crew !== team) return
+
+      show(facts())
+
+      // Part B: the look at each seat's core, where its commits or its marks are other than at the last look. It is
+      // started and not awaited; what it finds enters the books in the cycle (`applyCore`).
+      for (const seat of seats) {
+        const commits = commitsOf(seat)
+
+        if (commits !== undefined) coreLookAt(team, seat, commits, remote(seat), counts.get(seat.seat, commits.folder, commits.target), at)
+      }
+
+      // What a session that only looks needs: for each seat the target, both commits, the number, and what the two
+      // commits were read from. A seat of which nothing could be read at this look keeps what was written of it.
+      const stored: Record<string, SyncSeat> = {}
+
+      for (const seat of seats) {
+        const old = sync.seats[seat.seat]
+        const seen = usable(seat)
+        const follows = baseRow(sync, seat.source, seat.base)?.follows
+        const target = follows === undefined ? undefined : targetOf(seat.base, follows)
+        // What a later build keeps of a seat beside these fields is carried along, and so are the copy of the seat's
+        // marks and what the last look at its core found (part B): both are written by the cycle, not by this look.
+        const rest = { ...(old?.rest === undefined ? {} : { rest: old.rest }), ...(old?.marks === undefined ? {} : { marks: old.marks }), ...(old?.core === undefined ? {} : { core: old.core }) }
+
+        if (seen?.target === undefined || target === undefined) {
+          if (old !== undefined) stored[seat.seat] = old.target === undefined || old.target.ref === target?.ref ? old : rest
+
+          continue
+        }
+
+        const both = isCommit(seen.folder.commit) && isCommit(seen.target.commit)
+        const count = both ? counts.get(seat.seat, seen.folder.commit, seen.target.commit) : undefined
+
+        stored[seat.seat] = {
+          ...rest,
+          ...(isCommit(seen.target.commit) ? { target: { ...target, commit: seen.target.commit } } : {}),
+          ...(isCommit(seen.folder.commit) ? { commit: seen.folder.commit } : {}),
+          ...(count === undefined ? {} : { behind: count }),
+          from: { folder: seen.folder.source, target: seen.target.source },
+          ...(seen.shallow ? { shallow: true } : {}),
+        }
+      }
+
+      // A member that works in a copy and has no base is compared with nothing: only the copy of its marks is kept.
+      for (const member of team.members) {
+        const marks = sync.seats[member.name]?.marks
+
+        if (stored[member.name] === undefined && marks !== undefined && member.worktree !== undefined) stored[member.name] = { marks }
+      }
+
+      sync.seats = stored
+      // A base no member has any more is forgotten with it.
+      sync.bases = sync.bases.filter(row => seats.some(seat => seat.base === row.base && key(seat.source) === key(row.source)))
+      await saveSync()
+    } catch (error) {
+      sys.log(`how far the seats are behind could not be read: ${String(error)}`)
+    } finally {
+      behindOut = false
+      asking -= 1
+
+      if (behindAgain) {
+        behindAgain = false
+        kick()
+      }
+
+      release()
+    }
+  }
+
+  /**
+   * Starts a round when one is due: the first one at the first look in which this office holds the folder and knows
+   * the switch, then one 10 minutes after the last round ended, while fetching is on. With fetching off the first
+   * round only asks what each base follows (one short question for each), so that a number can still be shown by the
+   * owner's own fetches. A base that joins the team between two rounds is asked about, and fetched, once at the look
+   * that first finds it.
+   */
+  function roundDue(team: CrewFile, at: number): void {
+    if (syncState !== 'ok') return
+
+    if (!firstRound) {
+      firstRound = true
+      startRound(team, sync.fetch ? 'regular' : 'follows', at)
+
+      return
+    }
+
+    // A clock that was set back does not hold the rounds off for good.
+    if (sync.fetch && roundsOut === 0 && roundAt !== undefined && (at - roundAt >= ROUND_MS || at < roundAt)) return startRound(team, 'regular', at)
+
+    // A base the office has never asked about (a member hired since the last round): once now, not at the next
+    // round, or its seat would show nothing for up to 10 minutes.
+    const met = basesOf(team).filter(one => baseRow(sync, one.source, one.base) === undefined && !metAt.has(baseId(one)) && !flying.has(baseId(one)))
+
+    if (met.length === 0 || roundsOut > 0) return
+
+    for (const one of met) metAt.set(baseId(one), at)
+
+    startRound(team, sync.fetch ? 'regular' : 'follows', at, met)
+  }
+
+  /**
+   * One round: every base of every repository, the repositories side by side, the bases of one repository one after
+   * the other. Started and never awaited: neither the cycle nor an action of the owner waits for a fetch. `regular`:
+   * the office's own round (60 s for each fetch); a base whose fetch was stopped at its time is left out until the
+   * owner has fetched it himself. `asked`: `/crew fetch` (10 minutes, every base). `follows`: no fetch, only the
+   * question what each base follows. `only`: these bases and no round (a base that is new to the office, or that
+   * a member was just given by command): the 10 minutes to the next round go on as they were.
+   */
+  function startRound(team: CrewFile, mode: 'regular' | 'asked' | 'follows', at: number, only?: { source: string; base: string }[]): void {
+    const due = (only ?? basesOf(team)).filter(one => {
+      const cut = stoppedAt.get(baseId(one))
+      const his = hisFetch.get(key(one.source))
+
+      // His own fetch after the stop lets the base be tried again. A file time ahead of the clock is no such fetch:
+      // it would be "later than the stop" at every round, and the base would be tried every 10 minutes after all.
+      return mode !== 'regular' || cut === undefined || (his !== undefined && his > cut && !ahead(his, at))
+    })
+
+    if (due.length === 0) {
+      if (only === undefined) roundAt = at
+
+      return
+    }
+
+    roundsOut += 1
+    asking += 1
+    void Promise.all(due.map(one => fetchOne(one, mode)))
+      .then(async () => {
+        // The fetch of a base that is new is no round: the next round comes when it was due anyway.
+        if (only === undefined) roundAt = await sys.now()
+      })
+      .catch(error => sys.log(`a round of fetches could not finish: ${String(error)}`))
+      .finally(() => {
+        roundsOut -= 1
+        asking -= 1
+        release()
+      })
+  }
+
+  /**
+   * The fetch of one base, behind whatever fetch of the same repository is under way or queued. A base whose fetch
+   * is under way is not fetched a second time: the caller takes that one's result. A question that is under way
+   * (`follows`: what the base follows, asked with fetching off) is no fetch: whoever wants one gets a fetch of its
+   * own behind the question. What it brought is left for the next cycle (`applyFetched`), which is asked for. Never
+   * rejects.
+   */
+  function fetchOne(one: { source: string; base: string }, mode: 'regular' | 'asked' | 'follows'): Promise<void> {
+    const id = baseId(one)
+    const under = flying.get(id)
+
+    if (under !== undefined && (mode === 'follows' || !questions.has(id))) return under
+
+    const run: Promise<void> = (repoBusy.get(key(one.source)) ?? Promise.resolve())
+      .then(async () => {
+        if (stopped) return
+
+        const got = mode === 'follows' ? { follows: await followsOf(sys, one.source, one.base), end: undefined } : await fetchBase(sys, { ...one, timeoutMs: mode === 'asked' ? FETCH_ASKED_MS : FETCH_MS })
+
+        if (stopped) return
+
+        fetched.push({ ...one, follows: got.follows, end: got.end, at: await sys.now(), only: mode === 'follows' })
+        kick()
+      })
+      .catch(error => sys.log(`a fetch of ${one.source} could not be made: ${String(error)}`))
+      .finally(() => {
+        // A fetch that was queued behind this base's question holds the base's place now.
+        if (flying.get(id) === run) {
+          flying.delete(id)
+          questions.delete(id)
+        }
+
+        if (repoBusy.get(key(one.source)) === run) repoBusy.delete(key(one.source))
+      })
+
+    flying.set(id, run)
+    repoBusy.set(key(one.source), run)
+
+    if (mode === 'follows') questions.add(id)
+    else questions.delete(id)
+
+    return run
+  }
+
+  /**
+   * Writes down what a base follows now. True when that is another ref than the one written before: when that one
+   * was fetched, and how its fetch ended, says nothing of this one (a number beside it would read as fetched when
+   * nothing of it ever was), so both are dropped with it.
+   */
+  function retargeted(row: SyncFile['bases'][number], follows: Follows): boolean {
+    const before = row.follows === undefined ? undefined : targetOf(row.base, row.follows)?.ref
+    const other = row.follows !== undefined && before !== targetOf(row.base, follows)?.ref
+
+    row.follows = follows
+
+    if (other) {
+      delete row.fetchedAt
+      delete row.last
+    }
+
+    return other
+  }
+
+  /**
+   * Takes the fetches that ended into the office's copy of `.crew/sync.json`, under the mutex: what the base
+   * follows, when it was fetched with success, how the last fetch ended. A line for the owner is told once for each
+   * repository, base and reason, and forgotten when that base is fetched with success again. A fetch that lost
+   * against another git at the same moment changes nothing and is told to nobody.
+   */
+  function applyFetched(team: CrewFile): void {
+    if (fetched.length === 0) return
+
+    const bases = basesOf(team)
+
+    for (const one of fetched.splice(0)) {
+      const id = baseId(one)
+
+      // A base no member has any more: nothing is kept of it, and nobody is told.
+      if (!bases.some(base => baseId(base) === id)) continue
+
+      let row = baseRow(sync, one.source, one.base)
+
+      if (row === undefined) {
+        row = { source: one.source, base: one.base }
+        sync.bases.push(row)
+      }
+
+      const told = `fetch:${one.source}|${one.base}`
+
+      if (one.follows !== undefined && retargeted(row, one.follows)) {
+        untell(told)
+        stoppedAt.delete(id)
+      }
+
+      if (one.only) continue
+
+      if (one.end === undefined) {
+        // No fetch is made for it: it follows no branch of a remote (any more). Git did answer the question.
+        if (one.follows !== undefined) {
+          delete row.fetchedAt
+          delete row.last
+          untell(told)
+          stoppedAt.delete(id)
+        }
+
+        continue
+      }
+
+      if (one.end.end === 'raced') continue
+
+      if (one.end.end === 'ok') {
+        row.fetchedAt = one.at
+        row.last = { end: 'ok', at: one.at }
+        untell(told)
+        stoppedAt.delete(id)
+
+        continue
+      }
+
+      row.last = { end: one.end.end, at: one.at, line: one.end.line }
+
+      // Stopped at its time: it started from nothing and would again. Not tried by a regular round until the
+      // office starts anew, he types `/crew fetch`, or he fetches there himself.
+      if (one.end.end === 'time') stoppedAt.set(id, one.at)
+      else stoppedAt.delete(id)
+
+      // A fetch that is not made has several reasons, and each asks something else of him: the line itself is the
+      // reason then, so that the next one is told once the first is put right.
+      tell(one.end.end === 'skip' ? `${told}:skip:${one.end.line}` : `${told}:${one.end.end}`, one.end.line)
+    }
+
+    void saveSync()
+  }
+
+  /**
+   * `/crew fetch`, `/crew fetch off`, `/crew fetch on`. The first starts a round with the long time limit whatever
+   * the switch says. `on` starts a regular round at once where fetching was off or the switch was not known, and
+   * nothing where it was on. No round is waited for: the answer comes at once.
+   */
+  function fetchNow(word: string): Promise<string> {
+    const what = word.trim().toLowerCase()
+
+    if (what !== '' && what !== 'on' && what !== 'off') return Promise.resolve(FETCH_USAGE)
+
+    return act(async team => {
+      if (syncState === 'unread') await loadSync()
+
+      if (what === '') {
+        // What is known to follow nothing is asked about again, and is no repository that is fetched.
+        const repos = new Set(
+          basesOf(team)
+            .filter(one => {
+              const follows = baseRow(sync, one.source, one.base)?.follows
+
+              return follows === undefined || follows.kind === 'remote'
+            })
+            .map(one => key(one.source)),
+        )
+
+        firstRound = true
+        startRound(team, 'asked', now)
+
+        return fetchingText(repos.size)
+      }
+
+      // He names the switch himself: a file that could not be read is written anew with it.
+      const wasOn = syncState === 'ok' && sync.fetch
+
+      syncState = 'ok'
+      sync.fetch = what === 'on'
+      await saveSync()
+
+      // Turned on where it was off, or where the file could not be read: a regular round starts now and is not
+      // waited for. Without it the first fetch would come when 10 minutes have passed since the last round, and the
+      // start's round that only asked what each base follows counts as one. The next round follows 10 minutes after
+      // this one ended. Typed while fetching is on, the command starts nothing.
+      if (what === 'on' && !wasOn) {
+        firstRound = true
+        startRound(team, 'regular', await sys.now())
+      }
+
+      return what === 'on' ? FETCH_ON : FETCH_OFF
+    })
+  }
+
+  /**
+   * `/crew set <name> base=<branch>`: the branch the member's work is cut from, from its next wake on. In three
+   * steps, the middle one outside the mutex: who the member is and whether the name can be a base; what git says of
+   * the name in the owner's repository (one short question, two more where it is no local branch); the roster.
+   * Where the base changed, fetching is on and the new base follows a branch of a remote, the fetch of that one
+   * base is started and not waited for. Crew makes no branch. A session keeps what it was told about itself while
+   * it lives, so a run in progress and an open window go on with the old base; branches that exist stay where they
+   * are.
+   */
+  async function rebase(name: string, base: string): Promise<string> {
+    let source: string | undefined
+
+    const refused = await act(async team => {
+      const member = findMember(team, name)
+
+      if (name === MANAGER) return noCopy(name)
+      if (member === undefined) return `No member named ${name}.`
+      if (member.source === undefined || member.worktree === undefined) return noCopy(name)
+
+      const wrong = baseRefusal(base)
+
+      if (wrong !== undefined) return wrong
+
+      source = member.source
+
+      return ''
+    })
+
+    if (source === undefined) return refused
+
+    const repo = source
+    const follows = await followsOf(sys, repo, base)
+
+    if (follows === undefined) return noAnswer(repo)
+
+    if (follows.kind === 'missing') {
+      const ask = (words: string[]): Promise<{ code: number; stdout: string }> => sys.exec(['git', '-C', repo, ...words], { timeoutMs: 5000 }).catch(() => ({ code: -1, stdout: '' }))
+      const listed = await ask(REMOTES_WORDS)
+      const remotes = listed.code === 0 ? parseRemotes(listed.stdout) : []
+      const found = remotes.length === 0 ? undefined : await ask(onRemotesWords(remotes, base))
+
+      return noBranch(base, repo, found?.code === 0 ? remoteWith(found.stdout, remotes, base) : undefined)
+    }
+
+    return act(async team => {
+      const member = findMember(team, name)
+
+      if (member === undefined) return `No member named ${name}.`
+
+      const was = member.base ?? ''
+      const changed = setBase(team, name, base)
+
+      if ('error' in changed) return changed.error
+
+      const stats = host.seats[name]
+
+      // The base of its last run was the one it had until now, where the books do not name one yet.
+      if (was !== base && stats !== undefined && stats.launchBase === undefined && stats.lastRequestAt > 0) {
+        stats.launchBase = was
+        dirty = true
+      }
+
+      // A conversation that exists was told the base of its last run: with another one its next prompt reads nothing
+      // of what was cached. (Set back to that base, it reads it again.)
+      const anew = base !== (stats?.launchBase ?? was) && member.started && stats?.fresh !== true && stats?.cleared !== true
+
+      // Step 7, part B: a change of the base ends an open sync with nothing marked, and drops the marks where the
+      // member had a base before (a first base keeps them: its core was checked at the commits they name). The
+      // record stays, empty, with the branch the folder stands on now: no sync is offered while it still stands there.
+      if (was !== base) {
+        const cored = seat(name)
+
+        if (cored.coreSync !== undefined) {
+          delete cored.coreSync
+          delete confirmMissAt[name]
+          dirty = true
+        }
+
+        if (was !== '') {
+          // (A hire whose onboarding is not reported done stays one.)
+          cored.coreMarks = { ...noMarks({ branch: runtime.heads?.[name]?.branch ?? '', base: was }), ...(cored.coreMarks?.hired === true ? { hired: true as const } : {}) }
+          dirty = true
+        }
+      }
+
+      setCrew(changed)
+      await save()
+
+      // What the new base follows was asked just now, not at the next round.
+      if (syncState === 'unread') await loadSync()
+
+      const row = baseRow(sync, repo, base)
+
+      if (row === undefined) sync.bases.push({ source: repo, base, follows })
+      else retargeted(row, follows)
+
+      void saveSync()
+
+      // The new base is fetched now, like a base that is new to the office: this one base, 60 s, no round, and not
+      // waited for. Otherwise its target would read `not fetched` until the next round. Not with fetching off, and
+      // not while the switch is not known.
+      if (was !== base && syncState === 'ok' && sync.fetch && follows.kind === 'remote') startRound(changed, 'regular', await sys.now(), [{ source: repo, base }])
+
+      const price = anew ? nextPromptUsd(stats, { word: 'cold', ageMs: 0 }, team.prices === undefined ? {} : { own: team.prices }) : undefined
+
+      return baseAnswer(name, base, anew, price === undefined ? undefined : usd(price))
+    })
+  }
+
+  // -------------------------------------------------------------------------------------------------------------
+  // A sync of a seat's core (step 7, part B)
+  // -------------------------------------------------------------------------------------------------------------
+  //
+  // The rules it holds to: every question to git runs beside the cycle and through one place (`cores`,
+  // src/io/coresync.ts); an answer changes the books only in the cycle (`applyCore`), and only while the base, the
+  // marks and the record of an open sync are the ones it was asked for; nothing here starts a run (the one clause
+  // that does is in the scheduler, `coreNow`), and a sync that was taken back or ended is not born again.
+  //
+  // not run: never with a real git through Crew, never with a real session, and nothing on Windows.
+
+  /** A run of the seat is in progress, or one that ended is not in the books yet. */
+  const working = (name: string): boolean => runtime.running[name] !== undefined || host.inflight[name] !== undefined || settlements.some(one => one.seat === name)
+  /** The record of an open sync as one word: a settlement and an answer of git belong to a record only while it reads the same. */
+  const recordKey = (order: CoreSync | undefined): string => (order === undefined ? '' : `${order.state}|${order.commit ?? ''}`)
+  const sameMarks = (a: CoreMarks | undefined, b: CoreMarks | undefined): boolean => JSON.stringify(a === undefined ? null : marksOut(a)) === JSON.stringify(b === undefined ? null : marksOut(b))
+
+  /** What a decision about one member's core is made from (`coreCase`), with the price its row shows and with a run that is not settled yet counted as work. */
+  function coreCaseOf(team: CrewFile, member: Member): CoreCase {
+    const priced = view().rows.find(one => one.name === member.name)?.nextUsd ?? null
+
+    return { ...coreCase({ now, crew: team, host, runtime }, member, priced), working: working(member.name) }
+  }
+
+  /**
+   * The look at one seat's core, from a look at how far the seats are behind (`readBehind`), which read its commits.
+   * A seat whose onboarding is not reported has no core yet. A seat that has no marks (it was onboarded before there
+   * were any) gets the commit its folder stands on, in the cycle. Else the look is made when it is due (`cores`):
+   * started here, not awaited, and what it found is handed to the cycle.
+   */
+  function coreLookAt(team: CrewFile, seat: BehindSeat, commits: { folder: string; target: string; base?: string }, remote: boolean, behind: number | undefined, at: number): void {
+    const member = findMember(team, seat.seat)
+    const stats = host.seats[seat.seat]
+    const marks = stats?.coreMarks
+
+    // A hire whose onboarding is not reported done has no service document to look at.
+    if (stopped || !hostLoaded || member === undefined || !onboardedOf(host, member) || marks?.hired === true) return
+
+    if (marks === undefined) {
+      // Only where the file was read: one that cannot be read may hold the copy of this seat's marks.
+      if (syncState === 'ok' && seeded.get(seat.seat) !== commits.folder) {
+        seeded.set(seat.seat, commits.folder)
+        coreFound.push({ kind: 'seed', seat: seat.seat, base: seat.base, commit: commits.folder })
+        kick()
+      }
+
+      return
+    }
+
+    const order = stats?.coreSync
+    const input: CoreLookInput = { source: seat.source, owns: member.owns ?? '', ...commits, remote, marks, busy: working(seat.seat) || order?.state === 'sent' || order?.state === 'ended', ...(behind === undefined ? {} : { behind }), now: at }
+    const kept = sync.seats[seat.seat]?.core
+
+    if (!cores.due(seat.seat, kept, input)) return
+
+    asking += 1
+    void cores
+      .look(seat.seat, kept, input)
+      .then(found => {
+        if (found === undefined || stopped || !hostLoaded) return
+
+        coreFound.push({ kind: 'look', seat: seat.seat, base: seat.base, asked: marksKey(marks), record: recordKey(order), ...found })
+        kick()
+      })
+      .catch(error => sys.log(`the look at the core of ${seat.seat} failed: ${String(error)}`))
+      .finally(() => {
+        asking -= 1
+        release()
+      })
+  }
+
+  /**
+   * What the questions about the seats' cores found is taken into the books, under the mutex (the cycle). First a
+   * seat that has no marks in the books takes the copy `.crew/sync.json` holds (a build that does not know the marks
+   * dropped them from the books and carried the file's along). Last, the copy is written where the books' marks are
+   * other than it.
+   */
+  function applyCore(team: CrewFile): void {
+    const copies = team.members.filter(one => one.kind === 'service' && one.worktree !== undefined)
+    let written = false
+    let drawn = false
+
+    if (syncState === 'ok') {
+      for (const member of copies) {
+        const copy = sync.seats[member.name]?.marks
+
+        if (copy !== undefined && host.seats[member.name]?.coreMarks === undefined) {
+          seat(member.name).coreMarks = copy
+          dirty = drawn = true
+        }
+      }
+    }
+
+    for (const found of coreFound.splice(0)) {
+      const member = findMember(team, found.seat)
+
+      // A seat that left the team: nothing is kept of it.
+      if (member === undefined || member.worktree === undefined) continue
+
+      const stats = seat(found.seat)
+
+      if (found.kind === 'seed') {
+        if (stats.coreMarks === undefined && sync.seats[found.seat]?.marks === undefined && (member.base ?? '') === found.base && onboardedOf(host, member)) {
+          stats.coreMarks = { seen: [found.commit] }
+          dirty = drawn = true
+        }
+
+        continue
+      }
+
+      if (found.kind === 'onboard') {
+        stats.coreMarks = onboardedMarks(stats.coreMarks, found.commit === '' ? undefined : found.commit)
+        dirty = drawn = true
+
+        continue
+      }
+
+      if (found.kind === 'look') {
+        // Only while the base, the marks and the record are the ones the look was asked for. A look that comes too
+        // late leaves nothing: the next one is asked for what is there now.
+        if (stats.coreMarks === undefined || (member.base ?? '') !== found.base || marksKey(stats.coreMarks) !== found.asked || recordKey(stats.coreSync) !== found.record) continue
+
+        if (!sameMarks(stats.coreMarks, found.marks)) {
+          stats.coreMarks = found.marks
+          dirty = true
+        }
+
+        sync.seats[found.seat] = { ...(sync.seats[found.seat] ?? {}), core: found.answers }
+        written = drawn = true
+
+        // On the screen at once, where the last look read these very commits.
+        const facts = runtime.behind?.[found.seat]
+
+        if (facts?.commits !== undefined && facts.commits.target === found.answers.target && facts.commits.folder === found.answers.folder) runtime.behind = { ...runtime.behind, [found.seat]: { ...facts, core: found.answers } }
+
+        continue
+      }
+
+      const order = stats.coreSync
+
+      // The answer belongs to the record that ended with that commit, and to no other: a sync that was taken back
+      // or ended by a change of the base is not born again.
+      if (order?.state !== 'ended' || order.commit !== found.commit) continue
+
+      if (found.answer === undefined) {
+        confirmMissAt[found.seat] = now
+
+        continue
+      }
+
+      if (found.answer === 'yes') {
+        // Asked while the core was checked against another commit than it is now: asked again (`coreSweep`).
+        if (stats.coreMarks?.synced !== found.synced) continue
+        // Not where today's target holds the commit the core is checked against and the sync's commit does not:
+        // that mark is the newer one, and a late answer does not move it back.
+        if (found.forward) stats.coreMarks = moveSynced(stats.coreMarks ?? noMarks(), found.commit)
+      } else {
+        say(notDoneLine(found.seat, order))
+      }
+
+      delete stats.coreSync
+      delete confirmMissAt[found.seat]
+      dirty = drawn = true
+    }
+
+    if (syncState === 'ok') {
+      for (const member of copies) {
+        const marks = host.seats[member.name]?.coreMarks
+        const row = sync.seats[member.name]
+
+        if (marks !== undefined && !sameMarks(row?.marks, marks)) {
+          sync.seats[member.name] = { ...(row ?? {}), marks: marksOut(marks) }
+          written = true
+        }
+      }
+    }
+
+    if (written) void saveSync()
+    if (drawn) deps.ui.changed()
+  }
+
+  /**
+   * The records of open syncs against what is in flight, at every look and so at every start of the office: a record
+   * that is `sent` while no run of its member is in flight or waits to be settled is `ordered` again (the next mail
+   * gets the text anew, and no run is started for it: nobody knows how far the lost run came, and one yes to `now`
+   * buys one run); one that `ended` is asked about again when the last question got no answer and a minute has
+   * passed.
+   */
+  function coreSweep(team: CrewFile): void {
+    for (const member of team.members) {
+      const stats = host.seats[member.name]
+      const order = stats?.coreSync
+
+      if (stats === undefined || order === undefined) continue
+
+      if (order.state === 'sent' && runtime.running[member.name] === undefined && !settlements.some(one => one.seat === member.name)) {
+        stats.coreSync = againSync(order, true)
+        dirty = true
+      } else if (order.state === 'ended' && !confirming.has(member.name)) {
+        const missed = confirmMissAt[member.name]
+
+        // A clock that was set back does not hold the question off for good.
+        if (missed === undefined || now - missed >= 60_000 || now < missed) void coreConfirm(member.name)
+      }
+    }
+  }
+
+  /**
+   * A sync ended with a result: git is asked, in the member's copy and beside the cycle, whether the commit the
+   * text named is held by what the folder stands on, and if not, by the branch the folder stood on when the sync was
+   * sent. One yes is a yes. Two times no, or a name git does not know, is a no. Where it is a yes, whether that
+   * commit holds the one the core was checked against before, and if not, whether today's target still holds that
+   * one: only where it does, the mark stays. The cycle takes the answer (`applyCore`). Never rejects.
+   */
+  async function coreConfirm(name: string): Promise<void> {
+    const member = crew === undefined ? undefined : findMember(crew, name)
+    const order = host.seats[name]?.coreSync
+
+    if (member?.worktree === undefined || order?.state !== 'ended' || order.commit === undefined || confirming.has(name)) return
+
+    const folder = member.worktree
+    const commit = order.commit
+    const branch = order.branch ?? ''
+    const synced = host.seats[name]?.coreMarks?.synced
+    let answer: 'yes' | 'no' | undefined
+    let forward = true
+
+    confirming.add(name)
+    asking += 1
+
+    try {
+      const here = yesNoOf(await cores.ask(name, folder, holdsWords(commit, 'HEAD')))
+
+      if (here === 'yes') {
+        answer = 'yes'
+      } else if (here !== undefined) {
+        const there = branch === '' ? 'unknown' : yesNoOf(await cores.ask(name, folder, holdsWords(commit, `refs/heads/${branch}`)))
+
+        answer = there === 'yes' ? 'yes' : there === undefined ? undefined : 'no'
+      }
+
+      if (answer === 'yes' && synced !== undefined && synced !== commit) {
+        const moves = yesNoOf(await cores.ask(name, folder, holdsWords(synced, commit)))
+
+        // A commit git does not know is held by nothing, and holds nothing back.
+        if (moves === undefined) {
+          answer = undefined
+        } else if (moves === 'no') {
+          // The sync's commit does not hold the mark. Where today's target does not hold it either, the target was
+          // rewritten and the mark moves; where it does, the mark stays. Without an answer nothing changes.
+          const today = runtime.behind?.[name]?.commits?.target
+          const still = today === commit ? 'no' : today === synced ? 'yes' : today === undefined ? undefined : yesNoOf(await cores.ask(name, folder, holdsWords(synced, today)))
+
+          if (still === 'yes') forward = false
+          else if (still !== 'no') answer = undefined
+        }
+      }
+    } catch (error) {
+      answer = undefined
+      sys.log(`git could not be asked about the sync of ${name}: ${String(error)}`)
+    } finally {
+      confirming.delete(name)
+      asking -= 1
+
+      if (!stopped && hostLoaded) {
+        coreFound.push({ kind: 'confirm', seat: name, commit, synced, answer, forward })
+        kick()
+      }
+
+      release()
+    }
+  }
+
+  /**
+   * The onboarding run of a member was settled and its report says done: the commit its folder stands on, as git
+   * names it now, becomes a mark (`seen`), for every member that works in a copy, with or without a base. Git is
+   * asked beside the cycle; the cycle takes the answer. Where git names none, the member has no mark. Never rejects.
+   */
+  async function coreOnboarded(name: string, folder: string): Promise<void> {
+    asking += 1
+
+    try {
+      const commit = objectOf(await cores.ask(name, folder, HEAD_WORDS))
+
+      // Where git did not name the commit the member has no mark, and its core reads as never checked.
+      if (!stopped && hostLoaded) {
+        coreFound.push({ kind: 'onboard', seat: name, commit: commit ?? '' })
+        kick()
+      }
+    } catch (error) {
+      sys.log(`git could not be asked where ${name} stands: ${String(error)}`)
+    } finally {
+      asking -= 1
+      release()
+    }
+  }
+
+  /**
+   * What the office writes into one mail of a member for a sync and for its orders' branches (`coreMail`), with the
+   * questions to git that needs. For each order of a work item: whether its branch exists in the member's copy.
+   * Where one does not and the base follows a branch of a remote that is not gone there: the commits of the local
+   * base and of the target, read from their files, and git's answer for that pair (the one the last look kept, or
+   * asked now). All of it before the office checks which sessions are open, which stays the last thing before a
+   * start. `sync`: the record this mail carries, with whether its text could be written. Never rejects.
+   */
+  async function coreMailFor(team: CrewFile, member: Member, batch: Envelope[]): Promise<{ after: Record<string, string>; text?: string; sync?: { commit: string; written: boolean } }> {
+    const name = member.name
+    const order = host.seats[name]?.coreSync
+    const sent = order?.state === 'sent' && order.commit !== undefined ? order : undefined
+    const orders = branchOrders(batch)
+
+    if (member.worktree === undefined || member.source === undefined || (sent === undefined && orders.length === 0)) return { after: {} }
+
+    try {
+      const facts = runtime.behind?.[name]
+      const follows = facts !== undefined && facts.base === (member.base ?? '') ? facts.follows : undefined
+      const target = follows === undefined ? undefined : targetOf(member.base ?? '', follows)
+      const local = target?.local === true
+      const gone = follows?.kind === 'remote' && facts?.last?.end === 'gone'
+      const there: Record<string, boolean | undefined> = {}
+      let commit: string | undefined
+      let pair: [number, number] | undefined
+
+      for (const env of orders) {
+        const end = await cores.ask(name, member.worktree, branchWords(orderBranch(name, env.work ?? '')))
+
+        // Exit code 1 says the branch is not there; any other end but 0 says nothing.
+        there[env.id] = end === undefined || end.failed !== undefined ? undefined : end.code === 0 ? true : end.code === 1 ? false : undefined
+      }
+
+      if (target !== undefined && !local && !gone && (member.base ?? '') !== '' && orders.some(env => there[env.id] === false)) {
+        const at = await sys.now()
+        const dir = heads.dir(member.root)
+        const seen = dir === undefined ? undefined : await refs.peek({ folder: member.root, dir, target: target.ref }, at)
+        const based = dir === undefined ? undefined : await baseRefs.peek({ folder: member.root, dir, target: `refs/heads/${member.base ?? ''}` }, at)
+        const base = based?.target?.commit ?? ''
+
+        if (seen?.target !== undefined && isCommit(seen.target.commit) && isCommit(base)) {
+          const kept = sync.seats[name]?.core
+
+          commit = seen.target.commit
+          pair = base === commit ? [0, 0] : kept?.pair !== undefined && kept.base === base && kept.target === commit ? kept.pair : pairOf(await cores.ask(name, member.source, pairWords(base, commit)))
+        }
+      }
+
+      const made = coreMail({ name, base: member.base ?? '', doc: copyDoc(member.worktree), orders, there, local, gone, ...(commit === undefined ? {} : { target: commit }), ...(pair === undefined ? {} : { pair }), ...(sent === undefined ? {} : { sync: sent }), marks: host.seats[name]?.coreMarks })
+
+      return { ...made, ...(sent?.commit === undefined ? {} : { sync: { commit: sent.commit, written: made.text !== undefined } }) }
+    } catch (error) {
+      sys.log(`the sync of ${name} could not be written into its mail: ${String(error)}`)
+
+      return { after: {}, ...(sent?.commit === undefined ? {} : { sync: { commit: sent.commit, written: false } }) }
+    }
+  }
+
+  /**
+   * A run of the seat was settled (rule: every settlement moves the record of a sync that was sent with it). With a
+   * result, and with the text in its mail: the record has `ended`, and git is asked. Every other end (it never
+   * started, it failed, it was cut at the spend limit, he stopped it, the conversation was lost, the mail was built
+   * without the text): `ordered` again. One yes to `now` buys one run: where the run carried the text and the model
+   * answered, the order is not started a second time and rides the member's next mail; a run that ended before the
+   * model answered is tried again as a run with mail is. A record that is not `sent` with this run's commit is left
+   * as it is, so a settlement that is applied twice moves it once.
+   */
+  function settleCore(done: Settlement, result: boolean): void {
+    const stats = host.seats[done.seat]
+    const order = stats?.coreSync
+
+    if (stats === undefined || order?.state !== 'sent') return
+
+    if (result && done.core?.written === true && done.core.commit === order.commit) {
+      stats.coreSync = endedSync(order, done.end.text)
+      delete confirmMissAt[done.seat]
+      void coreConfirm(done.seat)
+    } else {
+      stats.coreSync = againSync(order, !done.elsewhere && done.core?.written === true && (done.end.ok || done.end.answeredAt > 0))
+    }
+
+    dirty = true
+  }
+
+  /** `/crew sync <name> done`: under the mutex what is refused, beside it the questions to git, under it again what the answer changes. */
+  async function coreDone(name: string): Promise<string> {
+    let asked: { folder: string; commit: string; target: string; synced: string | undefined; base: string } | undefined
+
+    const refused = await act(async team => {
+      const member = findMember(team, name)
+
+      if (member === undefined) return `no member ${name}`
+
+      const c = coreCaseOf(team, member)
+      const no = doneRefusal(c)
+
+      if (no !== undefined) return no
+      if (member.worktree === undefined || c.commit === undefined || c.behind === null) return noAnswerLine(name)
+
+      const stats = seat(name)
+
+      // A sync that ended and waits for git: the record goes, and git is asked on his word.
+      if (stats.coreSync?.state === 'ended') {
+        delete stats.coreSync
+        delete confirmMissAt[name]
+        dirty = true
+        await save()
+      }
+
+      asked = { folder: member.worktree, commit: c.commit, target: c.behind.target, synced: stats.coreMarks?.synced, base: member.base ?? '' }
+
+      return ''
+    })
+
+    if (asked === undefined) return refused
+
+    const { folder, commit, target, synced, base } = asked
+    const held = yesNoOf(await cores.ask(name, folder, holdsWords(commit, 'HEAD')))
+
+    if (held === undefined) return noAnswerLine(name)
+    if (held !== 'yes') return lacksAnswer(name, target, commit)
+
+    // Whether the target's commit holds the one the core was checked against before. Yes: the mark moves forward.
+    // No: the target was rewritten, and the mark moves to it. Without an answer nothing changes.
+    if (synced !== undefined && synced !== commit && yesNoOf(await cores.ask(name, folder, holdsWords(synced, commit))) === undefined) return noAnswerLine(name)
+
+    return act(async team => {
+      const member = findMember(team, name)
+
+      if (member === undefined) return `no member ${name}`
+
+      const stats = seat(name)
+
+      // Only while the base and the mark are the ones git was asked for.
+      if ((member.base ?? '') !== base || stats.coreMarks?.synced !== synced) return noAnswerLine(name)
+      if (stats.coreSync?.state === 'sent') return `${name} is syncing now`
+
+      stats.coreMarks = moveSynced(stats.coreMarks ?? noMarks(), commit)
+      // A sync that was ordered goes too: there is nothing left for it to do.
+      delete stats.coreSync
+      delete confirmMissAt[name]
+      dirty = true
+      await save()
+
+      return doneAnswer(name, target, commit)
+    })
+  }
+
+  /** `/crew sync <name>`, `later`, `off`, `done` (the `Office` type says what each does). */
+  function coreCommand(name: string, words: string[]): Promise<string> {
+    const word = (words[0] ?? '').trim().toLowerCase()
+
+    if (name.trim() === '' || words.length > 1 || !['', 'later', 'done', 'off'].includes(word)) return Promise.resolve(SYNC_USAGE)
+    if (word === 'done') return unlocked(() => coreDone(name))
+
+    return act(async team => {
+      const member = findMember(team, name)
+
+      if (member === undefined) return `no member ${name}`
+
+      if (word === 'off') {
+        const stats = host.seats[name]
+        const answer = offAnswer(name, stats?.coreSync)
+
+        if (answer.goes && stats !== undefined) {
+          delete stats.coreSync
+          delete confirmMissAt[name]
+          dirty = true
+          await save()
+        }
+
+        return answer.text
+      }
+
+      const how = word === 'later' ? 'mail' : 'now'
+
+      now = await sys.now()
+
+      const c = coreCaseOf(team, member)
+      const refused = coreRefusal(c, how)
+
+      if (refused !== undefined) return refused
+
+      seat(name).coreSync = orderedSync(how, now)
+      dirty = true
+      await save()
+
+      return orderedAnswer(c, how)
+    })
   }
 
   /** The scheduler's steps applied, and the books saved. What it decided to start is added to `launches`. */
@@ -962,9 +2921,21 @@ export function createOffice(deps: HostDeps): Office {
             const batch = action.do === 'run' ? action.batch : []
             // The boss asked for this compaction (the mark is still there: `compacted` comes after `compact`).
             const asked = action.do === 'compact' && runtime.compactAsked[action.seat] === true
+            // Step 7, part B: a sync that is ordered is sent with the run that is put in flight here, if its text can
+            // be written now (the target's commit is known and not gone, the folder stands on a branch of the
+            // member's own, no change of the base holds it back). Otherwise it stays ordered, and a run that was
+            // planned for the sync alone is not started: it would carry nothing.
+            const order = action.do === 'run' ? host.seats[action.seat]?.coreSync : undefined
+            const sender = order?.state === 'ordered' ? findMember(team, action.seat) : undefined
+            const sendable = sender === undefined ? undefined : coreSendable(coreCase({ now, crew: team, host, runtime }, sender))
+
+            if (action.do === 'run' && batch.length === 0 && sendable === undefined) break
+            if (order !== undefined && sendable !== undefined) seat(action.seat).coreSync = sentSync(order, sendable)
 
             runtime.running[action.seat] = { startedAt: now, activity: 'starting', compact: action.do === 'compact', batch: batch.map(env => env.id), ...(asked ? { asked } : {}) }
             answered.delete(action.seat)
+            // What the seat reported before this run is not a report of this run (G6).
+            if (action.do === 'run') reported.delete(action.seat)
 
             if (action.do === 'run') host.inflight = { ...host.inflight, [action.seat]: batch.map(env => env.id) }
             // In the books like a run's batch: a member's own window reads there that the office is using the seat.
@@ -1065,6 +3036,10 @@ export function createOffice(deps: HostDeps): Office {
 
     host.ledger = fold(host.ledger, env, team, owner)
     host.mail = [...host.mail, { id: env.id, ts: env.ts, from: env.from, to: env.to, kind: env.kind, work: env.work ?? '', first: firstLine(env.text, 80) }].slice(-40)
+
+    // G6: a member's own report, sent in a run that is in progress or was settled in this cycle. One the office wrote
+    // in a member's name is not the member's words.
+    if (env.kind === 'report' && owner === env.from && findMember(team, owner) !== undefined && (runtime.running[owner] !== undefined || recordsDue.some(one => one.seat === owner))) reported.set(owner, env)
 
     if (env.kind === 'report' && env.status === 'done' && env.re !== undefined && host.ledger.doneOrders.includes(env.re)) seat(env.from).doneOrder = env.re
 
@@ -1227,9 +3202,10 @@ export function createOffice(deps: HostDeps): Office {
    * conversation id, and its beat carries it. The seat takes that id as `clear` gives one. Not while a run of the
    * seat is still to be settled into the old conversation's figures, and never an id another seat holds. What the
    * new conversation has cost so far is not known here (a turn may have ended there already), so the books keep no
-   * total of it: its first line's total is the one they go on from. Never throws.
+   * total of it: its first line's total is the one they go on from. `left`: the seat's record as the conversation
+   * before left it, where the books already hold a turn of the new one (G10). Never throws.
    */
-  async function follow(name: string, sessionId: string): Promise<void> {
+  async function follow(name: string, sessionId: string, left?: { record: SeatRecord | undefined }): Promise<void> {
     try {
       const team = crew
       const member = team === undefined ? undefined : findMember(team, name)
@@ -1240,11 +3216,25 @@ export function createOffice(deps: HostDeps): Office {
       if (sessionId === team.manager.sessionId || team.members.some(one => one.sessionId === sessionId)) return
       if (runtime.running[name] !== undefined || host.inflight[name] !== undefined || settlements.some(one => one.seat === name)) return
 
-      await reseat(team, member, sessionId, true)
+      await reseat(team, member, sessionId, true, left)
       say(`${name}: cleared in its window`)
     } catch (error) {
       warn(`the clear in ${name}’s window could not be followed`, error)
     }
+  }
+
+  /**
+   * G1 for a turn in a member's own window: the turn's own time, and the model it names. The window is started with
+   * the flags of the member's runs (`windowArgv`), so the key is the one of the settings as they are now: the line
+   * does not say which settings its window was started with. (A window that stayed open across a change of the
+   * member's settings is booked with the new key, though it still runs on the old ones.)
+   */
+  function stampTurn(stats: SeatStats, member: Member, line: WindowLine): void {
+    if (!(line.ts > 0) || crew === undefined) return
+
+    stats.lastRequestAt = Math.max(stats.lastRequestAt, line.ts)
+    if (line.model !== '') stats.model = line.model
+    stats.launchKey = launchKey(effective(crew, member))
   }
 
   /**
@@ -1269,6 +3259,15 @@ export function createOffice(deps: HostDeps): Office {
     let turns = 0
     let last: WindowLine | undefined
     let talked = false
+    // G7: what each conversation read of the boss's instructions in these turns, by its id: the latest line says it.
+    const read = new Map<string, string>()
+    // G9, G10: the conversations these turns say were given what a new one is given.
+    const told = new Set<string>()
+    // G10: the seat's record before the first of these turns that is of the newest line's conversation: what the
+    // conversation before that one left, should the seat be found to have gone over to it (`follow` below).
+    const newest = lines[lines.length - 1]
+    let before = stats.record
+    let into = false
 
     for (const line of lines) {
       // A conversation the boss started in the window with `/clear` is another one: its total is not this seat's
@@ -1283,6 +3282,22 @@ export function createOffice(deps: HostDeps): Office {
       if (own && line.context > 0) stats.contextTokens = line.context
       if (own && line.window > 0) stats.contextWindow = line.window
       if (own) talked = true
+      if (own) stampTurn(stats, member, line)
+
+      // G6: a turn in the window is what the seat last did, whichever conversation it was of.
+      stats.record = turnRecord(stats.record, line)
+
+      if (line.sessionId === newest?.sessionId) into = true
+      if (!into) before = stats.record
+      // G10: a turn of another conversation than the new one the seat holds is one of the conversation before it,
+      // read only now: it is part of what that one left.
+      if (stats.arrival !== undefined && stats.arrival.sessionId === member.sessionId && line.sessionId !== member.sessionId) stats.arrival = { ...stats.arrival, left: stats.record }
+
+      if (line.harness !== undefined) read.set(line.sessionId, line.harness)
+      if (line.arrival === true) {
+        told.add(line.sessionId)
+        toldInWindows.add(line.sessionId)
+      }
 
       if (line.changed) {
         turns += 1
@@ -1292,10 +3307,8 @@ export function createOffice(deps: HostDeps): Office {
 
     dirty = true
 
-    const newest = lines[lines.length - 1]
-
     if (newest !== undefined && closed !== undefined && newest.sessionId !== member.sessionId && closed.sessionId === newest.sessionId) {
-      await follow(name, newest.sessionId)
+      await follow(name, newest.sessionId, { record: before })
 
       // Followed (not an id of another seat's, no run to settle): the books go on from that line's own figures.
       if (crew !== undefined && findMember(crew, name)?.sessionId === newest.sessionId) {
@@ -1303,13 +3316,29 @@ export function createOffice(deps: HostDeps): Office {
         if (newest.context > 0) stats.contextTokens = newest.context
         if (newest.window > 0) stats.contextWindow = newest.window
         if (newest.total > 0) stats.sessionUsd = newest.total
+        stampTurn(stats, findMember(crew, name) ?? member, newest)
         setCrew({ ...crew, members: crew.members.map(one => (one.name === name ? { ...one, started: true } : one)) })
         dirty = true
       }
     } else if (talked && !member.started && crew !== undefined) {
+      // G9: a new hire whose first turn was in its window, and whose window did not say that it handed the service
+      // document over: the seat stops being a new hire here, so its first mail is marked to carry it.
+      if (!told.has(member.sessionId) && arriving(stats, member) !== undefined && stats.arrival === undefined) arrive(stats, member.sessionId, undefined)
+
       // A turn ended there, so the conversation exists: its next run resumes it.
       setCrew({ ...crew, members: crew.members.map(one => (one.name === name ? { ...one, started: true } : one)) })
     }
+
+    // G7: the window gave the seat's conversation the boss's instructions itself (no office stands between the boss
+    // and his prompt there), and its line says which list. Booked for the conversation the seat holds now, so a run
+    // of the office does not head its mail with a list the member has just read.
+    const holder = crew === undefined ? undefined : findMember(crew, name)?.sessionId
+    const given = holder === undefined ? undefined : read.get(holder)
+
+    if (holder !== undefined && given !== undefined) noteSeen(seat(name), holder, given)
+    // G9, G10: the window gave the seat's conversation what a new one is given, and its line says so: the office
+    // does not put the two parts at the head of that conversation's next mail again.
+    if (holder !== undefined && told.has(holder)) arrived(seat(name), holder)
 
     if (last === undefined) return
 
@@ -1566,12 +3595,27 @@ export function createOffice(deps: HostDeps): Office {
     let end: RunEnd
     let directory: number | undefined
     let elsewhere = false
+    let started: string | undefined
+    let startedBase: string | undefined
+    let delivered: { sessionId: string; digest: string } | undefined
+    let arrival: { sessionId: string } | undefined
+    let core: { commit: string; written: boolean } | undefined
 
     try {
       const team = crew
       const member = team === undefined ? undefined : findMember(team, one.seat)
 
       if (team === undefined || member === undefined || claude === undefined) throw new Error('cannot start: the seat or claude is gone')
+
+      // Step 7, part B: what this mail carries for a sync of the member's core and for the branches of its orders.
+      // Git is asked here, before the office checks which sessions are open: that check stays the last thing
+      // before the start.
+      const cored = one.compact ? undefined : await coreMailFor(team, member, one.batch)
+
+      if (cored?.sync !== undefined) core = cored.sync
+      // A run that was planned for a sync alone carries nothing without the sync's text: it is not started, and
+      // settles as a run that failed (a wait that grows, and after six tries the seat waits for the boss).
+      if (!one.compact && one.batch.length === 0 && cored?.text === undefined) throw new Error('the sync could not be written into a mail')
 
       // Right before the spawn: two processes on one session id fork its history.
       const live = await liveSessions(sys, claude)
@@ -1583,7 +3627,8 @@ export function createOffice(deps: HostDeps): Office {
 
       const stats = seat(one.seat)
       const fresh = !member.started || stats.fresh === true
-      let input = stdinLine(COMPACT_PROMPT)
+      // G7: a seat the boss has instructions for is asked to keep them through the summary.
+      let input = stdinLine(compactPrompt(instructionsFor(harness, one.seat).length > 0))
 
       if (!one.compact) {
         // A conversation that starts again after its transcript was lost, or the first run after the boss cleared the
@@ -1595,12 +3640,39 @@ export function createOffice(deps: HostDeps): Office {
         // Its last run was stopped at the spend limit with this mail in it (the rule `again` follows for a failed run).
         const cut = stats.cut === 'limit' && one.batch.some(env => (stats.lastBatch ?? []).includes(env.id))
         const ctx = await frameCtx(one.seat, one.batch, team, { again: one.again, ...(cut ? { cut } : {}), ...(lost === undefined ? {} : { lost }) })
+        // G7: the boss's instructions head the mail, whole, when this conversation has not read them as they are
+        // now; a seat whose last one was dropped is told so. Taken as the frame is written: what he changes while
+        // the run goes on is news to it afterwards.
+        // Not before the office has read its copy: an empty list that only means "not read yet" would tell the seat
+        // that he took them back.
+        const due = harnessLoaded ? harnessDelivery(harness, one.seat, seenBy(stats, member.sessionId)) : undefined
+
+        if (due !== undefined) delivered = { sessionId: member.sessionId, digest: due.digest }
+
+        // G9, G10: the first mail of a new conversation carries what the conversation before it left and the
+        // seat's service document, each as far as there is one. Both are read here, from the books and from the
+        // file, and no model is asked. The same mail again after a run that failed: the mark leaves the books only
+        // where the run ended well. A compaction is no mail, and a conversation that is compacted is not new.
+        //
+        // not run: no first mail of a new conversation was ever read by a real model (the tests read the frame on
+        // the machine in memory).
+        const first = arriving(stats, member)
+        const path = serviceDocPath(office, member)
+        const parts = first === undefined ? {} : { left: first.left === undefined ? '' : leftText(first.left, zone(first.left.at)), doc: path === undefined ? '' : docSection(await readServiceDoc(sys, office, member), team.policy.maxAttachChars, path) }
+
+        if (first !== undefined) arrival = { sessionId: member.sessionId }
 
         directory = ctx.directory ? shown : undefined
-        input = stdinLine(renderBatch(one.batch, ctx))
+        input = stdinLine(renderBatch(one.batch, { ...ctx, ...(due === undefined ? {} : { harness: due.text }), ...parts, ...(cored?.text === undefined ? {} : { sync: cored.text }), ...(cored === undefined || Object.keys(cored.after).length === 0 ? {} : { after: cored.after }) }))
       }
 
       const { argv, env } = launchArgv({ claude, crew: team, member, pluginRoot, office, fresh })
+
+      // The settings as this run takes them: the boss may change them while it runs, and the books keep the key of
+      // the run that really answered (G1).
+      started = launchKey(effective(team, member))
+      // And the base it was told: a run with another base reads nothing of what this one caches.
+      startedBase = member.worktree === undefined ? undefined : (member.base ?? '')
 
       // Another office took the folder while this run was being prepared (PROTOCOL 1): the run is that office's to start.
       if (!hostLoaded) throw new Error('stopped')
@@ -1649,7 +3721,7 @@ export function createOffice(deps: HostDeps): Office {
     }
 
     children.delete(one.seat)
-    settlements.push({ seat: one.seat, batch: one.batch, end, compact: one.compact, directory, elsewhere, ...(one.asked === true ? { asked: true } : {}) })
+    settlements.push({ seat: one.seat, batch: one.batch, end, compact: one.compact, directory, elsewhere, ...(one.asked === true ? { asked: true } : {}), ...(started === undefined ? {} : { launchKey: started }), ...(startedBase === undefined ? {} : { launchBase: startedBase }), ...(delivered === undefined ? {} : { harness: delivered }), ...(arrival === undefined ? {} : { arrival }), ...(core === undefined ? {} : { core }) })
     kick()
   }
 
@@ -1750,6 +3822,10 @@ export function createOffice(deps: HostDeps): Office {
     host.compacting = host.compacting.filter(name => name !== done.seat)
     dirty = true
 
+    // Step 7, part B: the record of a sync that was sent with this run. With a result only where the run ended well
+    // and was not cut at the spend limit; at every other end the sync is ordered again. A compaction carries none.
+    if (!done.compact) settleCore(done, !done.elsewhere && end.ok && !(limitOf(team, done.seat) !== null && end.text.trim() === LIMIT_CUT))
+
     if (done.elsewhere) {
       runtime.elsewhere = runtime.elsewhere === undefined ? undefined : [...new Set([...runtime.elsewhere, done.seat])]
       liveAt = now
@@ -1783,10 +3859,33 @@ export function createOffice(deps: HostDeps): Office {
         tokensOut: end.tokensOut,
         count: end.ok,
       })
+
+      // G6: what the seat last did is written behind this cycle's ingest (`noteRecord`), for a mail run that ended
+      // well or whose model answered at all. A run that never reached its model did nothing. The text of a run
+      // that failed is the engine's error, not the member's last words.
+      // A run whose mail was a sync alone worked on no order: it is not written down as work on one.
+      if (!done.compact && (end.ok || end.answeredAt > 0)) recordsDue.push({ seat: done.seat, batch: done.batch, text: end.ok ? end.text : '', since: readAt, at: now, ...(done.batch.length === 0 && done.core !== undefined ? { syncAlone: true } : {}) })
     }
 
     // The window is the model's, whatever became of the run. A result that names none leaves the one that is known.
     if (end.contextWindow > 0) stats.contextWindow = end.contextWindow
+
+    // G1: when the seat's model last answered, and what that run was. A mail run: the arrival of its last own answer
+    // in the stream, whatever became of the run afterwards (one that hangs in a command is settled up to 45 minutes
+    // later). A compaction shows no answer in its stream: it made its request when it ended well. A run that reached
+    // no model leaves every figure as it was.
+    const answeredAt = done.compact ? (end.ok ? now : 0) : end.answeredAt
+
+    if (answeredAt > 0) {
+      stats.lastRequestAt = answeredAt
+      if (end.model !== '') stats.model = end.model
+      if (done.launchKey !== undefined) stats.launchKey = done.launchKey
+      if (done.launchBase !== undefined) stats.launchBase = done.launchBase
+      // Only a result that names what its own conversation wrote says which lifetime the account's entries get: a
+      // compaction names nothing there (its own request wrote five-minute entries in the recorded compaction of an
+      // account whose runs write one-hour ones, so it says nothing of the account).
+      if (end.cacheWrite.short + end.cacheWrite.long > 0) stats.cacheShort = end.cacheWrite.long === 0
+    }
 
     if (!done.compact) await costless(team, done.seat, readAt)
 
@@ -1804,6 +3903,8 @@ export function createOffice(deps: HostDeps): Office {
         // The engine's own count of what it kept leaves out what it puts back afterwards (the files last read): the
         // next run's first request says what the conversation really weighs, and growth is measured from there.
         stats.baseline = 0
+        // G7: what the summary kept of the boss's instructions is not known: the seat reads them again with its next mail.
+        blurSeen(stats)
       } else {
         sys.log(`compaction of ${done.seat} failed: ${end.error ?? 'no result'}`)
       }
@@ -1859,6 +3960,13 @@ export function createOffice(deps: HostDeps): Office {
       if (end.contextTokens > 0) stats.contextTokens = end.contextTokens
       if (stats.baseline === 0 && end.firstContext > 0) stats.baseline = end.firstContext
       if (done.directory !== undefined) stats.directorySeen = done.directory
+      // G7: the conversation has read the boss's instructions that headed this run's mail: only here, where the run
+      // that carried them ended well. (After a run that failed they head the mail again.)
+      if (done.harness !== undefined) noteSeen(stats, done.harness.sessionId, done.harness.digest)
+      // G9, G10: the same for what a new conversation is given: its first mail was read, it is new no longer.
+      if (done.arrival !== undefined) arrived(stats, done.arrival.sessionId)
+      // The engine compacted the conversation in the middle of this run: the rest of the run went on from a summary.
+      if (end.compacted !== undefined) blurSeen(stats)
       if (member !== undefined && !member.started) setCrew({ ...team, members: team.members.map(one => (one.name === done.seat ? { ...one, started: true } : one)) })
 
       if (end.denials.length > 0) deps.ui.line(`${done.seat}: denied — ${end.denials.join(', ')}`)
@@ -1871,6 +3979,8 @@ export function createOffice(deps: HostDeps): Office {
 
     // The batch goes again, but the member may have read it and written mail before the run failed.
     host.ledger = handed(host.ledger, done.batch, done.seat, readAt)
+    // G7: a run that failed after the engine compacted its conversation leaves a summary behind all the same.
+    if (end.compacted !== undefined) blurSeen(stats)
 
     // The boss ended it himself (halt): the seat is already paused and nothing failed.
     if (end.error === 'stopped') return
@@ -1885,6 +3995,17 @@ export function createOffice(deps: HostDeps): Office {
 
       if (move === 'fresh') {
         stats.fresh = true
+        // The conversation is gone: the one that starts in its place has made no request (G1), and has read nothing
+        // of the boss's instructions (G7).
+        unstamp(stats)
+        unseen(stats)
+
+        // G9, G10: the conversation that starts in its place is a new one, and is told what the lost one left. One
+        // that was new already (its first run never got as far as a conversation) keeps what it is to be told, and
+        // a new hire that never had a conversation has nothing left.
+        const lost = findMember(team, done.seat)
+
+        if (lost !== undefined && lost.started && stats.arrival?.sessionId !== lost.sessionId) arrive(stats, lost.sessionId, stats.record)
 
         // A compaction the boss asked for while this run was on its way has nothing left to compact.
         if (runtime.compactAsked[done.seat] === true) {
@@ -1895,6 +4016,13 @@ export function createOffice(deps: HostDeps): Office {
         // "already in use": the conversation is there. A seat still marked for a new start (its conversation was
         // lost, and the run that started it again was cut off) would otherwise be started with --session-id for good.
         stats.fresh = false
+
+        // G9: a new hire whose first run was cut off after it had made the conversation stops being known as a new
+        // hire here, and its first mail has not been read: the mark keeps the service document due.
+        const hired = findMember(team, done.seat)
+
+        if (hired !== undefined && stats.arrival === undefined && arriving(stats, hired) !== undefined) arrive(stats, hired.sessionId, undefined)
+
         setCrew({ ...team, members: team.members.map(one => (one.name === done.seat ? { ...one, started: true } : one)) })
       }
 
@@ -1926,16 +4054,118 @@ export function createOffice(deps: HostDeps): Office {
     failed(done.seat, error, done.batch.map(env => env.id))
   }
 
-  /** Hands the manager's batch to its model. Outside the cycle; its result is applied under the mutex. */
+  /**
+   * G6: what a seat last did, written where its run was settled and with no model call. Under the mutex, behind the
+   * ingest of the cycle that settled the run, so the run's last report is in the books.
+   *
+   * `task` is the order the run worked on: the one its last report answers; without a report, the newest order of
+   * its batch; without that, the newest order the seat has read and that is still open (a run that was woken by a
+   * colleague's reply works on the order it already had). `last`: `lastOf`. Git's words are asked for outside the
+   * mutex (`gitWords`) and come a moment later; until then, and for a custom member, which has no repository, the
+   * record has none. Never throws.
+   */
+  async function noteRecord(team: CrewFile, due: RecordDue): Promise<void> {
+    try {
+      const member = findMember(team, due.seat)
+      const report = reported.get(due.seat)
+
+      reported.delete(due.seat)
+
+      if (member === undefined) return
+
+      const sent = report !== undefined && report.ts >= due.since ? report : undefined
+
+      // Step 7, part B: the onboarding run was settled and its report says done: the commit its folder stands on
+      // becomes a mark of its core.
+      if (sent?.work === ONBOARD && sent.status === 'done' && member.kind === 'service' && member.worktree !== undefined) void coreOnboarded(due.seat, member.worktree)
+      if (due.syncAlone === true) return
+      const read = openTo(host.ledger, due.seat)
+        .filter(item => item.kind === 'order' && item.deliveredAt !== undefined)
+        .sort((a, b) => b.ts - a.ts)[0]
+      let order: Pick<Envelope, 'work' | 'text'> | undefined
+
+      if (sent?.re !== undefined) {
+        // The office's own copy of the order the report answers: by then a `done` report has closed the item.
+        const copy = due.batch.find(env => env.kind === 'order' && env.id === sent.re)?.text ?? (sent.work === undefined || sent.work === ONBOARD ? undefined : await sys.read(paths.order(sent.work, due.seat, sent.re)))
+
+        order = { ...(sent.work === undefined ? {} : { work: sent.work }), text: copy ?? host.ledger.open.find(item => item.id === sent.re)?.first ?? '' }
+      }
+
+      order ??= [...due.batch].reverse().find(env => env.kind === 'order') ?? (read === undefined ? undefined : { ...(read.work === undefined ? {} : { work: read.work }), text: read.first })
+
+      const record: SeatRecord = { at: due.at, task: taskOf(order), last: lastOf(sent?.text, due.text), branch: '', commit: '', files: null, names: [] }
+
+      seat(due.seat).record = record
+      dirty = true
+
+      if (member.kind !== 'custom') void gitWords(due.seat, record, member.root)
+    } catch (error) {
+      warn(`what ${due.seat} last did could not be noted`, error)
+    }
+  }
+
+  /**
+   * Git's words for a record (G6): asked outside the mutex (git is not fast enough to stand under it), written under
+   * it. A record that is no longer the seat's by then (a second run was settled, a turn of its window was booked) is
+   * left as it is: its own words are on their way, or were its line's. Never rejects.
+   */
+  async function gitWords(name: string, record: SeatRecord, folder: string): Promise<void> {
+    asking += 1
+
+    try {
+      const words = await stateOf(sys, folder)
+
+      await serial(async () => {
+        const stats = host.seats[name]
+
+        // Another office took the folder meanwhile, or this one was stopped: the books are not this one's to write.
+        if (words === undefined || stopped || !hostLoaded || stats === undefined || stats.record !== record) return
+
+        stats.record = { ...record, ...words }
+        // G10: a conversation that ended in this moment left this record, and git's words belong to it.
+        if (stats.arrival?.left === record) stats.arrival = { ...stats.arrival, left: stats.record }
+        dirty = true
+        await save()
+        deps.ui.changed()
+      })
+    } catch (error) {
+      sys.log(`git's words about ${name} could not be noted: ${String(error)}`)
+    } finally {
+      asking -= 1
+      release()
+    }
+  }
+
+  /**
+   * Hands the manager's batch to its model. Outside the cycle; its result is applied under the mutex.
+   *
+   * G7: the hand-over is headed with the boss's instructions for the manager when its conversation has not read them
+   * as they are now, as a member's mail is. Not as context beside the prompt, the way they ride a prompt of the
+   * boss's own: the engine sends a prompt a mod submits past every hook except that mod's own, so whether this
+   * mod's own `prompt.submit` hook sees its hand-over depends on which hook the call was made from, and a block put
+   * beside the prompt there may never arrive. In the frame's own text it arrives either way, and only once.
+   *
+   * not run: which of the two happens in a real session was never looked at, and neither was a manager's model
+   * reading the block at the head of a hand-over.
+   */
   async function handOver(batch: Envelope[]): Promise<void> {
     let entered = true
+    let delivered: { sessionId: string; digest: string } | undefined
 
     try {
       const team = crew
 
       if (team === undefined) throw new Error('no crew')
 
-      await deps.submit(renderBatch(batch, await frameCtx(MANAGER, batch, team, { again: false })))
+      const ctx = await frameCtx(MANAGER, batch, team, { again: false })
+      // The conversation is asked for only where there is something to say or to take back: an office without a
+      // harness hands over exactly as it always did.
+      const id = instructionsFor(harness, MANAGER).length > 0 || seenAny(host.seats[MANAGER]) ? await deps.sessionId() : ''
+      const due = instructed(id)
+
+      if (due !== undefined) delivered = { sessionId: id, digest: due.digest }
+
+      await deps.submit(renderBatch(batch, due === undefined ? ctx : { ...ctx, harness: due.text }))
       handFails = 0
       handAt = 0
       untell('handover')
@@ -1959,6 +4189,8 @@ export function createOffice(deps: HostDeps): Office {
 
       host.pending = { ...host.pending, [MANAGER]: (host.pending[MANAGER] ?? []).filter(env => !ids.has(env.id)) }
       host.ledger = deliver(host.ledger, batch, MANAGER, await sys.now())
+      // Only here, where the prompt entered: a hand-over the engine refused has told the conversation nothing.
+      if (delivered !== undefined) noteSeen(seat(MANAGER), delivered.sessionId, delivered.digest, true)
       dirty = true
       await save()
     })
@@ -2086,7 +4318,8 @@ export function createOffice(deps: HostDeps): Office {
     await registerSeat(sys, made.member.sessionId, office, name)
     // Its conversation does not exist yet: whatever its total says later was spent by this seat's own runs, also
     // by one that ends without a result.
-    host.seats = { ...host.seats, [name]: { ...zeroStats(), sessionUsd: 0 } }
+    // Its core has no mark yet (step 7, part B): the first comes when its onboarding run is settled.
+    host.seats = { ...host.seats, [name]: { ...zeroStats(), sessionUsd: 0, ...(made.member.kind === 'service' && made.member.worktree !== undefined ? { coreMarks: hiredMarks() } : {}) } }
     host.onboardPending = [...host.onboardPending.filter(one => one !== name), name]
     host.directory += 1
     host.hiredSinceSync = true
@@ -2471,6 +4704,20 @@ export function createOffice(deps: HostDeps): Office {
       delete pending[name]
       delete inflight[name]
       delete runtime.compactAsked[name]
+
+      // Step 7, part B: a let-go ends a sync with nothing marked, and the marks go with the seat: a member that is
+      // hired under this name later starts with none. The copy in `.crew/sync.json` goes at the next look, which
+      // keeps a row only for a member of the team.
+      const left = host.seats[name]
+
+      if (left !== undefined) {
+        delete left.coreMarks
+        delete left.coreSync
+      }
+
+      delete confirmMissAt[name]
+      seeded.delete(name)
+
       host.pending = pending
       host.inflight = inflight
       host.compacting = host.compacting.filter(one => one !== name)
@@ -2492,6 +4739,10 @@ export function createOffice(deps: HostDeps): Office {
   }
 
   function set(name: string, words: string[]): Promise<string> {
+    const based = baseWords(words)
+
+    if (based !== undefined) return 'error' in based ? Promise.resolve(based.error) : unlocked(() => rebase(name, based.base))
+
     return act(async team => {
       const parsed = parseSet(words)
 
@@ -2569,10 +4820,11 @@ export function createOffice(deps: HostDeps): Office {
    * what is open to it (`cleared`: its first frame is headed like a lost conversation's). What held the seat back
    * goes with the old conversation, and so does what the compaction rules remember of it. A pause stays. Under the
    * mutex; it saves. `typed`: the conversation was started in the member's own window, and may have cost something
-   * already: the books keep no total of it. The old id's registry row goes only when the roster that names the new
+   * already: the books keep no total of it. `left`: what the old conversation left, where the seat's record is
+   * already a later one (G10). The old id's registry row goes only when the roster that names the new
    * one is on disk: an office that starts from a file that still names the old id finds its row.
    */
-  async function reseat(team: CrewFile, member: Member, sessionId: string, typed = false): Promise<void> {
+  async function reseat(team: CrewFile, member: Member, sessionId: string, typed = false, left?: { record: SeatRecord | undefined }): Promise<void> {
     const name = member.name
     const stats = seat(name)
 
@@ -2582,6 +4834,14 @@ export function createOffice(deps: HostDeps): Office {
     stats.contextTokens = 0
     stats.baseline = 0
     stats.directorySeen = 0
+    // The new conversation has made no request: no word of warm or cold, and no model, until it has (G1). What the
+    // seat last did (`record`) stays: the new conversation is told of it.
+    unstamp(stats)
+    // Nor has it read the boss's instructions (G7): its first mail is headed with them.
+    unseen(stats)
+    // And it is a new one (G9, G10): its first prompt carries the seat's service document and what the conversation
+    // before it left, the record as it is now unless the caller knows an earlier one (`left`).
+    arrive(stats, sessionId, left === undefined ? stats.record : left.record, typed)
     if (typed) delete stats.sessionUsd
     else stats.sessionUsd = 0
     stats.fresh = false
@@ -2701,7 +4961,10 @@ export function createOffice(deps: HostDeps): Office {
 
       await save()
 
-      return `${name}: ${(host.pending[name]?.length ?? 0) > 0 ? 'running' : 'nothing waiting'}${copy.tail}`
+      // Step 7, part B: a sync that is ordered for now waited behind the hold too, and starts a run with no mail.
+      const syncs = coreNow({ now, crew: crew ?? team, host, runtime }, name)
+
+      return `${name}: ${(host.pending[name]?.length ?? 0) > 0 || syncs ? 'running' : 'nothing waiting'}${copy.tail}`
     })
   }
 
@@ -2816,10 +5079,15 @@ export function createOffice(deps: HostDeps): Office {
       stats.sessionId = reading.sessionId
       stats.contextTokens = reading.contextTokens
       delete stats.sessionUsd
+      unstamp(stats)
     } else if (reading.contextTokens > 0) {
       // The engine has no figure for a conversation that was just compacted until it answers again: the last one stays.
       stats.contextTokens = reading.contextTokens
     }
+
+    // G7: a compaction the mod made of the manager's own conversation: what its summary kept of the boss's
+    // instructions is not known, and they ride its next prompt again. One he types himself is not seen here.
+    if (kind === 'compact') blurSeen(stats, known ? reading.sessionId : undefined)
 
     if (reading.usd === null || !known) {
       tell(`nocost:${MANAGER}`, `${MANAGER}: the engine reports no cost, its limit cannot be held`)
@@ -2853,6 +5121,14 @@ export function createOffice(deps: HostDeps): Office {
     }
 
     if (JSON.stringify(stats) !== before) dirty = true
+
+    // G1: a reading is taken where a turn of the manager starts and where it ends, and after a compaction: each is a
+    // moment its model was asked. The model is named by the reading of a turn that ended. Which lifetime its cache
+    // entries get is not known here (`cacheShort` stays false), and it has no settings of the crew's (`launchKey`).
+    // Behind the comparison above: a reading that found nothing new is no reason to write the books, and its stamp
+    // goes to disk with whatever is saved next (a turn's end always is).
+    stats.lastRequestAt = at
+    if (reading.model !== '') stats.model = reading.model
 
     await save()
     deps.ui.changed()
@@ -3011,6 +5287,21 @@ export function createOffice(deps: HostDeps): Office {
     return { blocks: [managerRules(team, office)], entered: () => void serial(async () => inPrompt(id)).catch(() => undefined) }
   }
 
+  /**
+   * G7: what the manager's next prompt carries of the boss's instructions, by the conversation it goes into: the
+   * whole list when that conversation has not read it as it is now, the line that takes it back when the list is
+   * empty and the conversation still holds one; undefined when there is nothing to say. Never a section of the
+   * system prompt: a section that changes does not reach a conversation that has made a request (measured for the
+   * manager rules). Beside the boss's own prompt it is a block of context (`bossContext`); a hand-over of team mail
+   * is headed with it (`handOver`).
+   *
+   * Nothing before the office has read its copy of the harness: the books are read first, and a prompt that falls
+   * between the two would find an empty list that only means "not read yet", and take the instructions back.
+   */
+  function instructed(id: string): { text: string; digest: string } | undefined {
+    return id === '' || !harnessLoaded ? undefined : harnessDelivery(harness, MANAGER, seenBy(host.seats[MANAGER], id))
+  }
+
   async function bossContext(fresh?: boolean): Promise<{ blocks: string[]; entered: () => void; dropped: () => void }> {
     const none = { blocks: [], entered: () => undefined, dropped: () => undefined }
     const team = crew
@@ -3035,7 +5326,9 @@ export function createOffice(deps: HostDeps): Office {
     if (spoken) runtime.submitting = riding.map(env => env.id)
 
     const owed = openTo(host.ledger, MANAGER).filter(item => item.deliveredAt !== undefined)
-    const blocks = brief ? [managerRules(team, office)] : []
+    // G7: the boss's instructions for the manager, when this conversation has not read them as they are now.
+    const due = instructed(id)
+    const blocks = [...(brief ? [managerRules(team, office)] : []), ...(due === undefined ? [] : [due.text])]
 
     try {
       if (riding.length > 0 || owed.length > 0) blocks.push(...bossBlocks(riding, owed, await frameCtx(MANAGER, riding, team, { again: false })))
@@ -3061,6 +5354,8 @@ export function createOffice(deps: HostDeps): Office {
           host.ledger = deliver(host.ledger, riding, MANAGER, await sys.now())
 
           if (brief && !host.briefed.includes(id)) host.briefed = [...host.briefed, id]
+          // Only here, where the prompt entered: one that was dropped has told the conversation nothing.
+          if (due !== undefined) noteSeen(seat(MANAGER), id, due.digest, true)
 
           dirty = true
           await save()
@@ -3123,9 +5418,9 @@ export function createOffice(deps: HostDeps): Office {
     // Where a member's window script lies (the pane fills in the name), once the kind of machine is known.
     const script = platform === undefined ? '' : join(paths.openDir, scriptFile('{name}', platform))
 
-    if (crew === undefined) return { product: '', office, halted: runtime.halted ?? 'starting', script, rows: [], works: [], mail: [] }
+    if (crew === undefined) return { product: '', office, halted: runtime.halted ?? 'starting', script, rows: [], works: [], mail: [], instructions: [], hooks: [] }
 
-    return buildView({ now, crew, host, runtime }, office, script)
+    return buildView({ now, crew, host, runtime }, office, script, harness)
   }
 
   /**
@@ -3205,10 +5500,19 @@ export function createOffice(deps: HostDeps): Office {
     left,
     bossContext,
     mailContext,
+    instruct,
+    instructions,
+    uninstruct,
+    hook,
+    hooks,
+    unhook,
+    harness: () => harness,
     hire,
     fire,
     bring: (name, file) => unlocked(() => bring(name, file)),
     set,
+    fetch: fetchNow,
+    coreSync: coreCommand,
     pause,
     run: name => unlocked(() => run(name)),
     compact,

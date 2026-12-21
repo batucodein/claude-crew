@@ -4,7 +4,12 @@
 import { finishRun, lineReader, newRunState, reduceRun } from '../core/stream'
 import type { RunOutcome, Sys } from '../core/types'
 
-export type RunEnd = RunOutcome & { compacted?: { pre: number; post: number }; firstContext: number }
+/**
+ * `answeredAt`: when the last answer of the run's own model arrived, by this machine's clock; 0 when none did. A run
+ * can end long after it (a command that hangs until the time limit ends the run), so the end of the run is not when
+ * the provider last heard of the conversation.
+ */
+export type RunEnd = RunOutcome & { compacted?: { pre: number; post: number }; firstContext: number; answeredAt: number }
 
 export type RunHandle = {
   /** Resolves once the child has exited: never rejects. */
@@ -39,6 +44,7 @@ export function startRun(sys: Sys, req: RunRequest): RunHandle {
   let state = newRunState()
   let stderr = ''
   let reason: 'stopped' | 'timeout' | undefined
+  let answeredAt = 0
 
   // What the office does with an activity line or a tool result is its own business: a failure there (a pane that is
   // gone) is logged and must not cut the reading of a member's stream short.
@@ -79,6 +85,10 @@ export function startRun(sys: Sys, req: RunRequest): RunHandle {
               () => child.stop(),
             )
           }
+
+          // The run's own model answered: the clock is read here, at the line's arrival, before the next line is
+          // looked at. A clock that does not answer leaves the stamp of the answer before it: the run is read on.
+          if (state.answers !== before.answers) answeredAt = await sys.now().catch(() => answeredAt)
         }
       }
     } catch (error) {
@@ -95,7 +105,7 @@ export function startRun(sys: Sys, req: RunRequest): RunHandle {
 
     const end = await child.exit.catch(() => ({ code: null }))
 
-    return { ...finishRun(state, { code: end.code, stderr, reason }), compacted: state.compacted, firstContext: state.firstContext }
+    return { ...finishRun(state, { code: end.code, stderr, reason }), compacted: state.compacted, firstContext: state.firstContext, answeredAt }
   })()
 
   return {

@@ -114,6 +114,13 @@ export function localMonth(ts: number, offsetMin: number): string {
   return Number.isNaN(at.getTime()) ? '' : at.toISOString().slice(0, 7)
 }
 
+/** `YYYY-MM-DD` on the boss's own calendar; `offsetMin` as for `localMonth`. '' for a time that is none (0 too: nothing was ever written at the epoch). */
+export function localDay(ts: number, offsetMin: number): string {
+  const at = new Date(ts + offsetMin * 60_000)
+
+  return !(ts > 0) || Number.isNaN(at.getTime()) ? '' : at.toISOString().slice(0, 10)
+}
+
 /** One line: every run of white space (line ends too) becomes a space; cut to `max`. */
 export function oneLine(text: string, max = 200): string {
   return clip(clean(text).replace(/\s+/g, ' ').trim(), max)

@@ -4,12 +4,18 @@
 // before anyone uses it. No value read earlier stands in for a file: what is on disk is all there is.
 
 import { parseCard, renderCard } from '../core/cards'
-import { normalizeCrew, storedCrew } from '../core/config'
+import { normalizeCrew, storedCrew, worktreeOf } from '../core/config'
+import { copyDoc } from '../core/copies'
+import { coreMarksOf, coreSyncOf } from '../core/coresync'
+import { MAX_BEFORE, copyOf } from '../core/harness'
+import type { Harness } from '../core/harness'
+import { hookLines, withHookLine } from '../core/hooks'
+import type { HookLine } from '../core/hooks'
 import { newLedger } from '../core/ledger'
-import { isUnder, join, key, resolve, safeName } from '../core/paths'
+import { basename, isUnder, join, key, resolve, safeName } from '../core/paths'
 import { clip, completeLines, parseJson, utcDay } from '../core/text'
 import { OFFICE } from '../core/types'
-import type { Card, Category, CrewFile, Envelope, HostFile, Kind, Ledger, MailLine, MonthSpend, OpenItem, Ready, ReportStatus, ScopeStats, SeatStats, SpendKind, SpendLine, Sys } from '../core/types'
+import type { Card, Category, CrewFile, Envelope, HostFile, Kind, Ledger, MailLine, Member, MonthSpend, OpenItem, Ready, ReportStatus, ScopeStats, SeatRecord, SeatStats, SpendKind, SpendLine, Sys } from '../core/types'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Paths
@@ -50,6 +56,11 @@ export function officePaths(office: string): {
   windowFile: (seat: string) => string
   openDir: string
   openSettings: string
+  harness: string
+  harnessCopy: string
+  hookLogDir: string
+  hookLog: (seat: string) => string
+  hookHome: string
 } {
   return {
     crew: join(office, 'crew.json'),
@@ -79,6 +90,17 @@ export function officePaths(office: string): {
     // The scripts that open a member's window, and the settings file such a window is started with.
     openDir: join(office, '.crew', 'open'),
     openSettings: join(office, '.crew', 'open', 'window.json'),
+    // The boss's own instructions and hooks for the seats (G7): his file, which the office alone reads, and the
+    // office's checked copy of it, which every session reads.
+    harness: join(office, 'harness.json'),
+    harnessCopy: join(office, '.crew', 'harness.json'),
+    // The lines the boss's hooks left in a member's runs (G8), one file per seat, written by that member's session.
+    hookLogDir: join(office, '.crew', 'harness'),
+    hookLog: seat => join(office, '.crew', 'harness', `${part(seat)}.jsonl`),
+    // The folder every command of a hook is started in (G8): the office's own state folder. No model can write
+    // there (the manager's by the office's own files, a member by the office zone), and it is there whenever a hook
+    // is in force, because the copy the hooks are read from lies in it.
+    hookHome: join(office, '.crew'),
   }
 }
 
@@ -263,10 +285,57 @@ function ledgerOf(raw: unknown): Ledger | undefined {
   return { v: 1, at: amount(r.at), seq: table(r.seq, counter), open: rows(r.open, openItemOf), scopes: table(r.scopes, scopeOf), doneOrders: strings(r.doneOrders).slice(-DONE_ORDERS) }
 }
 
+/** How many names of changed files a record holds (src/core/copies.ts `parseStatus` gives no more). */
+const RECORD_NAMES = 3
+
+// What a seat last did (G6): every field with its own default, so a record of an older shape still reads.
+function seatRecordOf(raw: unknown): SeatRecord | undefined {
+  const r = rec(raw)
+
+  if (r === undefined) return undefined
+
+  return {
+    at: amount(r.at),
+    task: typeof r.task === 'string' ? r.task : '',
+    last: typeof r.last === 'string' ? r.last : '',
+    branch: typeof r.branch === 'string' ? r.branch : '',
+    commit: typeof r.commit === 'string' ? r.commit : '',
+    // Absent is not zero: null says that git was not asked or did not answer.
+    files: typeof r.files === 'number' && Number.isSafeInteger(r.files) && r.files >= 0 ? r.files : null,
+    names: strings(r.names).slice(0, RECORD_NAMES),
+  }
+}
+
+// G7: one conversation and the digest of the boss's instructions it read; undefined when either is missing.
+function seenOf(raw: unknown): { sessionId: string; digest: string } | undefined {
+  const r = rec(raw)
+  const sessionId = str(r?.sessionId)
+  const digest = str(r?.digest)
+
+  return sessionId === undefined || digest === undefined ? undefined : { sessionId, digest }
+}
+
+// G9, G10: the conversation that is new, and the record the one before it left (none for a new hire). Without a
+// conversation it says nothing.
+function arrivalOf(raw: unknown): { sessionId: string; left?: SeatRecord } | undefined {
+  const r = rec(raw)
+  const sessionId = str(r?.sessionId)
+  const left = seatRecordOf(r?.left)
+
+  return sessionId === undefined ? undefined : { sessionId, ...(left === undefined ? {} : { left }) }
+}
+
+// Every field of a seat's stats is named here: one that is not is lost at the next read of host.json.
 function seatStatsOf(raw: unknown): SeatStats | undefined {
   const r = rec(raw)
 
   if (r === undefined) return undefined
+
+  const record = seatRecordOf(r.record)
+  // G7: a conversation and what it read. Without both it says nothing, and the seat is given its list again.
+  const harnessSeen = seenOf(r.harnessSeen)
+  const harnessBefore = (Array.isArray(r.harnessBefore) ? r.harnessBefore : []).flatMap(one => seenOf(one) ?? []).slice(-MAX_BEFORE)
+  const arrival = arrivalOf(r.arrival)
 
   const lastError = str(r.lastError)
   const hold = str(r.hold)
@@ -277,6 +346,9 @@ function seatStatsOf(raw: unknown): SeatStats | undefined {
   // Absent is not zero: a total the books never saw is not one they cover (src/core/books.ts `unseenOf`).
   const sessionUsd = num(r.sessionUsd)
   const sessionId = str(r.sessionId)
+  // Step 7, part B: what the seat's core was checked against, and a sync of it that is open.
+  const coreMarks = coreMarksOf(r.coreMarks)
+  const coreSync = coreSyncOf(r.coreSync)
 
   return {
     runs: amount(r.runs),
@@ -299,6 +371,17 @@ function seatStatsOf(raw: unknown): SeatStats | undefined {
     ...(sessionUsd === undefined || sessionUsd < 0 ? {} : { sessionUsd }),
     ...(sessionId === undefined ? {} : { sessionId }),
     ...(r.cut === 'limit' ? { cut: 'limit' as const } : {}),
+    lastRequestAt: amount(r.lastRequestAt),
+    model: typeof r.model === 'string' ? r.model : '',
+    cacheShort: r.cacheShort === true,
+    launchKey: typeof r.launchKey === 'string' ? r.launchKey : '',
+    ...(typeof r.launchBase === 'string' && r.launchBase.length <= 512 ? { launchBase: r.launchBase } : {}),
+    ...(coreMarks === undefined ? {} : { coreMarks }),
+    ...(coreSync === undefined ? {} : { coreSync }),
+    ...(record === undefined ? {} : { record }),
+    ...(harnessSeen === undefined ? {} : { harnessSeen }),
+    ...(harnessBefore.length === 0 ? {} : { harnessBefore }),
+    ...(arrival === undefined ? {} : { arrival }),
   }
 }
 
@@ -447,6 +530,163 @@ export async function saveCrew(sys: Sys, office: string, crew: CrewFile): Promis
 
   await sys.write(paths.crew, text)
   await sys.write(paths.crewBak, text)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The harness (G7): the boss's `harness.json` and the office's copy of it
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * The boss's `harness.json` as it parses, for the office alone to read (a session reads `loadHarness`). `none`: there
+ * is no such file. `broken`: it is there and `why` it cannot be used: it does not parse after the retries of every
+ * JSON file here (he may be saving it this moment), or it cannot be read at all.
+ */
+export async function readHarnessFile(sys: Sys, office: string): Promise<{ state: 'ok'; value: unknown } | { state: 'none' } | { state: 'broken'; why: string }> {
+  const path = officePaths(office).harness
+  const got = await settled(sys, path)
+
+  if (got.is === 'ok') return { state: 'ok', value: got.value }
+  if (got.is === 'broken') return { state: 'broken', why: 'not valid JSON' }
+
+  // `read` answers undefined for a file it cannot read as well as for one that is not there; `real` tells the two apart.
+  return (await sys.real(path)) === undefined ? { state: 'none' } : { state: 'broken', why: 'cannot be read' }
+}
+
+/** Writes the boss's `harness.json`, one field per line: he reads and edits this file. */
+export async function saveHarnessFile(sys: Sys, office: string, file: Record<string, unknown>): Promise<void> {
+  await sys.write(officePaths(office).harness, pretty(file))
+}
+
+/**
+ * The office's copy of the harness, `.crew/harness.json`: what is in force, for every session to read (a member's own
+ * session too). `none`: no copy was ever written, which is an office without a harness. `broken`: a file is there
+ * and is no copy; what is in force is then not known, which is not the same as nothing.
+ *
+ * `ok` says that of the instructions. The hooks of the copy are read apart (G8): `hooksOf(harness)` in
+ * src/core/harness.ts gives the list, or undefined when the copy's `hooks` cannot be read, which whoever runs hooks
+ * treats as `broken`.
+ */
+export async function loadHarness(sys: Sys, office: string): Promise<{ state: 'ok'; harness: Harness } | { state: 'none' } | { state: 'broken' }> {
+  const path = officePaths(office).harnessCopy
+  const got = await settled(sys, path)
+  const harness = got.is === 'ok' ? copyOf(got.value) : undefined
+
+  if (harness !== undefined) return { state: 'ok', harness }
+
+  return got.is === 'missing' && (await sys.real(path)) === undefined ? { state: 'none' } : { state: 'broken' }
+}
+
+/**
+ * What the office's copy of the harness looks like on disk: its size and time; '' when the listing of `.crew` shows
+ * none. One listing of a small folder: a session asks before every tool call (G8), so that a hook that was added,
+ * changed or dropped holds from the next call on. It says only whether to read again, never what is in force: a
+ * listing that fails reads as '' like a file that is not there, and `loadHarness` then tells the two apart.
+ */
+export async function harnessStamp(sys: Sys, office: string): Promise<string> {
+  const entry = (await sys.list(join(office, '.crew'))).find(one => one.name === 'harness.json' && one.kind === 'file')
+
+  return entry === undefined ? '' : `${entry.size}:${entry.mtimeMs}`
+}
+
+// Whether a seat's file of hook lines is Crew's to read and write: nothing is there yet, or a plain file at its real
+// place. Through a link planted there the member's session would write into another file, and the office would read
+// another file out to the boss. (The engine has no no-follow call: a link swapped in after this look is not caught.)
+async function ownHookLog(sys: Sys, office: string, seat: string): Promise<boolean> {
+  const real = await sys.real(officePaths(office).hookLog(seat))
+
+  if (real === undefined) return true
+
+  const home = (await sys.real(office))?.path ?? office
+
+  return real.kind === 'file' && key(real.path) === key(officePaths(home).hookLog(seat))
+}
+
+/**
+ * One more line a hook of the boss's left in a member's run (G8), written by that member's session. There is no
+ * append: the file is read and written whole, and keeps its last 50 lines. A file that is there and cannot be read
+ * is written anew: what it held is lost, and a hook that still fails says so again. Rejects, and writes nothing, when
+ * what is there is not the seat's own file (a link, a folder).
+ */
+export function appendHookLine(sys: Sys, office: string, seat: string, line: HookLine): Promise<void> {
+  const file = officePaths(office).hookLog(seat)
+
+  return locked(`${file}|hooks`, async () => {
+    if (!(await ownHookLog(sys, office, seat))) throw new Error(`${file} is not a plain file`)
+
+    await sys.write(file, withHookLine(await sys.read(file), line))
+  })
+}
+
+/** A seat's file of hook lines is not read above this size, in bytes: fifty lines of Crew's own are a tenth of it. */
+const MAX_HOOK_LOG = 200_000
+
+/**
+ * The lines the hooks left in the runs of `seats`, for the office to tell the boss of: each seat whose file does not
+ * look as it did in `seen` (size and time; a seat without a file is ''). One listing, and one read for each file
+ * that changed. `seen` is answered as it is now. A file that is larger than fifty lines can be was not written by
+ * Crew and is not read (the member's next line cuts it to its last fifty); neither is what is no plain file at its
+ * real place.
+ */
+export async function readHookLines(sys: Sys, office: string, seats: string[], seen: Record<string, string>): Promise<{ lines: Record<string, HookLine[]>; seen: Record<string, string> }> {
+  const paths = officePaths(office)
+  const entries = await sys.list(paths.hookLogDir)
+  const lines: Record<string, HookLine[]> = {}
+  const now: Record<string, string> = {}
+
+  for (const seat of seats) {
+    const entry = entries.find(one => one.name === basename(paths.hookLog(seat)))
+    const stamp = entry === undefined ? '' : `${entry.size}:${entry.mtimeMs}`
+
+    now[seat] = stamp
+
+    if (entry !== undefined && entry.kind === 'file' && entry.size <= MAX_HOOK_LOG && stamp !== seen[seat] && (await ownHookLog(sys, office, seat))) lines[seat] = hookLines(await sys.read(paths.hookLog(seat)))
+  }
+
+  return { lines, seen: now }
+}
+
+/** Writes the office's copy of the harness. Written by the office alone. */
+export async function saveHarness(sys: Sys, office: string, harness: Harness): Promise<void> {
+  await sys.write(officePaths(office).harnessCopy, JSON.stringify(harness) + '\n')
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// A member's service document (G9)
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * Where a member's service document lies when the office hands it over: `<office>/members/<name>/SERVICE.md`, beside
+ * the member's copy. Undefined for a member that has no document there: a service that works in the boss's own
+ * folder keeps its document inside his repository, and a custom member has a job file and no document.
+ */
+export function serviceDocPath(office: string, member: Member): string | undefined {
+  return member.kind !== 'service' || member.worktree === undefined ? undefined : copyDoc(worktreeOf(office, member.name))
+}
+
+/**
+ * The text of a member's service document, for the first prompt of its new conversation (G9). The member's model
+ * writes this file, and nothing guards the program that reads it here: it is read only when it is a plain file at
+ * its real place, so a link planted there cannot pull another file into a prompt (as for an attached file; the
+ * engine has no no-follow read, so a link swapped in between the check and the read is not caught). Undefined when
+ * the member has no document in the office, when nothing is there, and when what is there is not that file. For the
+ * office and for the member's own session alike. Never rejects.
+ */
+export async function readServiceDoc(sys: Sys, office: string, member: Member): Promise<string | undefined> {
+  try {
+    const path = serviceDocPath(office, member)
+
+    if (path === undefined) return undefined
+
+    const home = (await sys.real(office))?.path ?? office
+    const place = serviceDocPath(home, member)
+    const real = await sys.real(path)
+
+    if (place === undefined || real === undefined || real.kind !== 'file' || key(real.path) !== key(place)) return undefined
+
+    return await sys.read(real.path)
+  } catch {
+    return undefined
+  }
 }
 
 /** The office's state before anything happened: every field of HostFile, empty. A fresh value each time. */

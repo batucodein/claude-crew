@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'claude-code/testing'
 
+import { effective, findMember, launchKey } from '../src/core/config'
+import type { Harness } from '../src/core/harness'
 import { MANAGER, OFFICE } from '../src/core/types'
-import type { Envelope, Kind, SeatRow, View, WorkRow } from '../src/core/types'
-import { OFFICE_ELSEWHERE, buildView, phaseOf, statusLine, statusText } from '../src/core/view'
+import type { Envelope, Kind, Member, SeatRecord, SeatRow, SeatStats, View, WorkRow } from '../src/core/types'
+import { OFFICE_ELSEWHERE, buildView, instructionRows, phaseOf, statusLine, statusText } from '../src/core/view'
 import { advance, apply, finish, hire, inputOf, MINUTE, newWorld, post, SECOND, setMember, settle, steps } from './helpers/world'
 import type { Behaviour, Send, World } from './helpers/world'
 
@@ -218,6 +220,21 @@ describe('phaseOf: the manager', () => {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('buildView', () => {
+  test('how far a seat is behind: a member’s row takes what the look knew, judged by the view’s own clock; the manager’s row and a seat nobody looked at hold null', () => {
+    const follows = { kind: 'remote', upstream: 'refs/remotes/origin/main', remote: 'origin', remoteRef: 'refs/heads/main', short: 'origin/main' } as const
+    const w = newWorld()
+    const facts = { base: 'main', follows, count: 3, shallow: false, crewAt: w.now - 10 * MINUTE }
+    const at = (world: World, name: string): View['rows'][number]['behind'] => view(world).rows.find(row => row.name === name)?.behind ?? null
+    const looked = tweak(w, d => void (d.runtime.behind = { orders: facts, manager: facts }))
+
+    expect(at(looked, 'orders')).toEqual({ state: 'number', count: 3, base: 'main', target: 'origin/main', local: false, remote: 'origin', shallow: false, fetched: { at: w.now - 10 * MINUTE, daysAgo: 0 }, failed: null })
+    expect(at(looked, 'payments')).toBeNull()
+    expect(at(looked, MANAGER)).toBeNull()
+    expect(at(w, 'orders')).toBeNull()
+    // The same facts 16 minutes later: the target was fetched 26 minutes ago.
+    expect(at(advance(looked, 16 * MINUTE), 'orders')).toMatchObject({ state: 'stale', count: null })
+  })
+
   test('the frame: product, office, no halt, the manager row first, then the members in roster order', () => {
     const v = view(newWorld())
 
@@ -276,6 +293,20 @@ describe('buildView', () => {
       limitUsd: null,
       contextTokens: 0,
       contextPercent: null,
+      contextBase: null,
+      warmth: '',
+      warmMin: null,
+      nextUsd: null,
+      task: '',
+      last: '',
+      files: null,
+      branch: '',
+      commit: '',
+      names: [],
+      head: null,
+      behind: null,
+      core: null,
+      coreBase: null,
       work: '',
       sessionId: 's-orders',
       root: '/code/orders',
@@ -307,6 +338,20 @@ describe('buildView', () => {
       limitUsd: null,
       contextTokens: 0,
       contextPercent: null,
+      contextBase: null,
+      warmth: '',
+      warmMin: null,
+      nextUsd: null,
+      task: '',
+      last: '',
+      files: null,
+      branch: '',
+      commit: '',
+      names: [],
+      head: null,
+      behind: null,
+      core: null,
+      coreBase: null,
       work: '',
       sessionId: 's-manager',
       root: DESK,
@@ -407,7 +452,7 @@ describe('buildView', () => {
 
   test('how full the manager is: its conversation against its window, which no member setting moves', () => {
     const w = tweak(newWorld(), d => {
-      d.host.seats.manager = { runs: 3, costUsd: 0.4, tokensIn: 0, tokensOut: 0, contextTokens: 18_000, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, contextWindow: 200_000 }
+      d.host.seats.manager = { runs: 3, costUsd: 0.4, tokensIn: 0, tokensOut: 0, contextTokens: 18_000, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, contextWindow: 200_000, lastRequestAt: 0, model: '', cacheShort: false, launchKey: '' }
       d.crew.defaults.service.autocompact = '20k'
       d.crew.defaults.custom.autocompact = '20k'
     })
@@ -486,6 +531,253 @@ describe('buildView', () => {
 })
 
 // ---------------------------------------------------------------------------------------------------------------
+// The rows of the pane's harness tab (G7)
+// ---------------------------------------------------------------------------------------------------------------
+
+describe('buildView: the instructions of the boss’s harness (G7)', () => {
+  const harness: Harness = {
+    v: 1,
+    nextInstruction: 6,
+    instructions: [
+      { id: 3, for: ['orders', 'payments'], text: 'Answer the boss in Turkish.' },
+      { id: 1, for: 'all', text: 'Never change a file under migrations/.\nAsk first.' },
+      { id: 5, for: 'manager', text: 'Write a plan before every order.' },
+      { id: 4, for: ['orders', 'ghost', 'manager'], text: 'Never push.' },
+    ],
+    nextHook: 2,
+    hooks: [{ id: 1, for: 'all', kind: 'guard', when: 'before', tool: 'Bash', run: ['node', 'check.js'] }],
+  }
+
+  test('one row for each instruction, in the order of the copy: its id, whom it is for as a line says it, and its whole text', () => {
+    expect(buildView(inputOf(newWorld()), DESK, '', harness).instructions).toEqual([
+      { id: 3, whom: 'orders, payments', text: 'Answer the boss in Turkish.' },
+      { id: 1, whom: 'all', text: 'Never change a file under migrations/.\nAsk first.' },
+      { id: 5, whom: 'manager', text: 'Write a plan before every order.' },
+      { id: 4, whom: 'orders, ghost (no such seat), manager', text: 'Never push.' },
+    ])
+  })
+
+  test('a name that is no seat is marked `(no such seat)`; `all` and `manager` are words, never names; a member that was let go is no seat', () => {
+    const rows = instructionRows({ ...newWorld().crew, members: newWorld().crew.members.filter(one => one.name !== 'payments') }, harness)
+
+    expect(rows.map(one => one.whom)).toEqual(['orders, payments (no such seat)', 'all', 'manager', 'orders, ghost (no such seat), manager'])
+  })
+
+  test('no harness, or one with no instruction: no rows; a hook is no row among the instructions', () => {
+    expect(view(newWorld()).instructions).toEqual([])
+    expect(buildView(inputOf(newWorld()), DESK, '', { v: 1, nextInstruction: 4, instructions: [], hooks: harness.hooks }).instructions).toEqual([])
+    expect(JSON.stringify(buildView(inputOf(newWorld()), DESK, '', harness).instructions)).not.toContain('guard')
+  })
+
+  test('one row for each hook, in the order of the copy (G8): its id, whom it is for, what it is, its match, its command as one line and its time; none without a harness, and none for a copy whose hooks cannot be read', () => {
+    const hooks: Harness['hooks'] = [
+      { id: 4, for: ['orders', 'ghost'], kind: 'guard', when: 'before', tool: 'Bash', match: 'git commit', run: ['C:\\Program Files\\node.exe', 'check.js'], timeoutSec: 5 },
+      { id: 1, for: 'all', kind: 'help', when: 'after', tool: '*', run: ['node', 'log.js'] },
+    ]
+
+    expect(buildView(inputOf(newWorld()), DESK, '', { ...harness, hooks }).hooks).toEqual([
+      { id: 4, whom: 'orders, ghost (no such seat)', kind: 'guard', when: 'before', tool: 'Bash', match: 'git commit', run: '"C:\\Program Files\\node.exe" check.js', timeoutSec: 5 },
+      { id: 1, whom: 'all', kind: 'help', when: 'after', tool: '*', match: '', run: 'node log.js', timeoutSec: 30 },
+    ])
+    expect(view(newWorld()).hooks).toEqual([])
+    expect(buildView(inputOf(newWorld()), DESK, '', { v: 1, nextInstruction: 1, instructions: [] }).hooks).toEqual([])
+    expect(buildView(inputOf(newWorld()), DESK, '', { ...harness, hooks: null }).hooks).toEqual([])
+  })
+
+  test('the harness is not changed, and the rest of the view is what it is without one', () => {
+    const before = JSON.stringify(harness)
+    const { instructions: _with, hooks: _hooked, ...withOne } = buildView(inputOf(newWorld()), DESK, '', harness)
+    const { instructions: _without, hooks: _none, ...without } = view(newWorld())
+
+    expect(JSON.stringify(harness)).toBe(before)
+    expect(withOne).toEqual(without)
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// The figures of a row: warm or cold, the next prompt, what the seat last did (G2, G4, G6)
+// ---------------------------------------------------------------------------------------------------------------
+
+describe('buildView: warm or cold, the price of the next prompt, what the seat last did', () => {
+  const keyOf = (world: World, seat: string): string => launchKey(effective(world.crew, findMember(world.crew, seat) as Member))
+  /** The books after `seat`'s model last answered `agoMs` before now, with the settings it has now: 90,000 tokens of 200,000. */
+  const ran = (world: World, seat: string, agoMs: number, more: Partial<SeatStats> = {}): World =>
+    tweak(world, d => {
+      const before = d.host.seats[seat] ?? { runs: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, lastRequestAt: 0, model: '', cacheShort: false, launchKey: '' }
+
+      d.host.seats[seat] = { ...before, lastRequestAt: d.now - agoMs, launchKey: seat === MANAGER ? '' : keyOf(world, seat), contextTokens: 90_000, contextWindow: 200_000, model: 'claude-sonnet-5', ...more }
+    })
+  const cache = (world: World, seat: string): Pick<SeatRow, 'warmth' | 'warmMin' | 'nextUsd'> => {
+    const { warmth, warmMin, nextUsd } = row(world, seat)
+
+    return { warmth, warmMin, nextUsd }
+  }
+  const RECORD: SeatRecord = { at: 0, task: 'W-3 Add discount codes to checkout', last: 'Discount codes are validated in checkout.ts; tests pass', branch: 'crew/orders/W-3', commit: 'bff67ce', files: 3, names: ['src/checkout.ts', 'src/discount.ts', 'tests/discount.test.ts'] }
+
+  test('a seat that made no request in its present conversation has no word, no age and no price', () => {
+    expect(cache(newWorld(), 'orders')).toEqual({ warmth: '', warmMin: null, nextUsd: null })
+    expect(cache(newWorld(), MANAGER)).toEqual({ warmth: '', warmMin: null, nextUsd: null })
+  })
+
+  test('a seat is warm while its last request is younger than 55 minutes, with its age in whole minutes; cold from then on, with no age', () => {
+    expect(cache(ran(newWorld(), 'orders', 59 * SECOND), 'orders')).toEqual({ warmth: 'warm', warmMin: 0, nextUsd: null })
+    expect(cache(ran(newWorld(), 'orders', 12 * MINUTE + 30 * SECOND), 'orders')).toEqual({ warmth: 'warm', warmMin: 12, nextUsd: null })
+    expect(cache(ran(newWorld(), 'orders', 55 * MINUTE - SECOND), 'orders')).toEqual({ warmth: 'warm', warmMin: 54, nextUsd: null })
+    expect(cache(ran(newWorld(), 'orders', 55 * MINUTE), 'orders')).toMatchObject({ warmth: 'cold', warmMin: null })
+    expect(cache(ran(newWorld(), 'orders', 300 * MINUTE), 'orders')).toMatchObject({ warmth: 'cold', warmMin: null })
+  })
+
+  test('a seat whose last run wrote five-minute cache entries is warm for 4 minutes', () => {
+    expect(cache(ran(newWorld(), 'orders', 3 * MINUTE, { cacheShort: true }), 'orders')).toMatchObject({ warmth: 'warm', warmMin: 3 })
+    expect(cache(ran(newWorld(), 'orders', 4 * MINUTE, { cacheShort: true }), 'orders')).toMatchObject({ warmth: 'cold', warmMin: null })
+  })
+
+  test('a seat whose run is in progress is warm and has no age, whatever its books say; a compaction is a run too', () => {
+    const running = (compact: boolean) => (d: World) => void (d.runtime.running.orders = { startedAt: d.now, activity: 'starting', compact, batch: [] })
+
+    expect(cache(tweak(newWorld(), running(false)), 'orders')).toEqual({ warmth: 'warm', warmMin: null, nextUsd: null })
+    expect(cache(tweak(ran(newWorld(), 'orders', 300 * MINUTE), running(false)), 'orders')).toEqual({ warmth: 'warm', warmMin: null, nextUsd: null })
+    expect(cache(tweak(ran(newWorld(), 'orders', 300 * MINUTE), running(true)), 'orders')).toEqual({ warmth: 'warm', warmMin: null, nextUsd: null })
+    // Its colleague is not running: its own books speak.
+    expect(cache(tweak(ran(newWorld(), 'payments', 300 * MINUTE), running(false)), 'payments')).toMatchObject({ warmth: 'cold' })
+  })
+
+  test('the manager: warm while its turn runs, by the clock otherwise; it has no settings here, so only the clock makes it cold', () => {
+    expect(cache(tweak(newWorld(), d => void (d.runtime.managerBusy = true)), MANAGER)).toEqual({ warmth: 'warm', warmMin: null, nextUsd: null })
+    expect(cache(ran(newWorld(), MANAGER, 10 * MINUTE), MANAGER)).toEqual({ warmth: 'warm', warmMin: 10, nextUsd: null })
+    expect(cache(ran(newWorld(), MANAGER, 56 * MINUTE), MANAGER)).toMatchObject({ warmth: 'cold', warmMin: null })
+  })
+
+  test('a member whose model, effort or tools changed since its last run is cold whatever the clock says, and has no price', () => {
+    const w = ran(newWorld(), 'orders', MINUTE, { model: 'claude-fable-5-2' })
+
+    expect(cache(w, 'orders')).toMatchObject({ warmth: 'warm', warmMin: 1 })
+    expect(cache(setMember(w, 'orders', { settings: { model: 'opus' } }), 'orders')).toEqual({ warmth: 'cold', warmMin: null, nextUsd: null })
+    expect(cache(setMember(w, 'orders', { settings: { effort: 'high' } }), 'orders')).toEqual({ warmth: 'cold', warmMin: null, nextUsd: null })
+    expect(cache(setMember(w, 'orders', { settings: { tools: 'Read' } }), 'orders')).toEqual({ warmth: 'cold', warmMin: null, nextUsd: null })
+    // A setting that the start of a request does not depend on leaves it warm.
+    expect(cache(setMember(w, 'orders', { settings: { autocompact: '100k' } }), 'orders')).toMatchObject({ warmth: 'warm' })
+  })
+
+  test('the next prompt of a cold seat costs its conversation at the cache-write price of the model that last ran; a warm seat and a model nobody priced have no price', () => {
+    const cold = ran(newWorld(), 'orders', 120 * MINUTE, { model: 'claude-fable-5-2', contextTokens: 230_000, contextWindow: 1_000_000 })
+
+    // 230,000 tokens at 16 dollars a million.
+    expect(cache(cold, 'orders').warmth).toBe('cold')
+    expect(Math.round((cache(cold, 'orders').nextUsd ?? 0) * 100)).toBe(368)
+    expect(cache(ran(newWorld(), 'orders', MINUTE, { model: 'claude-fable-5-2', contextTokens: 230_000 }), 'orders').nextUsd).toBeNull()
+    // `sonnet` is what a hire gets, and the table has no price for it.
+    expect(cache(ran(newWorld(), 'orders', 120 * MINUTE), 'orders')).toEqual({ warmth: 'cold', warmMin: null, nextUsd: null })
+    // The manager's seat is priced the same way.
+    expect(Math.round((cache(ran(newWorld(), MANAGER, 120 * MINUTE, { model: 'claude-fable-5-2', contextTokens: 100_000 }), MANAGER).nextUsd ?? 0) * 100)).toBe(160)
+  })
+
+  test('a price the boss entered in crew.json prices a seat the table does not', () => {
+    const w = tweak(ran(newWorld(), 'orders', 120 * MINUTE), d => void (d.crew.prices = { 'claude-sonnet': { input: 3, cacheWrite: 6, cacheRead: 0.3, output: 15 } }))
+
+    // 90,000 tokens at 6 dollars a million.
+    expect(Math.round((cache(w, 'orders').nextUsd ?? 0) * 100)).toBe(54)
+  })
+
+  test('what a member last did is its record: the task, the last words, and what git said of its folder', () => {
+    const w = tweak(newWorld(), d => void ((d.host.seats.orders as SeatStats).record = RECORD))
+
+    expect(row(w, 'orders')).toMatchObject({ task: 'W-3 Add discount codes to checkout', last: 'Discount codes are validated in checkout.ts; tests pass', files: 3, branch: 'crew/orders/W-3', commit: 'bff67ce', names: ['src/checkout.ts', 'src/discount.ts', 'tests/discount.test.ts'] })
+    // No record yet: nothing to say.
+    expect(row(w, 'payments')).toMatchObject({ task: '', last: '', files: null, branch: '', commit: '', names: [] })
+  })
+
+  test('a member git was not asked about (a custom member has no repository) has no count: null, which is not 0', () => {
+    const asked = (files: number | null) => tweak(newWorld(), d => void ((d.host.seats.orders as SeatStats).record = { ...RECORD, files, branch: '', commit: '', names: [] }))
+
+    expect(row(asked(null), 'orders').files).toBeNull()
+    expect(row(asked(0), 'orders').files).toBe(0)
+  })
+
+  test('where a seat’s folder stands now (G11) is its own key, beside the record of its last run: taken from the office’s memory, null when that names nothing', () => {
+    const w = tweak(newWorld(), d => {
+      ;(d.host.seats.orders as SeatStats).record = RECORD
+      d.runtime.heads = { orders: { branch: 'hotfix', commit: '' }, manager: { branch: '', commit: '1a2b3c4' } }
+    })
+
+    // The record says where its last run left it; `head` says where it stands at this look. They may differ.
+    expect(row(w, 'orders')).toMatchObject({ branch: 'crew/orders/W-3', commit: 'bff67ce', files: 3, head: { branch: 'hotfix', commit: '' } })
+    expect(row(w, MANAGER).head).toEqual({ branch: '', commit: '1a2b3c4' })
+    expect(row(w, 'payments').head).toBeNull()
+    // A runtime nobody has looked for (an older fixture, an office before its first look): every row holds null.
+    expect(view(newWorld()).rows.map(one => one.head)).toEqual([null, null, null, null])
+  })
+
+  test('the view shares nothing with the office’s memory: a branch read later does not change a view built before', () => {
+    const w = tweak(newWorld(), d => void (d.runtime.heads = { orders: { branch: 'main', commit: '' } }))
+    const input = inputOf(w)
+    const built = buildView(input, DESK)
+
+    ;(input.runtime.heads?.orders as { branch: string }).branch = 'other'
+    expect(built.rows.find(one => one.name === 'orders')?.head).toEqual({ branch: 'main', commit: '' })
+  })
+
+  test('an office that only looks on shows the branches it read itself', () => {
+    const w = tweak(newWorld(), d => {
+      d.runtime.halted = OFFICE_ELSEWHERE
+      d.runtime.heads = { orders: { branch: 'crew/orders/W-3', commit: '' } }
+    })
+
+    expect(row(w, 'orders').head).toEqual({ branch: 'crew/orders/W-3', commit: '' })
+  })
+
+  test('the status text a model reads does not name the branch (it is the pane’s alone)', () => {
+    const w = tweak(newWorld(), d => void (d.runtime.heads = { orders: { branch: 'crew/orders/W-3', commit: '' } }))
+
+    expect(statusText(view(w))).toBe(statusText(view(newWorld())))
+    expect(statusText(view(w))).not.toContain('W-3')
+  })
+
+  test('the manager’s row holds no record, whatever its books hold', () => {
+    const w = tweak(ran(newWorld(), MANAGER, MINUTE), d => void ((d.host.seats.manager as SeatStats).record = RECORD))
+
+    expect(row(w, MANAGER)).toMatchObject({ task: '', last: '', files: null, branch: '', commit: '', names: [] })
+  })
+
+  test('the record stays through a clear: the row has no word and an empty conversation, and still says what the seat last did', () => {
+    const w = tweak(newWorld(), d => {
+      const stats = d.host.seats.orders as SeatStats
+
+      stats.record = RECORD
+      stats.cleared = true
+      stats.contextWindow = 200_000
+    })
+
+    expect(row(w, 'orders')).toMatchObject({ warmth: '', warmMin: null, contextPercent: 0, task: 'W-3 Add discount codes to checkout', files: 3 })
+  })
+
+  test('what the percentage is a share of: the smaller of the window and where the engine compacts; null while no window is known', () => {
+    expect(row(ran(newWorld(), 'orders', MINUTE, { contextWindow: 1_000_000 }), 'orders')).toMatchObject({ contextPercent: 45, contextBase: 200_000 })
+    expect(row(setMember(ran(newWorld(), 'orders', MINUTE, { contextWindow: 1_000_000 }), 'orders', { settings: { autocompact: null } }), 'orders')).toMatchObject({ contextPercent: 9, contextBase: 1_000_000 })
+    expect(row(ran(newWorld(), MANAGER, MINUTE), MANAGER)).toMatchObject({ contextPercent: 45, contextBase: 200_000 })
+    expect(row(newWorld(), 'orders').contextBase).toBeNull()
+  })
+
+  test('a conversation above where the engine would compact reads above 100%: the row and the status text say the figure whole', () => {
+    const w = ran(newWorld({ members: ['orders'], works: [] }), 'orders', MINUTE, { contextTokens: 280_000, contextWindow: 1_000_000 })
+
+    expect(row(w, 'orders')).toMatchObject({ contextTokens: 280_000, contextPercent: 140, contextBase: 200_000, warmth: 'warm', warmMin: 1 })
+    expect(statusText(view(w)).split('\n')[1]).toBe('orders · idle · sonnet·medium · 140% · warm')
+  })
+
+  test('the view of a team at rest changes once a minute, not with every look: a second later it is the same view', () => {
+    const w = ran(ran(newWorld(), 'orders', 12 * MINUTE + 10 * SECOND), 'payments', 300 * MINUTE)
+    const later = (ms: number): string => JSON.stringify(view(tweak(w, d => void (d.now += ms))))
+
+    expect(later(SECOND)).toBe(JSON.stringify(view(w)))
+    expect(later(40 * SECOND)).toBe(JSON.stringify(view(w)))
+    expect(later(50 * SECOND)).not.toBe(JSON.stringify(view(w)))
+    // A cold seat's row holds no age at all: hours later it is the same row.
+    expect(JSON.stringify(row(tweak(w, d => void (d.now += 300 * MINUTE)), 'payments'))).toBe(JSON.stringify(row(w, 'payments')))
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
 // statusText and statusLine
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -508,9 +800,26 @@ describe('statusText', () => {
       'manager · idle',
       'orders · idle · sonnet·medium · $0.42',
       'payments · needs you · W-1 blocked · W-1 · sonnet·medium',
-      'inventory · working · Bash go test ./... · W-1 · sonnet·medium',
+      // A run in progress is warm; no window is known yet, so no percentage.
+      'inventory · working · Bash go test ./... · W-1 · sonnet·medium · warm',
       'W-1 work W-1 · 2/3 reported · 1 blocked · 5/80 msgs · $1.25',
     ])
+  })
+
+  test('a seat’s line ends with how full its conversation is and with `warm` or `cold`, so the manager’s model can answer for both (G6)', () => {
+    const w = tweak(newWorld({ members: ['orders', 'payments'], works: [] }), d => {
+      const key = launchKey(effective(d.crew, findMember(d.crew, 'orders') as Member))
+      const stats = { runs: 1, costUsd: 0, tokensIn: 0, tokensOut: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, cacheShort: false, model: 'claude-sonnet-5', contextWindow: 200_000 }
+
+      d.host.seats.manager = { ...stats, contextTokens: 18_000, lastRequestAt: d.now - MINUTE, launchKey: '' }
+      d.host.seats.orders = { ...stats, contextTokens: 90_000, lastRequestAt: d.now - 120 * MINUTE, launchKey: key }
+      d.host.seats.payments = { ...stats, contextTokens: 24_000, lastRequestAt: d.now - 5 * MINUTE, launchKey: key }
+      d.host.spend = { month: '2026-11', seats: { payments: 0.42 } }
+    })
+
+    expect(statusText(view(w)).split('\n')).toEqual(['manager · idle · 9% · warm', 'orders · idle · sonnet·medium · 45% · cold', 'payments · idle · sonnet·medium · $0.42 · 12% · warm'])
+    // A seat that never ran has neither.
+    expect(statusText(view(newWorld({ members: ['orders'], works: [] }))).split('\n')).toEqual(['manager · idle', 'orders · idle · sonnet·medium'])
   })
 
   test('a crew with nobody and no work is one line', () => {

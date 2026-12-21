@@ -99,6 +99,63 @@ export function changedCount(stdout: string): number {
   return count
 }
 
+/** How many names of changed files a seat's record keeps, and how many chars of each. */
+const NAMES = 3
+const NAME_CHARS = 120
+
+/**
+ * A changed file's name as a record keeps it. With `-z` git writes a name as it is on disk, so it may hold a line
+ * break or an escape sequence, and it may be as long as a path can be: the record is drawn in a row of one line and
+ * is kept in the books. One line whatever the name holds; of a longer one the end, which says more of a path than
+ * its start.
+ */
+function shownName(name: string): string {
+  const line = name.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim()
+
+  return line.length <= NAME_CHARS ? line : `… ${line.slice(line.length - (NAME_CHARS - 2)).trimStart()}`
+}
+
+/**
+ * What `git status --porcelain -z --branch` says of a working tree (G6): the branch it stands on (`''` on none), how
+ * many entries are listed, what git does not track too (a file a run made is a change), and the first three of their
+ * names as git writes them (`shownName`): below the top of the working tree, with `/`, a folder ending in `/`. The
+ * second name of a rename or a copy is no entry of its own.
+ *
+ * The first entry is the branch line: `## main`, `## main...origin/main [ahead 1]`, `## HEAD (no branch)` on a
+ * commit that is no branch's, `## No commits yet on main` in a repo without a commit.
+ */
+export function parseStatus(stdout: string): { branch: string; files: number; names: string[] } {
+  const entries = stdout.split('\0')
+  const names: string[] = []
+  let branch = ''
+  let files = 0
+
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i] ?? ''
+
+    if (entry.startsWith('## ')) {
+      const head = entry.slice(3)
+      const unborn = /^(?:No commits yet|Initial commit) on (.+)$/.exec(head)?.[1]
+
+      // A branch name holds no `...` and no space: what follows either is its upstream and how far it is from it.
+      branch = unborn ?? (head.startsWith('HEAD (no branch)') ? '' : (head.split('...')[0] ?? '').trim())
+      continue
+    }
+
+    if (entry.length < 4) continue
+
+    files += 1
+
+    const name = shownName(entry.slice(3))
+
+    // A name of nothing but line breaks and control characters is counted and not shown.
+    if (names.length < NAMES && name !== '') names.push(name)
+    if (/[RC]/.test(entry.slice(0, 2))) i += 1
+  }
+
+  return { branch, files, names }
+}
+
 /**
  * One working tree as `git worktree list --porcelain` names it: its folder, the branch it stands on (`refs/heads/…`;
  * `''` on none), whether git no longer finds the folder (`prunable`), and the reason it is locked for (`''` when it

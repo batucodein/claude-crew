@@ -60,6 +60,8 @@ export type RunState = {
   contextTokens: number
   /** Context size at the first assistant message of this run: what the conversation weighs right after the run's first request. 0 until one was seen. */
   firstContext: number
+  /** How many lines of the run's own answers were seen so far (a subagent's are not its own; a line with no usage is the mod's, not the model's). Whoever reads the stream stamps the clock when it grows: that is when the seat's model last answered. */
+  answers: number
   /** The run's working folder as `system/init` names it; tool paths below it are shown relative. */
   cwd?: string
   /** The model of the run's own loop, as `system/init` names it; '' until an init was seen. */
@@ -74,7 +76,7 @@ export type RunState = {
 type Spend = { costUsd: number; tokensIn: number; tokensOut: number }
 
 export function newRunState(): RunState {
-  return { sawInit: false, modLoaded: false, activity: 'thinking', toolResults: 0, answered: false, contextTokens: 0, firstContext: 0, model: '' }
+  return { sawInit: false, modLoaded: false, activity: 'thinking', toolResults: 0, answered: false, contextTokens: 0, firstContext: 0, answers: 0, model: '' }
 }
 
 const ACTIVITY_MAX = 60
@@ -204,7 +206,7 @@ function onAssistant(state: RunState, event: StreamEvent): RunState {
 
   if (!isOwn || size <= 0) return { ...state, activity, answered: true }
 
-  return { ...state, activity, answered: true, contextTokens: size, firstContext: state.firstContext === 0 ? size : state.firstContext }
+  return { ...state, activity, answered: true, contextTokens: size, firstContext: state.firstContext === 0 ? size : state.firstContext, answers: state.answers + 1 }
 }
 
 function onUser(state: RunState, event: StreamEvent): RunState {
@@ -261,6 +263,21 @@ function windowOf(event: StreamEvent, model: string): number {
   return own(event.model_usage_since_last_result) || own(event.modelUsage)
 }
 
+/**
+ * What the run's own conversation wrote to the cache, by the lifetime of the entry. The result's `usage` counts the
+ * main conversation's requests alone and splits its cache writes in `cache_creation` (recorded: a member's run on a
+ * subscription writes one-hour entries and no five-minute ones, its subagent the other way round, and a `/compact`
+ * wake names nothing here). Both 0 when the event does not say.
+ *
+ * not run: a result of an account whose own conversation gets five-minute entries (an API key, usage credits). The
+ * field is read where the recorded results name it; that such an account fills it was never seen.
+ */
+function cacheWriteOf(event: StreamEvent): { short: number; long: number } {
+  const written = rec(rec(event.usage)?.cache_creation) ?? {}
+
+  return { short: Math.max(0, num(written.ephemeral_5m_input_tokens)), long: Math.max(0, num(written.ephemeral_1h_input_tokens)) }
+}
+
 function outcomeOf(state: RunState, event: StreamEvent): RunOutcome {
   const ok = event.subtype === 'success' && event.is_error !== true
   const text = str(event.result)
@@ -289,6 +306,7 @@ function outcomeOf(state: RunState, event: StreamEvent): RunOutcome {
     sessionUsd: Math.max(0, num(event.total_cost_usd)),
     model: state.model,
     contextWindow: Math.max(0, windowOf(event, state.model)),
+    cacheWrite: cacheWriteOf(event),
   }
 }
 
@@ -339,7 +357,7 @@ export function finishRun(state: RunState, end: { code: number | null; stderr: s
     else if (tail !== '') error = tail
     else error = end.code === null ? 'no result' : `no result, exit ${end.code}`
 
-    outcome = { ok: false, text: '', error, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: state.contextTokens, denials: [], modLoaded: state.modLoaded, sessionUsd: 0, model: state.model, contextWindow: 0 }
+    outcome = { ok: false, text: '', error, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: state.contextTokens, denials: [], modLoaded: state.modLoaded, sessionUsd: 0, model: state.model, contextWindow: 0, cacheWrite: { short: 0, long: 0 } }
   }
 
   // Without the mod the member had no crew tools and no guards, so whatever it answered does not count (PROTOCOL 6).

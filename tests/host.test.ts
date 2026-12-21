@@ -209,7 +209,9 @@ describe('a run the office starts (PROTOCOL 6 Member runs)', () => {
 
     expect(made.runs[1]?.req.argv).toContain('--resume')
     expect(again?.req.argv).toContain('--session-id')
-    expect(again?.frame.split('\n\n')[0]).toBe('[crew] your earlier conversation is gone; re-read .crew/SERVICE.md. Your open orders:')
+    // G10: what the lost conversation left stands before the head and its open orders.
+    expect(again?.frame.split('\n\n')[0]).toStartWith('[crew] left by your last conversation (2026-11-10)\n  task     W-1 Build the checkout endpoint.\n  last     Half of it.')
+    expect(again?.frame.split('\n\n')[1]).toBe('[crew] your earlier conversation is gone; re-read .crew/SERVICE.md. Your open orders:')
     expect(again?.frame).toContain('#m1 order from manager · W-1\n  Build the checkout endpoint.\n--- file work/W-1/contracts/orders.md\n  POST /orders returns 201 with the order id.\n--- card payments\n  payments — (no card yet)')
     expect(again?.frame).toContain('[crew] 1 message\n\n#pa1 ask from payments — answer with send kind=reply re=pa1')
     expect(again?.frame.endsWith('[crew] directory\n  orders — (no card yet)\n  payments — (no card yet)\n  manager — plans and coordinates')).toBe(true)

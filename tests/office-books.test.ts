@@ -97,7 +97,8 @@ describe('a member run in the books (PROTOCOL 10 Spend)', () => {
     expect((await onDisk(sim)).spend).toEqual({ month: '2026-11', seats: { orders: 0.5 } })
     // The row has both figures: this month's and the seat's all-time one.
     expect(sim.row('orders')).toMatchObject({ monthUsd: 0.5, costUsd: 0.5 })
-    expect(sim.office.status().split('\n')[1]).toEndWith('· $0.50')
+    // Its line of the status text ends with how full it is and with its word (G6).
+    expect(sim.office.status().split('\n')[1]).toBe('orders · idle · sonnet·medium · $0.50 · 5% · warm')
     // The all-time figures stay as they were kept before.
     expect([cents(sim.host().works['W-1']?.costUsd), cents(sim.host().works['W-2']?.costUsd)]).toEqual([25, 25])
     expect(sim.host().seats.orders).toMatchObject({ runs: 1, tokensOut: 40 })
@@ -969,7 +970,7 @@ describe('the manager’s own spend, from readings of its session (PROTOCOL 10 S
     // The manager's row has its figures: the month's spend, its context against its window.
     expect(sim.row('manager')).toMatchObject({ contextTokens: 52_000, contextPercent: 26 })
     expect(cents(sim.row('manager').monthUsd)).toBe(25)
-    expect(sim.office.status().split('\n')[0]).toBe('manager · idle · $0.25')
+    expect(sim.office.status().split('\n')[0]).toBe('manager · idle · $0.25 · 26% · warm')
     expect(await sim.office.spend()).toBe('spend 2026-11 · $0.25\nmanager $0.25 · 1 turn')
     expect(sim.shown.toasts).toEqual([])
   })
@@ -1475,7 +1476,7 @@ describe('the office as the wiring drives it: every turn of the manager comes wi
     // When the report was handed over, the turn that ordered it and the run that wrote it were in the books.
     expect(sim.handed.map(one => `${one.ids.join(' ')} · manager ${cents(one.spent.manager)} · orders ${cents(one.spent.orders)}`)).toEqual(['or1 · manager 5 · orders 1'])
     expect(await sim.office.spend()).toBe('spend 2026-11 · $0.11\nmanager $0.10 · 2 turns\norders $0.01 · 1 run\nW-1 $0.01')
-    expect(sim.office.status().split('\n')[0]).toBe('manager · idle · $0.10')
+    expect(sim.office.status().split('\n')[0]).toBe('manager · idle · $0.10 · 0% · warm')
     expect(sim.shown.toasts).toEqual([])
   })
 

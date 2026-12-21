@@ -5,7 +5,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { standing } from '../src/core/copies'
 import type { Tree } from '../src/core/copies'
-import { branchOf, copyFile, copyListed, dropCopy, isTracked, lacking, locate, makeCopy, relink, sameFolder, spelled, treesOf, uncommitted } from '../src/io/git'
+import { branchOf, copyFile, copyListed, dropCopy, isTracked, lacking, locate, makeCopy, relink, sameFolder, spelled, stateOf, treesOf, uncommitted } from '../src/io/git'
 import { fakeGit } from './helpers/fakegit'
 import type { FakeGit, FakeRepo } from './helpers/fakegit'
 import { fakeSys } from './helpers/fakesys'
@@ -507,6 +507,38 @@ describe('the fake git answers as real git 2.50.1 was recorded to', () => {
     expect([...repo.trees.keys()]).toEqual([SHOP])
   })
 
+  test('the git folder of a linked working tree: named after the last part of its path, with the first free number where that is taken; a name that was freed goes to the next tree made', () => {
+    const { sys, git } = lab()
+    const copy = (name: string): string => `${OFFICE}/members/${name}/repo`
+    const add = (name: string): number => run(git, 'worktree', 'add', '-B', `crew/${name}/_home`, copy(name), 'HEAD').code
+    const dirOf = (name: string): string => (git.exec(['git', '-C', copy(name), 'rev-parse', '--absolute-git-dir'])?.stdout ?? '').trim()
+
+    // Every member's copy ends in `repo`: the second one of a repo cannot have the name of the first.
+    expect([add('orders'), add('payments')]).toEqual([0, 0])
+    expect([dirOf('orders'), dirOf('payments')]).toEqual([`${SHOP}/.git/worktrees/repo`, `${SHOP}/.git/worktrees/repo1`])
+    expect(sys.files.get(`${copy('payments')}/.git`)).toBe(`gitdir: ${SHOP}/.git/worktrees/repo1\n`)
+
+    // Both removed, and made again in the other order: each now has the folder the other one had.
+    for (const name of ['orders', 'payments']) expect(run(git, 'worktree', 'remove', '--force', copy(name)).code).toBe(0)
+
+    expect([add('payments'), add('orders')]).toEqual([0, 0])
+    expect([dirOf('orders'), dirOf('payments')]).toEqual([`${SHOP}/.git/worktrees/repo1`, `${SHOP}/.git/worktrees/repo`])
+
+    // One removed, a third made, the first made again: the third took the freed name, the first gets the next free one.
+    expect(run(git, 'worktree', 'remove', '--force', copy('orders')).code).toBe(0)
+    expect([add('shipping'), add('orders')]).toEqual([0, 0])
+    expect([dirOf('orders'), dirOf('payments'), dirOf('shipping')]).toEqual([`${SHOP}/.git/worktrees/repo2`, `${SHOP}/.git/worktrees/repo`, `${SHOP}/.git/worktrees/repo1`])
+
+    // A tree whose folder was deleted by hand holds its name until git forgets the tree: the next one made gets a
+    // new number, and the one made after a prune gets the name that is free then.
+    drop(sys, copy('payments'))
+    expect(add('web')).toBe(0)
+    expect(dirOf('web')).toBe(`${SHOP}/.git/worktrees/repo3`)
+    run(git, 'worktree', 'prune')
+    expect(add('api')).toBe(0)
+    expect(dirOf('api')).toBe(`${SHOP}/.git/worktrees/repo`)
+  })
+
   test('worktree add: a branch is held by a tree whose folder is gone; an existing branch is checked out without -B; one that is not there is no reference', () => {
     const { sys, git } = lab()
 
@@ -741,5 +773,54 @@ describe('isTracked and copyFile (design E27)', () => {
     expect(await copyFile(sys, 'C:\\code\\shop\\a.env', 'C:\\crew\\shop\\members\\app\\repo\\a.env')).toBe(false)
     sys.onExec(() => ({ code: -1, stdout: '', stderr: 'spawn robocopy ENOENT' }))
     expect(await copyFile(sys, 'C:\\code\\shop\\a.env', 'C:\\crew\\shop\\members\\app\\repo\\a.env')).toBe(false)
+  })
+})
+
+describe('stateOf: git’s words about the folder a member works in (G6)', () => {
+  test('two commands, the status without the optional locks, 5 s each at most: the branch, the short commit, the count and the first three names', async () => {
+    const { sys, git, limits } = lab()
+
+    git.repo(SHOP, { changed: ['R  docs/GUIDE.md', 'docs/README.md', ' M services/catalog/main.go'] })
+    git.ran.length = 0
+    limits.length = 0
+
+    expect(await stateOf(sys, `${SHOP}/services/catalog`)).toEqual({ branch: 'main', commit: 'fef4adb', files: 5, names: ['docs/GUIDE.md', 'services/catalog/main.go', '.env'] })
+    // A plain `git status` writes the index back; the folder may be the boss's own working tree.
+    expect(git.ran).toEqual([
+      ['git', '-C', `${SHOP}/services/catalog`, '--no-optional-locks', 'status', '--porcelain', '-z', '--branch'],
+      ['git', '-C', `${SHOP}/services/catalog`, 'log', '-1', '--format=%h'],
+    ])
+    expect(limits).toEqual([5000, 5000])
+  })
+
+  test('a member’s copy stands on its own branch; a tree with nothing changed has no files and no names', async () => {
+    const { sys } = lab()
+
+    expect(await makeCopy(sys, { top: SHOP, name: 'catalog', path: COPY, root: `${COPY}/services/catalog` })).toBeUndefined()
+    expect(await stateOf(sys, `${COPY}/services/catalog`)).toEqual({ branch: 'crew/catalog/_home', commit: 'fef4adb', files: 0, names: [] })
+  })
+
+  test('a commit that is no branch’s has no branch; a repo without a commit has no commit', async () => {
+    const { sys, git } = lab()
+
+    git.repo(SHOP, { branch: '', untracked: [] })
+    expect(await stateOf(sys, SHOP)).toEqual({ branch: '', commit: 'fef4adb', files: 0, names: [] })
+
+    git.repo(SHOP, { branch: 'main', empty: true, untracked: ['go.mod'] })
+    expect(await stateOf(sys, SHOP)).toEqual({ branch: 'main', commit: '', files: 1, names: ['go.mod'] })
+  })
+
+  test('nothing is said when git does not answer for the folder: no repo there, no git on the machine, a git that is too slow', async () => {
+    const { sys, git } = lab({ files: { ...FILES, '/Users/b/notes/todo.md': 'x\n' } })
+
+    expect(await stateOf(sys, '/Users/b/notes')).toBeUndefined()
+    // The second question is not asked when the first has no answer.
+    expect(git.asked.at(-1)).toBe('status --porcelain -z --branch')
+
+    git.script('status', SLOW)
+    expect(await stateOf(sys, SHOP)).toBeUndefined()
+
+    git.missing = true
+    expect(await stateOf(sys, SHOP)).toBeUndefined()
   })
 })

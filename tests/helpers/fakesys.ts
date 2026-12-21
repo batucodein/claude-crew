@@ -6,7 +6,7 @@
 
 import { isUnder, join, key, norm } from '../../src/core/paths'
 import { clean } from '../../src/core/text'
-import type { Child, Chunk, DirEntry, Sys } from '../../src/core/types'
+import type { Child, Chunk, DirEntry, ExecEnd, ExecOpts, Sys } from '../../src/core/types'
 
 export type SpawnRequest = { argv: string[]; cwd: string; env: Record<string, string>; input: string }
 
@@ -39,8 +39,14 @@ export type FakeSys = Sys & {
    * second argument lets it write pieces while it runs and wait for the stop.
    */
   onSpawn: (handler: (req: SpawnRequest, child: SpawnedChild) => Promise<SpawnAnswer> | SpawnAnswer) => void
-  /** How a command answers. Default: it cannot start (code -1). A handler that throws is the same. */
-  onExec: (handler: (argv: string[], opts?: { cwd?: string; timeoutMs?: number }) => { code: number; stdout: string; stderr: string }) => void
+  /** Every command that was run to its end (`exec`), in order, with what it was started with. */
+  execs: { argv: string[]; opts: ExecOpts }[]
+  /**
+   * How a command answers. Default: it cannot start (code -1). A handler that throws is the same. An answer with
+   * code -1 that does not say how it failed is a command that could not start; `failed: 'time'` is one that ran
+   * longer than its time.
+   */
+  onExec: (handler: (argv: string[], opts?: ExecOpts) => ExecEnd) => void
   /** Default: undefined (no classification could be made). A handler that throws is the same. */
   onClassify: (handler: (text: string, labels: string[]) => string | undefined) => void
   /**
@@ -54,6 +60,8 @@ export type FakeSys = Sys & {
    */
   failRead: (path: string, text: string, count: number) => void
   logs: string[]
+  /** What `sshEnv` answers: the two variables of the environment that name git's ssh program. Default: neither is set. */
+  ssh: { command?: string; program?: string }
 }
 
 /** 2026-11-10 12:00 UTC: far from midnight, so a test that does not care about days never crosses one. */
@@ -124,11 +132,13 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
   const clock = { now: init?.now ?? START }
   const spawned: SpawnRequest[] = []
   const logs: string[] = []
+  const ssh: { command?: string; program?: string } = {}
   // When each file was last written through `write`, by `key`; a file put into `files` directly has time 0.
   const written = new Map<string, number>()
 
   let spawnHandler: (req: SpawnRequest, child: SpawnedChild) => Promise<SpawnAnswer> | SpawnAnswer = () => ({ stdout: [], code: 1 })
-  let execHandler: (argv: string[], opts?: { cwd?: string; timeoutMs?: number }) => { code: number; stdout: string; stderr: string } = argv => ({
+  const execs: { argv: string[]; opts: ExecOpts }[] = []
+  let execHandler: (argv: string[], opts?: ExecOpts) => ExecEnd = argv => ({
     code: -1,
     stdout: '',
     stderr: `fake: no such command: ${argv[0] ?? ''}`,
@@ -229,7 +239,9 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
     store,
     clock,
     spawned,
+    execs,
     logs,
+    ssh,
     onSpawn: handler => {
       spawnHandler = handler
     },
@@ -302,10 +314,17 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
     },
 
     exec: async (argv, opts) => {
+      // What the command was started with, as it was at that moment: the caller's own objects may change later.
+      const started: ExecOpts | undefined = opts === undefined ? undefined : { ...opts, ...(opts.env === undefined ? {} : { env: { ...opts.env } }) }
+
+      execs.push({ argv: [...argv], opts: { ...started, ...(started?.env === undefined ? {} : { env: { ...started.env } }) } })
+
       try {
-        return execHandler([...argv], opts)
+        const end = execHandler([...argv], started)
+
+        return end.code === -1 && end.failed === undefined ? { ...end, failed: 'start' } : end
       } catch (error) {
-        return { code: -1, stdout: '', stderr: reason(error) }
+        return { code: -1, stdout: '', stderr: reason(error), failed: 'start' }
       }
     },
 
@@ -357,5 +376,7 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
     },
 
     home: init?.home,
+
+    sshEnv: async () => ({ ...(ssh.command === undefined || ssh.command === '' ? {} : { command: ssh.command }), ...(ssh.program === undefined || ssh.program === '' ? {} : { program: ssh.program }) }),
   }
 }

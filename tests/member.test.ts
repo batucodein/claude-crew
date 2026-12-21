@@ -124,6 +124,28 @@ describe('guard (PROTOCOL 9: member guards fail closed)', () => {
     expect(await side.guard('SendMessage', { to: 'shop-payments', message: 'hi' })).toBe('Use the crew send tool to reach payments.')
   })
 
+  test('the boss’s harness.json and the office’s copy of it are closed to a member by the office zone: no read, no write, no command (G7)', async () => {
+    const { sys } = await officeOf()
+
+    sys.files.set(PATHS.harness, '{"v":1,"instructions":[{"id":1,"for":"all","text":"Never push."}]}\n')
+    sys.files.set(PATHS.harnessCopy, '{"v":1,"nextInstruction":2,"instructions":[{"id":1,"for":"all","text":"Never push."}]}\n')
+
+    for (const side of [await started(sys), await started(sys, 'orders', { hosted: false })]) {
+      for (const path of [PATHS.harness, PATHS.harnessCopy]) {
+        expect(await side.guard('Read', { file_path: path })).toBe("That is the team's office or the crew tool itself; use the crew tools.")
+        expect(await side.guard('Write', { file_path: path, content: '{}' })).toBe("That is the team's office or the crew tool itself; use the crew tools.")
+        expect(await side.guard('Edit', { file_path: path, old_string: 'Never', new_string: 'Always' })).toBe("That is the team's office or the crew tool itself; use the crew tools.")
+        expect(await side.guard('Bash', { command: `cat ${path}` })).toBe("That is the team's office or the crew tool itself; use the crew tools.")
+        expect(await side.guard('Grep', { pattern: 'text', path })).toBe("That is the team's office or the crew tool itself; use the crew tools.")
+      }
+
+      expect(await side.guard('Read', { file_path: '~/crew/shop/harness.json' })).toBe("That is the team's office or the crew tool itself; use the crew tools.")
+      // A link in its own repo that leads there is judged by where it ends.
+      sys.links.set('/code/orders/h.json', PATHS.harnessCopy)
+      expect(await side.guard('Read', { file_path: '/code/orders/h.json' })).toBe("That is the team's office or the crew tool itself; use the crew tools.")
+    }
+  })
+
   test('local commits only, unless the boss lets this member push (settings.push)', async () => {
     const { sys, crew } = await officeOf()
     const side = await started(sys)

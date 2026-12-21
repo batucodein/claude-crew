@@ -1,5 +1,7 @@
-// The two questions the pane asks before it compacts or clears a seat (design E10 and
-// E12), and how the wiring reads what comes back. Pure. The words are the boss's to read: they are the design's.
+// The questions the pane asks: the two before it compacts or clears a seat (design E10 and E12), which have one
+// answer that goes on, and the one of the button `sync` (PROTOCOL 10 A sync of a member's core), which has two; and
+// how the wiring reads what comes back. Pure. The words are the boss's to read: they are the design's, and those of
+// the sync question are the row's own (src/core/coresync.ts).
 
 import { oneLine } from './text'
 import { PLUGIN } from './types'
@@ -16,6 +18,31 @@ export function compactAsk(seat: string): Ask {
 
 export function clearAsk(seat: string): Ask {
   return { question: `Clear ${seat}? It forgets its chat history. Its notes, its card and its open orders stay.`, yes: 'Clear', no: 'Cancel' }
+}
+
+/**
+ * The question of the button `sync` as a seat's row carries it (`SeatRow.core.ask`): its text, and the labels of its
+ * answers. `now` is null where no run of the seat can be started now; the text then ends with the reason.
+ */
+export type SyncAsk = { question: string; now: string | null; later: string; no: string }
+
+/**
+ * The labels of that question in the order the dialog shows them: `now` (with the price where the row knows one),
+ * `with its next mail`, `no`; without the first where no run can be started now.
+ */
+export function syncLabels(ask: SyncAsk): string[] {
+  return [...(ask.now === null ? [] : [ask.now]), ask.later, ask.no]
+}
+
+/**
+ * What the boss chose: `now` (a run of the seat is started for the sync), `later` (the sync rides the seat's next
+ * mail), or undefined for a cancel. Only the exact label of one of the two goes on: `no`, a text he typed himself,
+ * and the label `now` where it was not offered are a cancel, so nothing is ordered that he did not pick.
+ */
+export function syncPicked(ask: SyncAsk, answer: string): 'now' | 'later' | undefined {
+  if (ask.now !== null && answer === ask.now) return 'now'
+
+  return answer === ask.later ? 'later' : undefined
 }
 
 /**

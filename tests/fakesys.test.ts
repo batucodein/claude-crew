@@ -431,12 +431,57 @@ describe('fakeSys clock, store, log, home', () => {
   })
 })
 
+describe('fakeSys: variables for one command, and the ssh environment', () => {
+  test('exec records the variables a command was started with, as a copy, and hands them to the handler', async () => {
+    const sys = fakeSys()
+    const seen: unknown[] = []
+    const env = { GIT_ASKPASS: '', GIT_TERMINAL_PROMPT: '0' }
+
+    sys.onExec((_argv, opts) => {
+      seen.push(opts?.env)
+
+      return { code: 0, stdout: '', stderr: '' }
+    })
+    await sys.exec(['git', 'fetch'], { timeoutMs: 60_000, env })
+    env.GIT_ASKPASS = 'changed'
+
+    expect(seen).toEqual([{ GIT_ASKPASS: '', GIT_TERMINAL_PROMPT: '0' }])
+    expect(sys.execs).toEqual([{ argv: ['git', 'fetch'], opts: { timeoutMs: 60_000, env: { GIT_ASKPASS: '', GIT_TERMINAL_PROMPT: '0' } } }])
+  })
+
+  test('`sshEnv` answers what the test set, and nothing by default', async () => {
+    const sys = fakeSys()
+
+    expect(await sys.sshEnv()).toEqual({})
+
+    sys.ssh.command = 'ssh -i k'
+    sys.ssh.program = ''
+    expect(await sys.sshEnv()).toEqual({ command: 'ssh -i k' })
+  })
+})
+
 describe('fakeSys exec and classify', () => {
+  test('exec says how a command that gave no exit code failed (could not start, or ran longer than its time), and records what each command was started with, its standard input too (G8)', async () => {
+    const sys = fakeSys()
+
+    sys.onExec(argv => (argv[0] === 'slow' ? { code: -1, stdout: '', stderr: 'still running', failed: 'time' } : argv[0] === 'gone' ? { code: -1, stdout: '', stderr: 'ENOENT' } : { code: 3, stdout: 'out', stderr: 'err' }))
+
+    expect(await sys.exec(['slow'], { timeoutMs: 1000 })).toEqual({ code: -1, stdout: '', stderr: 'still running', failed: 'time' })
+    expect(await sys.exec(['gone'])).toEqual({ code: -1, stdout: '', stderr: 'ENOENT', failed: 'start' })
+    // A command that ended by itself has an exit code and no `failed`, whatever the code.
+    expect(await sys.exec(['check', 'a b'], { cwd: '/repo', timeoutMs: 30_000, stdin: '{"x":1}\n' })).toEqual({ code: 3, stdout: 'out', stderr: 'err' })
+    expect(sys.execs).toEqual([
+      { argv: ['slow'], opts: { timeoutMs: 1000 } },
+      { argv: ['gone'], opts: {} },
+      { argv: ['check', 'a b'], opts: { cwd: '/repo', timeoutMs: 30_000, stdin: '{"x":1}\n' } },
+    ])
+  })
+
   test('exec never rejects', async () => {
     const sys = fakeSys()
 
     // No handler: the command cannot start.
-    expect(await sys.exec(['claude', '--version'])).toEqual({ code: -1, stdout: '', stderr: 'fake: no such command: claude' })
+    expect(await sys.exec(['claude', '--version'])).toEqual({ code: -1, stdout: '', stderr: 'fake: no such command: claude', failed: 'start' })
     expect((await sys.exec([])).code).toBe(-1)
 
     const seen: { argv: string[]; cwd: string | undefined }[] = []
@@ -450,7 +495,7 @@ describe('fakeSys exec and classify', () => {
     })
 
     expect(await sys.exec(['claude', '--version'], { cwd: '/repo', timeoutMs: 500 })).toEqual({ code: 0, stdout: '2.1.321 (Claude Code)\n', stderr: '' })
-    expect(await sys.exec(['nope'])).toEqual({ code: -1, stdout: '', stderr: 'ENOENT: not found' })
+    expect(await sys.exec(['nope'])).toEqual({ code: -1, stdout: '', stderr: 'ENOENT: not found', failed: 'start' })
     expect(seen).toEqual([
       { argv: ['claude', '--version'], cwd: '/repo' },
       { argv: ['nope'], cwd: undefined },
@@ -818,6 +863,126 @@ describe('takeSeatEnv (PROTOCOL 1 Role of a session, rule 1)', () => {
 
     expect(await takeSeatEnv(refused.$)).toEqual({ seat: 'orders', office: '/Users/b/crew/shop' })
     expect(refused.logs).toEqual(['debug: crew: could not clear CREW_SEAT: a hook refused it', 'debug: crew: could not clear CREW_OFFICE: a hook refused it'])
+  })
+})
+
+describe('sysOf: exec (G8: a hook of the boss\u2019s is started through it)', () => {
+  // A hand-made `$.process.run` and clock: the command `slow` is still running at its limit (the clock has moved by
+  // the limit when the call rejects), `gone` cannot start (it rejects at once), anything else ends with 3.
+  function runner(clockFails = false): { $: EngineInterface; runs: { argv: readonly string[]; init: unknown }[] } {
+    const runs: { argv: readonly string[]; init: unknown }[] = []
+    let now = 1000
+    const $ = {
+      env: { get: async () => undefined },
+      clock: {
+        now: async () => {
+          if (clockFails) throw new Error('no clock')
+
+          return now
+        },
+      },
+      process: {
+        run: async (argv: readonly string[], init?: { timeoutMs?: number }) => {
+          runs.push({ argv, init })
+
+          if (argv[0] === 'slow') {
+            now += init?.timeoutMs ?? 30_000
+
+            throw new Error('the command was still running')
+          }
+
+          if (argv[0] === 'gone') throw new Error('ENOENT')
+
+          return { exitCode: 3, stdout: 'out', stderr: 'err', isStdoutTruncated: false, isStderrTruncated: false }
+        },
+      },
+    } as unknown as EngineInterface
+
+    return { $, runs }
+  }
+
+  test('the words are started as they are, with the working folder, the time limit and the text for standard input; no shell and no environment of its own', async () => {
+    const made = runner()
+    const sys = await sysOf(made.$)
+
+    expect(await sys.exec(['node', 'C:\\my tools\\check.js', '--a=b c'], { cwd: '/repo', timeoutMs: 30_000, stdin: '{"tool_name":"Bash"}\n' })).toEqual({ code: 3, stdout: 'out', stderr: 'err' })
+    expect(made.runs).toEqual([{ argv: ['node', 'C:\\my tools\\check.js', '--a=b c'], init: { cwd: '/repo', timeoutMs: 30_000, stdin: '{"tool_name":"Bash"}\n' } }])
+  })
+
+  test('a command that gave no exit code: `start` when the call is refused at once, `time` when its time limit has passed by then (told by the clock; the rejection itself says nothing that is declared)', async () => {
+    const sys = await sysOf(runner().$)
+
+    expect(await sys.exec(['gone'], { timeoutMs: 30_000 })).toEqual({ code: -1, stdout: '', stderr: 'ENOENT', failed: 'start' })
+    expect(await sys.exec(['slow'], { timeoutMs: 30_000 })).toEqual({ code: -1, stdout: '', stderr: 'the command was still running', failed: 'time' })
+    // With no limit named the engine's own 30 s count.
+    expect(await sys.exec(['slow'])).toEqual({ code: -1, stdout: '', stderr: 'the command was still running', failed: 'time' })
+    expect(await sys.exec(['gone'])).toEqual({ code: -1, stdout: '', stderr: 'ENOENT', failed: 'start' })
+  })
+
+  test('an answer of which the engine handed on only the first part says so (`cut`); a whole one does not, and what stderr lost is not marked', async () => {
+    const answer = (out: boolean, err: boolean): EngineInterface =>
+      ({
+        env: { get: async () => undefined },
+        clock: { now: async () => 1000 },
+        process: { run: async () => ({ exitCode: 0, stdout: 'local\0credential.helper\n\0', stderr: '', isStdoutTruncated: out, isStderrTruncated: err }) },
+      }) as unknown as EngineInterface
+
+    expect(await (await sysOf(answer(true, false))).exec(['git', 'config', '--show-scope'])).toEqual({ code: 0, stdout: 'local\0credential.helper\n\0', stderr: '', cut: true })
+    expect(await (await sysOf(answer(false, false))).exec(['git', 'config', '--show-scope'])).toEqual({ code: 0, stdout: 'local\0credential.helper\n\0', stderr: '' })
+    expect(await (await sysOf(answer(false, true))).exec(['git', 'config', '--show-scope'])).toEqual({ code: 0, stdout: 'local\0credential.helper\n\0', stderr: '' })
+  })
+
+  test('exec never rejects, and with a clock that cannot be asked a command that gave no exit code counts as one that could not start', async () => {
+    const sys = await sysOf(runner(true).$)
+
+    expect(await sys.exec(['slow'], { timeoutMs: 1000 })).toEqual({ code: -1, stdout: '', stderr: 'the command was still running', failed: 'start' })
+    expect(await sys.exec(['ok'])).toEqual({ code: 3, stdout: 'out', stderr: 'err' })
+  })
+})
+
+describe('sysOf: variables for one command, and what the environment says of ssh', () => {
+  test('`env` goes to the engine\u2019s call as it is, a variable that is set and empty too; a command without it gets none', async () => {
+    const runs: { argv: readonly string[]; init: unknown }[] = []
+    const $ = {
+      env: { get: async () => undefined },
+      clock: { now: async () => 1000 },
+      process: {
+        run: async (argv: readonly string[], init?: unknown) => {
+          runs.push({ argv, init })
+
+          return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+        },
+      },
+    } as unknown as EngineInterface
+    const sys = await sysOf($)
+    const env = { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }
+
+    await sys.exec(['git', '-C', 'C:\\my code\\shop', 'fetch'], { timeoutMs: 60_000, env })
+    await sys.exec(['git', '--version'])
+
+    expect(runs).toEqual([
+      { argv: ['git', '-C', 'C:\\my code\\shop', 'fetch'], init: { timeoutMs: 60_000, env: { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' } } },
+      { argv: ['git', '--version'], init: {} },
+    ])
+    // The engine got a copy: what the caller does with its own object later changes nothing.
+    env.GIT_ASKPASS = 'changed'
+    expect((runs[0]?.init as { env: Record<string, string> }).env.GIT_ASKPASS).toBe('')
+  })
+
+  test('`sshEnv` reads GIT_SSH_COMMAND and GIT_SSH at each call; one that is unset or empty is left out, and one that cannot be read counts as unset', async () => {
+    const both = engine({ env: { GIT_SSH_COMMAND: 'ssh -i ~/.ssh/work', GIT_SSH: 'C:\\Program Files\\PuTTY\\plink.exe' } })
+    const sys = await sysOf(both.$)
+
+    expect(await sys.sshEnv()).toEqual({ command: 'ssh -i ~/.ssh/work', program: 'C:\\Program Files\\PuTTY\\plink.exe' })
+
+    both.env.set('GIT_SSH_COMMAND', '')
+    both.env.delete('GIT_SSH')
+    expect(await sys.sshEnv()).toEqual({})
+    expect(both.calls.filter(call => call.includes('GIT_SSH'))).toEqual(['get GIT_SSH_COMMAND', 'get GIT_SSH', 'get GIT_SSH_COMMAND', 'get GIT_SSH'])
+
+    const failing = await sysOf({ env: { get: async (name: string) => (name.startsWith('GIT_') ? Promise.reject(new Error('refused')) : undefined) } } as unknown as EngineInterface)
+
+    expect(await failing.sshEnv()).toEqual({})
   })
 })
 

@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { ASK_TOOL, askFailure, clearAsk, compactAsk, dismissed, ownAsk } from '../src/core/asks'
+import { ASK_TOOL, askFailure, clearAsk, compactAsk, dismissed, ownAsk, syncLabels, syncPicked } from '../src/core/asks'
+import type { SyncAsk } from '../src/core/asks'
 
-// The two questions the pane asks before it compacts or clears a seat (design E10 and E12). The wiring's side
-// (the press, the answer, the guard that lets the question pass) is in tests/register-pane.test.tsx.
+// The questions the pane asks: before it compacts or clears a seat (design E10 and E12), and the one of the button
+// `sync`. The wiring's side (the press, the answer, the guard that lets the question pass) is in
+// tests/register-pane.test.tsx.
 
 describe('the two questions (design E10, E12)', () => {
   test('compact: the design’s words, `Compact` and `Cancel`', () => {
@@ -13,6 +15,37 @@ describe('the two questions (design E10, E12)', () => {
 
   test('clear: the design’s words, `Clear` and `Cancel`', () => {
     expect(clearAsk('orders')).toEqual({ question: 'Clear orders? It forgets its chat history. Its notes, its card and its open orders stay.', yes: 'Clear', no: 'Cancel' })
+  })
+})
+
+describe('the question of the button `sync` (PROTOCOL 10 A sync of a member’s core): three answers, two of which go on', () => {
+  const ASK: SyncAsk = { question: 'Sync payments? It merges origin/main into crew/payments/W-3 and corrects its core.', now: 'now · from ~$3.68', later: 'with its next mail', no: 'no' }
+  // No run of the seat can be started now: the row leaves `now` out, and its question ends with the reason.
+  const HELD: SyncAsk = { question: 'Sync payments? It corrects its core for origin/main. It is paused: the sync rides its next mail.', now: null, later: 'with its next mail', no: 'no' }
+
+  test('the labels in the dialog’s order: `now` with its price, `with its next mail`, `no`; without `now` where no run can start', () => {
+    expect(syncLabels(ASK)).toEqual(['now · from ~$3.68', 'with its next mail', 'no'])
+    expect(syncLabels({ ...ASK, now: 'now' })).toEqual(['now', 'with its next mail', 'no'])
+    expect(syncLabels(HELD)).toEqual(['with its next mail', 'no'])
+  })
+
+  test('only the exact label of `now` or of `with its next mail` goes on', () => {
+    expect(syncPicked(ASK, 'now · from ~$3.68')).toBe('now')
+    expect(syncPicked({ ...ASK, now: 'now' }, 'now')).toBe('now')
+    expect(syncPicked(ASK, 'with its next mail')).toBe('later')
+    expect(syncPicked(HELD, 'with its next mail')).toBe('later')
+  })
+
+  test('`no`, a text he typed himself, and `now` where it was not offered are a cancel: nothing is ordered that he did not pick', () => {
+    expect(syncPicked(ASK, 'no')).toBeUndefined()
+    expect(syncPicked(ASK, '')).toBeUndefined()
+    expect(syncPicked(ASK, 'yes')).toBeUndefined()
+    // The label carries a price: the bare word is a text of his own, not that label.
+    expect(syncPicked(ASK, 'now')).toBeUndefined()
+    expect(syncPicked(ASK, 'Now · from ~$3.68')).toBeUndefined()
+    expect(syncPicked(ASK, 'now · from ~$3.68, with its next mail')).toBeUndefined()
+    expect(syncPicked(HELD, 'now')).toBeUndefined()
+    expect(syncPicked(HELD, 'now · from ~$3.68')).toBeUndefined()
   })
 })
 

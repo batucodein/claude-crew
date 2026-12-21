@@ -36,10 +36,12 @@
 //   and input redirections may name a path under the member's own `.claude/`; a reader that can also write (`sort -o`,
 //   `awk -i inplace`, `find -delete`) is not on the list, so `git diff -- .claude/x` and `sort .claude/x` are refused
 //   as writes;
-// - the office's own files (`crew.json`, `crew.bak.json`, `.crew/`, `cards/`, and what `GuardCtx.sealed` lists) are
-//   closed to every manager command that names them, reading ones included (the Read tool reads them); a command that
-//   changes them without naming them (`cp x/crew.json <office>/`, `rm -rf <office>`, a script that builds the path) is
-//   not caught;
+// - the office's own files (`crew.json`, `crew.bak.json`, `harness.json`, `.crew/`, `cards/`, and what
+//   `GuardCtx.sealed` lists) are closed to every manager command that names them, reading ones included (the Read tool
+//   reads them, but for the boss's harness and the office's copy of it); a command that changes them without naming
+//   them (`cp x/crew.json <office>/`, `rm -rf <office>`, a script that builds the path) is not caught;
+// - the boss's harness is closed to the manager's file tools by its own path only: a search that starts in a folder
+//   above it (`Grep path=<office>`) is judged as it always was, and may show a line of it;
 // - a member that works in a copy of the boss's repo writes into that repo's `.git` with every git command it runs,
 //   without naming it; and a command that names the boss's repo or a folder above it is refused though it may be
 //   harmless (`git -C <source> log`). Inside one repo, a colleague's path in the member's own copy is refused where it
@@ -60,6 +62,22 @@
 //   `gh pr merge`, `gh api`, `gh release`, `gh repo`) and other ways to take the push block off than naming one of its
 //   variables or a url/credential key of git: an alias, a script that builds the words, another tool that pushes. The
 //   block is a seat belt (PROTOCOL 8): the wall is the credentials a member's run can reach.
+// - other ways to change what the office's fetch runs by than a `git config` command that names the key and a `git
+//   remote` command (`fetchSettings`): an editor or a script on the repository's `config` file, a key held in a
+//   variable, `git branch --set-upstream-to` (which points a base at another branch and starts no program). That
+//   rule is a seat belt too. What holds behind it is the office's fetch itself (src/core/fetch.ts): a word of its
+//   command switches off the repository's hooks, `core.fsmonitor`, `core.alternateRefsCommand`, the `ext`
+//   transport, a remote's `uploadpack` and the saving of cookies, and no fetch is made where a helper program
+//   reaches the remote (by its address, by its `vcs` setting, or by a proxy program of the repository's own config
+//   for a `git://` address, which no word switches off), where the repository's own config names a credential
+//   helper, and where the repository's own config names an ssh command that is not a plain one (an ssh command
+//   of the boss's own config is his, like the one of his environment, and is kept as it is). It does not close a
+//   setting that sends the fetch somewhere else or through something else (`url.<base>.insteadOf`, `http.proxy`,
+//   `remote.<name>.proxy`, `http.sslVerify`, `http.sslCAInfo`, `fetch.bundleURI`, and `HostName` or `Port` in a
+//   plain ssh command): that starts no program, but it can make the number wrong or show a password to another
+//   machine. Nor does it close a setting that is written between the fetch's questions and the fetch. The boss's
+//   own files outside the repository (his global git config with its ssh command among them) are his and are
+//   trusted, and whoever can write files as the boss needs no fetch for any of this.
 
 import { basename, isAbs, join, key, norm, resolve } from './paths'
 import { clean, parseJson } from './text'
@@ -122,6 +140,7 @@ const OWN_DENY = "That file is the office's own; the boss changes the team with 
 const SOURCE_DENY = "That folder is the owner's own copy."
 const SOURCE_HINT = 'Work in your worktree.'
 const STASH_DENY = 'Commit to your branch instead.'
+const FETCH_DENY = "These git settings are the boss's: remotes, and what a fetch runs by."
 const GLOB_DENY = 'The crew guard cannot read ( ) inside a path. Spell the path out, or quote the text.'
 
 /**
@@ -129,12 +148,21 @@ const GLOB_DENY = 'The crew guard cannot read ( ) inside a path. Spell the path 
  * state and every outbox, and the members' cards. Otherwise a model could give itself `readRepos`, raise a budget or
  * write mail in another seat's name. Relative to the office folder.
  */
-const OWN_FILES = ['crew.json', 'crew.bak.json', '.crew', 'cards']
+const OWN_FILES = ['crew.json', 'crew.bak.json', 'harness.json', '.crew', 'cards']
 /**
  * A bare word that names one of them (`jq . crew.json` typed in the office folder), the office's launcher, or the
  * instructions a session started there would load (`sed -i … CLAUDE.md`).
  */
-const OWN_WORD = /^(?:crew(?:\.bak)?\.json|cards|open-[^\\/]*\.(?:cmd|command|sh)|CLAUDE(?:\.local)?\.md)$/i
+const OWN_WORD = /^(?:crew(?:\.bak)?\.json|harness\.json|cards|open-[^\\/]*\.(?:cmd|command|sh)|CLAUDE(?:\.local)?\.md)$/i
+/**
+ * G7: the boss's own instructions and hooks for the seats, `harness.json`, and the office's checked copy of it. The
+ * manager's model reads the rest of the office; these two it does not read either. An instruction is the boss's
+ * voice to a seat, and a hook is a command of his that runs around a seat's tool calls: neither is a model's to
+ * look up or to change. (A member is kept out of both by the office zone.) Each as path segments below the office.
+ * The third is the folder of the lines his hooks left in the members' runs (G8), `.crew/harness/`: what a command of
+ * his wrote stands in them.
+ */
+const CLOSED_FILES = [['harness.json'], ['.crew', 'harness.json'], ['.crew', 'harness']]
 
 /** Crew's own tools: they take no paths and check what they are given themselves. */
 const CREW_TOOLS = `mcp__${PLUGIN}__`
@@ -610,6 +638,15 @@ function officeOwn(g: Guard, abs: string, fixed: string, wild: boolean): boolean
   return [...OWN_FILES.map(rel => join(g.ctx.office, rel)), ...(g.ctx.sealed ?? [])].some(own => above(cmp(own), at) || (wild && reaches(segs, segsOf(own)) === 'into'))
 }
 
+/** The path is the boss's harness or the office's copy of it: closed to the manager's model, for reading too. */
+function harnessFile(g: Guard, abs: string): boolean {
+  if (g.ctx.office === '') return false
+
+  const at = cmp(abs)
+
+  return CLOSED_FILES.some(rel => above(cmp(join(g.ctx.office, ...rel)), at))
+}
+
 /**
  * The path is a custom member's Claude settings or lies under them: `.claude/**` and `.mcp.json` of a desk, which is
  * `members/<name>` (`desks/<name>` in an office made before members had folders). A desk is to its member what a repo
@@ -666,6 +703,8 @@ function denyAbs(g: Guard, abs: string, mode: Mode): string | undefined {
   // PROTOCOL 9: the manager reads the whole office and changes none of the office's own files. A file tool says
   // whether it writes; a command does not, so a command may not name them at all.
   if (g.ctx.role === 'manager' && (mode.write || mode.named === true) && officeOwn(g, abs, fixed, wild >= 0)) return OWN_DENY
+  // G7: the boss's harness is not the manager's to read either. A plain path only: a pattern lists names, not texts.
+  if (g.ctx.role === 'manager' && wild < 0 && harnessFile(g, abs)) return OWN_DENY
   if (g.ctx.role === 'manager' && mode.write && deskSettings(g, abs)) return SETTINGS_DENY
 
   const zone = zoneOf(g, fixed)
@@ -721,7 +760,7 @@ function denyWritten(g: Guard, base: string, written: string, mode: Mode): strin
 /**
  * A deny reason, or undefined, for one resolved absolute path. `search`: an ancestor of a protected root is denied too.
  * `write`: the call changes the file, which a member may not do under its own `.claude/` and the manager may not do
- * to the office's own files (`crew.json`, `crew.bak.json`, `.crew/**`, `cards/**`). A path that is still relative is
+ * to the office's own files (`crew.json`, `crew.bak.json`, `harness.json`, `.crew/**`, `cards/**`). A path that is still relative is
  * read under `ctx.cwd`, a home spelling under `ctx.home`.
  */
 export function guardPath(ctx: GuardCtx, path: string, mode: { write: boolean; search: boolean }): string | undefined {
@@ -1132,7 +1171,7 @@ const RUNNERS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'po
 /** git and gh flags whose value is prose. */
 const PROSE_FLAGS = new Set(['-m', '--message', '--body', '--title', '--notes', '--grep', '--author', '--format', '--pretty', '-S', '-G'])
 /** git and gh flags that take the next word as their value, so that word is not the subcommand. */
-const GIT_VALUED = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env'])
+const GIT_VALUED = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source'])
 const GH_VALUED = new Set(['-R', '--repo', '--hostname'])
 const MAX_DEPTH = 3
 
@@ -1237,6 +1276,101 @@ function unblocks(words: Word[]): boolean {
 
       if (first === 'api' || first === 'release' || first === 'auth' || (first === 'repo' && GH_REPO_WRITES.has(second ?? ''))) return true
     }
+  }
+
+  return false
+}
+
+/**
+ * The keys of git's settings that decide what a fetch runs: where a remote lies and what is started to reach it, what
+ * stands between git and the remote, the command a repository that borrows objects from another one asks that one's
+ * refs with (`core.alternateRefsCommand`), and the files a config pulls in (which may hold any of these).
+ */
+const FETCH_KEY = /^(?:remote|protocol|http|credential|include|includeif|ssh)\.|^core\.(?:gitproxy|sshcommand|hookspath|alternaterefscommand)$|insteadof$/i
+/** The sections those keys live in, for a command that renames or removes a whole section. */
+const FETCH_SECTION = /^(?:remote|protocol|http|credential|include|includeif|ssh|url|core)(?:\.|$)/i
+/** Switches of `git config` that take the next word as their value, so that word is no key. */
+const CONFIG_VALUED = new Set(['-f', '--file', '--blob', '-t', '--type', '--default', '--comment', '--value', '--url'])
+/** Switches of `git config` that only read. */
+const CONFIG_READS = new Set(['--get', '--get-all', '--get-regexp', '--get-urlmatch', '--get-color', '--get-colorbool', '-l', '--list'])
+const CONFIG_WRITES = new Set(['--add', '--replace-all', '--unset', '--unset-all'])
+const CONFIG_SECTIONS = new Set(['--rename-section', '--remove-section'])
+/** The subcommands of `git config` (git 2.46 and newer); a key always holds a dot, and none of these does. */
+const CONFIG_VERBS = new Set(['list', 'get', 'set', 'unset', 'rename-section', 'remove-section', 'edit'])
+/** `git remote` subcommands that change where a remote lies or what is fetched from it. */
+const REMOTE_WRITES = new Set(['add', 'set-url', 'rename', 'remove', 'rm', 'set-branches'])
+
+/**
+ * A `git config` command that sets, adds, unsets or edits one of the settings a fetch runs by, or a `git remote`
+ * command that changes a remote. A member's copy shares its repository's config with the boss's own folder, and the
+ * office fetches there unattended, as the boss: a program such a setting names would be started by that fetch.
+ *
+ * Judged on the key of the `git config` command, never on every word after `git`: `git commit -m "use http.Client"`
+ * and `git add remote.go` are no settings. Reading passes (`git config --get remote.origin.url`, `git config
+ * remote.origin.url`, `git remote -v`), and so does a setting for one command alone (`git -c http.proxy=… fetch`),
+ * which is written nowhere. `git config --edit` is refused whole: the editor has every key before it. The file the
+ * command names (`--global`, `--file`) makes no difference: the boss's own config is read by the same fetch.
+ *
+ * A seat belt, like the push block: a key that a variable holds, a script, or an editor on `.git/config` gets past.
+ * What holds behind it is the office's fetch itself: its command names the program on the other side and switches
+ * off the hooks and the settings a word can switch off, and no fetch is made where the config names a helper
+ * program for the remote (a proxy program of the repository's own for a `git://` address among them), a
+ * credential helper of the repository's own, or an ssh command of the repository's own that is not a plain one.
+ * The header of this file says what that does not close.
+ */
+function fetchSettings(words: Word[]): boolean {
+  for (let i = 0; i < words.length; i++) {
+    if (commandName(words[i]?.text ?? '') !== 'git') continue
+
+    // The subcommand: the first plain word after git's own switches.
+    let at = i + 1
+
+    while (at < words.length && (words[at]?.redirect === true || (words[at]?.text ?? '').startsWith('-'))) at += GIT_VALUED.has(words[at]?.text ?? '') ? 2 : 1
+
+    const verb = (words[at]?.text ?? '').toLowerCase()
+    const flags: string[] = []
+    const plain: string[] = []
+
+    // Git is handed its words with the quotes taken off: `"--add"` is the switch `--add` to it, so a switch counts
+    // as one here whether it was typed in quotes or not. Behind a `--` every word is a plain one, as for git.
+    let ended = false
+
+    for (let j = at + 1; j < words.length; j++) {
+      const w = words[j]
+
+      if (w === undefined || w.redirect) continue
+
+      if (!ended && w.text === '--') {
+        ended = true
+      } else if (!ended && w.text.startsWith('-')) {
+        flags.push(w.text.toLowerCase().replace(/=.*$/, ''))
+        if (verb === 'config' && CONFIG_VALUED.has(w.text)) j++
+      } else {
+        plain.push(w.text)
+      }
+    }
+
+    if (verb === 'remote' && REMOTE_WRITES.has((plain[0] ?? '').toLowerCase())) return true
+    if (verb !== 'config') continue
+
+    const has = (set: Set<string>): boolean => flags.some(flag => set.has(flag))
+    const first = (plain[0] ?? '').toLowerCase()
+
+    if (flags.includes('--edit') || flags.includes('-e')) return true
+    if (has(CONFIG_SECTIONS)) return plain.some(name => FETCH_SECTION.test(name))
+    if (has(CONFIG_WRITES)) return FETCH_KEY.test(plain[0] ?? '')
+    if (has(CONFIG_READS)) continue
+
+    if (CONFIG_VERBS.has(first)) {
+      if (first === 'edit') return true
+      if (first === 'set' || first === 'unset') return FETCH_KEY.test(plain[1] ?? '')
+      if (first === 'rename-section' || first === 'remove-section') return plain.slice(1).some(name => FETCH_SECTION.test(name))
+
+      continue
+    }
+
+    // `git config <key>` reads; `git config <key> <value>` sets.
+    if (plain.length >= 2 && FETCH_KEY.test(plain[0] ?? '')) return true
   }
 
   return false
@@ -1386,6 +1520,8 @@ function judge(g: Guard, cwd: string, all: Word[], depth: number, lead: boolean,
   let target: string | undefined
 
   if (member && g.ctx.push !== true && !prints && (publishes(words) || unblocks(words))) return { deny: PUSH_DENY }
+  // For every member, whatever its `push` setting says: these settings are not about pushing.
+  if (member && !prints && fetchSettings(words)) return { deny: FETCH_DENY }
   if (member && endsByName(verb, words.slice(at + 1))) return { deny: KILL_DENY }
   if (member && g.ctx.writes !== undefined && !prints && stashes(words)) return { deny: STASH_DENY }
   // A session a member starts is nobody's seat: no guard, no limit, and its spend is in nobody's books.

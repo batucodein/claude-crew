@@ -79,6 +79,12 @@ export type Machine = {
    * still running.
    */
   hangs: ((argv: string[]) => boolean) | undefined
+  /**
+   * How a command that is neither git nor `claude` ends (a hook of the boss's): its exit code and what it wrote, or
+   * `failed: 'time'` for one that is still running at its time limit. Undefined: there is no such command, it cannot
+   * start. What each was started with, its standard input too, is in `sys.execs`.
+   */
+  answers: (argv: string[], opts: { cwd?: string; timeoutMs?: number; stdin?: string }) => { code: number; stdout: string; stderr: string; failed?: 'start' | 'time' } | undefined
   /** Everything the plugin asked the machine for, in order, as `<call> <what>`: `fs.read /home/b/x`, `store.get seat:…`, `env.get HOME`, `process.run claude --version`. */
   asked: string[]
   /** While true every write to the disk is refused: the call rejects, as on a disk that is full. */
@@ -111,6 +117,11 @@ export type Machine = {
   entering: (prompt: Prompt) => Promise<string | undefined> | string | undefined
   /** Tool calls that reached the engine, as they arrived: the plugin let them through. */
   calls: Record<string, unknown>[]
+  /**
+   * How a tool call that reached the engine ends when it does not simply run: refused beneath the plugin (`deny`: a
+   * permission, a hook the repository carries), or run with an error of the tool's. Undefined: it ran, `{ result: 'ran' }`.
+   */
+  beneath: (call: Record<string, unknown>) => { deny: string } | { result: unknown; isError: true } | undefined
   /** File mentions that reached the engine. */
   mentions: string[]
   /** What the model answers at each step that reaches it, oldest first: the tool calls it asks for. With none left it answers `ok` and ends its turn. */
@@ -159,6 +170,7 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
     tools: [],
     ran: [],
     hangs: undefined,
+    answers: () => undefined,
     asked: [],
     diskFull: false,
     lines: [],
@@ -176,6 +188,7 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
     prompts: [],
     entering: () => undefined,
     calls: [],
+    beneath: () => undefined,
     mentions: [],
     steps: [],
     requests: 0,
@@ -183,8 +196,8 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
 
   for (const [key, value] of Object.entries(init.store ?? {})) sys.store.set(key, value)
 
-  sys.onExec(argv => {
-    const played = git.exec(argv)
+  sys.onExec((argv, opts) => {
+    const played = git.exec(argv) ?? m.answers(argv, { ...opts })
 
     if (played !== undefined) return played
     if (argv.includes('--version')) return { code: 0, stdout: '2.1.319 (Claude Code)\n', stderr: '' }
@@ -284,7 +297,14 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
       return { deny: `the command was still running after ${e.init?.timeoutMs ?? 30_000} ms` }
     }
 
-    const out = await sys.exec([...e.argv], e.init?.cwd === undefined ? {} : { cwd: e.init.cwd })
+    const out = await sys.exec([...e.argv], { ...(e.init?.cwd === undefined ? {} : { cwd: e.init.cwd }), ...(e.init?.timeoutMs === undefined ? {} : { timeoutMs: e.init.timeoutMs }), ...(e.init?.stdin === undefined ? {} : { stdin: e.init.stdin }), ...(e.init?.env === undefined ? {} : { env: { ...e.init.env } }) })
+
+    // A command that ran longer than its time is stopped then, and the call rejects.
+    if (out.failed === 'time') {
+      await clock.sleep(e.init?.timeoutMs ?? 30_000)
+
+      return { deny: `the command was still running after ${e.init?.timeoutMs ?? 30_000} ms` }
+    }
 
     // A command that cannot start rejects the call.
     return out.code === -1 ? { deny: out.stderr } : { value: { exitCode: out.code, stdout: out.stdout, stderr: out.stderr, isStdoutTruncated: false, isStderrTruncated: false } }
@@ -456,7 +476,7 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
       }
     }
 
-    return { result: 'ran' }
+    return m.beneath({ ...e }) ?? { result: 'ran' }
   })
 
   made.push(m)

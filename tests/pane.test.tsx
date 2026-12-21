@@ -3,7 +3,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
 import { EFFORTS } from '../src/core/config'
-import type { PaneUi, Phase, SeatRow, View, WorkRow } from '../src/core/types'
+import type { HookRow, InstructionRow, PaneUi, Phase, SeatRow, View, WorkRow } from '../src/core/types'
 import { COMPACT_ATS, drawPane, LIMITS, MODELS } from '../src/ui/pane'
 import type { PaneActions } from '../src/ui/pane'
 
@@ -39,6 +39,20 @@ function seat(over: Partial<SeatRow> & { name: string }): SeatRow {
     limitUsd: null,
     contextTokens: 0,
     contextPercent: null,
+    contextBase: null,
+    warmth: '',
+    warmMin: null,
+    nextUsd: null,
+    task: '',
+    last: '',
+    files: null,
+    branch: '',
+    commit: '',
+    names: [],
+    head: null,
+    behind: null,
+    core: null,
+    coreBase: null,
     work: '',
     sessionId: `id-${over.name}`,
     root: `/code/${over.name}`,
@@ -56,7 +70,7 @@ function work(over: Partial<WorkRow> & { id: string }): WorkRow {
 }
 
 function viewOf(over: Partial<View> = {}): View {
-  return { product: 'shop', office: '/home/b/crew/shop', halted: '', script: '/home/b/crew/shop/.crew/open/{name}.command', rows: [], works: [], mail: [], ...over }
+  return { product: 'shop', office: '/home/b/crew/shop', halted: '', script: '/home/b/crew/shop/.crew/open/{name}.command', rows: [], works: [], mail: [], instructions: [], hooks: [], ...over }
 }
 
 const MANAGER = seat({
@@ -66,8 +80,13 @@ const MANAGER = seat({
   note: '#or3 escalate from orders',
   model: '',
   effort: '',
+  costUsd: 9.75,
   monthUsd: 2.5,
+  contextTokens: 18_000,
   contextPercent: 9,
+  contextBase: 200_000,
+  warmth: 'warm',
+  warmMin: 3,
   root: '/home/b/shop',
   owes: ['#or3 escalate from orders · W-1'],
   action: '',
@@ -81,7 +100,17 @@ const ORDERS = seat({
   pending: 2,
   costUsd: 7,
   monthUsd: 0.42,
+  contextTokens: 90_000,
   contextPercent: 45,
+  contextBase: 200_000,
+  // A run of it is in progress: warm, and no age to show.
+  warmth: 'warm',
+  task: 'W-1 Add one retry to checkout',
+  last: 'partial: the retry is in, its test is not',
+  files: 3,
+  branch: 'crew/orders/W-1',
+  commit: 'bff67ce',
+  names: ['src/checkout.ts', 'src/retry.ts', 'tests/retry.test.ts'],
   work: 'W-1',
   sessionId: SESSION,
   root: '/home/b/code/orders',
@@ -114,7 +143,7 @@ type Stage = { view: View | undefined; ui: PaneUi; calls: string[]; viewOnly?: b
  * the wiring does (a second pick of the same row closes its detail), so a `redraw()` shows the result of a press.
  */
 function stand(on: On, view: View | undefined, at: Partial<PaneUi> = {}): Stage {
-  const stage: Stage = { view, ui: { tab: 'team', seat: '', work: '', ...at }, calls: [] }
+  const stage: Stage = { view, ui: { tab: 'team', seat: '', work: '', instruction: 0, hook: 0, ...at }, calls: [] }
   const act: PaneActions = {
     tab: tab => {
       stage.calls.push(`tab ${tab}`)
@@ -128,6 +157,16 @@ function stand(on: On, view: View | undefined, at: Partial<PaneUi> = {}): Stage 
       stage.calls.push(`pickWork ${id}`)
       stage.ui = { ...stage.ui, work: stage.ui.work === id ? '' : id }
     },
+    pickInstruction: id => {
+      stage.calls.push(`pickInstruction ${id}`)
+      stage.ui = { ...stage.ui, instruction: stage.ui.instruction === id ? 0 : id, hook: 0 }
+    },
+    drop: id => void stage.calls.push(`drop ${id}`),
+    pickHook: id => {
+      stage.calls.push(`pickHook ${id}`)
+      stage.ui = { ...stage.ui, hook: stage.ui.hook === id ? 0 : id, instruction: 0 }
+    },
+    dropHook: id => void stage.calls.push(`dropHook ${id}`),
     set: (name, key, value) => void stage.calls.push(`set ${name} ${key} ${value}`),
     run: name => void stage.calls.push(`run ${name}`),
     pause: (name, on) => void stage.calls.push(`pause ${name} ${on}`),
@@ -136,6 +175,8 @@ function stand(on: On, view: View | undefined, at: Partial<PaneUi> = {}): Stage 
     open: name => void stage.calls.push(`open ${name}`),
     compact: name => void stage.calls.push(`compact ${name}`),
     clear: name => void stage.calls.push(`clear ${name}`),
+    sync: name => void stage.calls.push(`sync ${name}`),
+    noSync: name => void stage.calls.push(`noSync ${name}`),
     hire: path => void stage.calls.push(`hire ${JSON.stringify(path)}`),
     budget: (id, extra) => void stage.calls.push(`budget ${id} ${extra}`),
     close: id => void stage.calls.push(`close ${id}`),
@@ -167,23 +208,54 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-/** Every element of a drawn tree in document order, each with its parent's tag and its own string children. */
+/** What a node shows: its strings, and those of the elements inside it, in document order. */
+function shown(node: unknown): string {
+  if (typeof node === 'string') return node
+
+  return isRecord(node) && Array.isArray(node.children) ? node.children.map(shown).join('') : ''
+}
+
+/**
+ * Every element of a drawn tree in document order, each with its parent's tag and its text: a Text's is all it shows
+ * (a word in a colour of its own is a Text inside the line's Text), any other element's its own string children.
+ */
 function walk(node: unknown, under = ''): Drawn[] {
   if (!isRecord(node) || typeof node.type !== 'string') return []
 
   const props = isRecord(node.props) ? node.props : {}
   const children: unknown[] = Array.isArray(node.children) ? node.children : []
-  const text = children.filter(child => typeof child === 'string').join('')
   const type = node.type
+  const text = type === 'Text' ? shown(node) : children.filter(child => typeof child === 'string').join('')
 
   return [{ type, key: typeof props.key === 'string' ? props.key : '', props, text, under }, ...children.flatMap(child => walk(child, type))]
 }
 
-/** The lines of text that stand by themselves (not a Button's label), top to bottom. */
+/** A line of text that stands by itself: not a part of a Button's label, not a coloured word inside a line. */
+function alone(one: Drawn): boolean {
+  return one.type === 'Text' && one.under !== 'Button' && one.under !== 'Text'
+}
+
+/** The lines of text that stand by themselves, top to bottom. */
 async function lines(pane: Pane): Promise<string[]> {
   return walk(await pane.drawn())
-    .filter(one => one.type === 'Text' && one.under !== 'Button')
+    .filter(alone)
     .map(one => one.text)
+}
+
+/** The runs a seat's row is drawn in, left to right, each with its colour ('' = none). */
+async function runsOf(pane: Pane, name: string): Promise<[string, string][]> {
+  const row = await pane.find({ key: `seat:${name}` })
+
+  return walk(row)
+    .filter(one => one.type === 'Text')
+    .map(one => [one.text, typeof one.props.color === 'string' ? one.props.color : ''])
+}
+
+/** The coloured words inside the lines that stand by themselves, top to bottom, each with its colour. */
+async function coloured(pane: Pane): Promise<[string, unknown][]> {
+  return walk(await pane.drawn())
+    .filter(one => one.type === 'Text' && one.under === 'Text')
+    .map(one => [one.text, one.props.color])
 }
 
 /** Every control drawn, top to bottom, as `<tag> <key>`. */
@@ -193,7 +265,7 @@ async function keys(pane: Pane): Promise<string[]> {
     .map(one => `${one.type} ${one.key}`)
 }
 
-const TAB_KEYS = ['Button tab:team', 'Button tab:work', 'Button tab:mail']
+const TAB_KEYS = ['Button tab:team', 'Button tab:work', 'Button tab:mail', 'Button tab:harness']
 
 describe('no crew, or an office that is not working', () => {
   test('`view` undefined: one line, `no crew in this session`', async ($, on) => {
@@ -232,15 +304,15 @@ describe('no crew, or an office that is not working', () => {
 })
 
 describe('tabs', () => {
-  test('team, work and mail are keyed `tab:<name>` and a press asks for that tab', async ($, on) => {
+  test('team, work, mail and harness are keyed `tab:<name>` and a press asks for that tab', async ($, on) => {
     const stage = stand(on, CREW)
 
     for (const surface of SURFACES) {
-      stage.ui = { tab: 'team', seat: '', work: '' }
+      stage.ui = { tab: 'team', seat: '', work: '', instruction: 0, hook: 0 }
       stage.calls = []
       const pane = await mount($, surface)
 
-      expect((await keys(pane)).slice(0, 3)).toEqual(TAB_KEYS)
+      expect((await keys(pane)).slice(0, 4)).toEqual(TAB_KEYS)
       expect(await textOf(pane, 'tab:team')).toBe('team')
       expect(await textOf(pane, 'tab:work')).toBe('work')
       expect(await textOf(pane, 'tab:mail')).toBe('mail')
@@ -279,34 +351,46 @@ describe('tabs', () => {
 })
 
 describe('Team tab (PROTOCOL 10 Pane)', () => {
-  test('one row per seat: glyph, name, phase, note, model·effort, pending when > 0, the month’s spend, the context percentage when known (design E14)', async ($, on) => {
+  test('one row per seat: glyph, name, phase, note, model·effort, pending when > 0, the month’s spend, `warm` or `cold`, and the bar and the percentage when known (design E14, G2, G3)', async ($, on) => {
     stand(on, CREW)
 
     for (const surface of SURFACES) {
       const pane = await mount($, surface)
 
-      expect((await keys(pane)).slice(3)).toEqual(['Button seat:manager', 'Button seat:orders', 'Button seat:payments', 'Button seat:notes', 'Input hire'])
-      // The manager's row has no model and shows its own spend and percentage.
-      expect(flat(await textOf(pane, 'seat:manager'))).toBe('! manager needs you #or3 escalate from orders $2.50 9%')
-      // The spend is the month's (0.42), not everything the seat ever cost (7).
-      expect(flat(await textOf(pane, 'seat:orders'))).toBe('● orders working Edit src/checkout.ts sonnet·medium 2 pending $0.42 45%')
+      expect((await keys(pane)).slice(TAB_KEYS.length)).toEqual(['Button seat:manager', 'Button seat:orders', 'Button seat:payments', 'Button seat:notes', 'Input hire'])
+      // The manager's row has no model and shows its own spend, its word, its bar and its percentage.
+      expect(flat(await textOf(pane, 'seat:manager'))).toBe('! manager needs you #or3 escalate from orders $2.50 warm █░░░░░░░ 9%')
+      // The spend is the month's (0.42), not everything the seat ever cost (7). At 80 columns its model and effort
+      // have given way to the note and the five figures behind them.
+      expect(flat(await textOf(pane, 'seat:orders'))).toBe('● orders working Edit src/checkout.ts 2 pending $0.42 warm ███░░░░░ 45%')
+      // A seat that never ran has no window, so no bar and no percentage, and no word.
       expect(flat(await textOf(pane, 'seat:payments'))).toBe('‖ payments paused opus·high $1.10')
       expect(flat(await textOf(pane, 'seat:notes'))).toBe('◌ notes idle haiku $0.00')
       // Nothing but the rows: no heading, no hint.
       expect(await lines(pane)).toEqual([])
       await pane.unmount()
+
+      // Wide enough for all six: model·effort, pending, the spend, the word, the bar, the percentage, in that order.
+      const wide = await mount($, surface, 100)
+
+      expect(flat(await textOf(wide, 'seat:orders'))).toBe('● orders working Edit src/checkout.ts sonnet·medium 2 pending $0.42 warm ███░░░░░ 45%')
+      await wide.unmount()
     }
   })
 
-  test('a row too narrow for its figures: model·effort leaves first, then pending, then the spend, the percentage last (design E14)', async ($, on) => {
+  test('a row too narrow for its figures gives up, first to last: model·effort, pending, the spend, the word, the bar, the percentage (G3)', async ($, on) => {
     stand(on, viewOf({ rows: [ORDERS] }))
 
-    // 46 columns is the docked pane of a 120-column terminal: the spend and the percentage are still there.
+    // 46 columns is the docked pane of a 120-column terminal: the word, the bar and the percentage are still there,
+    // and the month's spend is in the open row.
     const kept: [number, string, string[]][] = [
-      [80, '  sonnet·medium  2 pending  $0.42  45%', []],
-      [56, '  2 pending  $0.42  45%', ['sonnet']],
-      [46, '  $0.42  45%', ['sonnet', 'pending']],
-      [34, '  45%', ['sonnet', 'pending', '$']],
+      [100, '  sonnet·medium  2 pending  $0.42  warm  ███░░░░░  45%', []],
+      [80, '  2 pending  $0.42  warm  ███░░░░░  45%', ['sonnet']],
+      [64, '  $0.42  warm  ███░░░░░  45%', ['sonnet', 'pending']],
+      [56, '  $0.42  warm  ██░░░  45%', ['sonnet', 'pending']],
+      [46, '  warm  ██░░░  45%', ['sonnet', 'pending', '$']],
+      [40, '  ██░░░  45%', ['sonnet', 'pending', '$', 'warm']],
+      [34, '  45%', ['sonnet', 'pending', '$', 'warm', '█', '░']],
     ]
 
     for (const [columns, end, gone] of kept) {
@@ -353,9 +437,10 @@ describe('Team tab (PROTOCOL 10 Pane)', () => {
 
     expect(rows.map(row => row.length)).toEqual([WIDE, WIDE, WIDE, WIDE])
     expect(rows[0]).toStartWith('! manager  needs you #or3 escalate from orders ')
-    expect(rows[0]).toEndWith(' $2.50  9%')
+    // The percentages stand flush right under each other, so the bars do too.
+    expect(rows[0]).toEndWith('  $2.50  warm  █░░░░░░░   9%')
     expect(rows[1]).toStartWith('● orders   working   Edit src/checkout.ts ')
-    expect(rows[1]).toEndWith(' sonnet·medium  2 pending  $0.42  45%')
+    expect(rows[1]).toEndWith('  2 pending  $0.42  warm  ███░░░░░  45%')
     expect(rows[2]).toStartWith('‖ payments paused ')
     expect(rows[2]).toEndWith(' opus·high  $1.10')
     expect(rows[3]).toStartWith('◌ notes    idle ')
@@ -379,7 +464,7 @@ describe('Team tab (PROTOCOL 10 Pane)', () => {
     const stage = stand(on, CREW)
 
     for (const surface of SURFACES) {
-      stage.ui = { tab: 'team', seat: '', work: '' }
+      stage.ui = { tab: 'team', seat: '', work: '', instruction: 0, hook: 0 }
       stage.calls = []
       const pane = await mount($, surface)
 
@@ -570,16 +655,22 @@ describe('Team tab (PROTOCOL 10 Pane)', () => {
     await pane.unmount()
   })
 
-  test('the detail lists what the seat owes and waits on, its folder and the path of its window script; no say box, no answer, no resume command', async ($, on) => {
+  test('the detail lists what the seat last did and what it holds (G6), what it owes and waits on, its folder and the path of its window script; no say box, no answer, no resume command', async ($, on) => {
     stand(on, CREW, { seat: 'orders' })
 
     for (const surface of SURFACES) {
       const pane = await mount($, surface)
 
       expect(await lines(pane)).toEqual([
-        'owes   #pa2 ask from payments · W-1',
-        '       #pa5 ask from payments · W-2',
-        'waits  #or3 escalate to manager · W-1',
+        'task     W-1 Add one retry to checkout',
+        'last     partial: the retry is in, its test is not',
+        'changed  3 files · crew/orders/W-1 · bff67ce',
+        '         src/checkout.ts  src/retry.ts  tests/retry.test.ts',
+        'context  ███░░░░░  45% of 200k · warm',
+        'spent    $0.42 this month · $7.00 in all',
+        'owes     #pa2 ask from payments · W-1',
+        '         #pa5 ask from payments · W-2',
+        'waits    #or3 escalate to manager · W-1',
         '/home/b/code/orders',
         '/home/b/crew/shop/.crew/open/orders.command',
       ])
@@ -591,9 +682,11 @@ describe('Team tab (PROTOCOL 10 Pane)', () => {
   test('the folder and the script are drawn dim; no open items: no line for them; no script known: the folder alone', async ($, on) => {
     const stage = stand(on, viewOf({ rows: [seat({ name: 'orders' })] }), { seat: 'orders' })
     const pane = await mount($, 'terminal')
-    const texts = async (): Promise<Drawn[]> => walk(await pane.drawn()).filter(one => one.type === 'Text' && one.under !== 'Button')
+    const texts = async (): Promise<Drawn[]> => walk(await pane.drawn()).filter(alone)
 
-    expect((await texts()).map(one => [one.text, one.props.dimColor])).toEqual([
+    // A seat that never ran: nothing it did, no context known; what it spent is a line all the same.
+    expect((await texts()).map(one => [one.text, one.props.dimColor === true])).toEqual([
+      ['spent    $0.00 this month · $0.00 in all', false],
       ['/code/orders', true],
       ['/home/b/crew/shop/.crew/open/orders.command', true],
     ])
@@ -601,12 +694,12 @@ describe('Team tab (PROTOCOL 10 Pane)', () => {
     // The kind of machine is not known (yet): no path to show.
     stage.view = viewOf({ script: '', rows: [seat({ name: 'orders' })] })
     await pane.redraw()
-    expect(await lines(pane)).toEqual(['/code/orders'])
+    expect(await lines(pane)).toEqual(['spent    $0.00 this month · $0.00 in all', '/code/orders'])
     expect(await pane.find({ key: 'stop:orders' })).toBeDefined()
     await pane.unmount()
   })
 
-  test("the manager's open row: compact at and limit, one button `compact`, then its open items or `nothing open` (design E15)", async ($, on) => {
+  test("the manager's open row: compact at and limit, one button `compact`, `context` and `spent` only (G6), then its open items or `nothing open` (design E15)", async ($, on) => {
     const stage = stand(on, CREW, { seat: 'manager' })
 
     for (const surface of SURFACES) {
@@ -614,7 +707,7 @@ describe('Team tab (PROTOCOL 10 Pane)', () => {
       stage.calls = []
       const pane = await mount($, surface)
 
-      expect(await lines(pane)).toEqual(['owes   #or3 escalate from orders · W-1'])
+      expect(await lines(pane)).toEqual(['context  █░░░░░░░  9% of 200k · warm 3m', 'spent    $2.50 this month · $9.75 in all', 'owes     #or3 escalate from orders · W-1'])
       // No model of its own, nothing to open, pause, stop or clear: it is the boss's own session.
       expect((await keys(pane)).filter(key => key.endsWith(':manager'))).toEqual(['Button seat:manager', 'Select compactat:manager', 'Select limit:manager', 'Button compact:manager'])
       expect((await pane.find({ key: 'compactat:manager' }))?.props).toMatchObject({ label: 'compact at', value: 'default', options: COMPACT_ATS.map(value => ({ value })) })
@@ -629,7 +722,7 @@ describe('Team tab (PROTOCOL 10 Pane)', () => {
       // Nothing open: one short line under the controls.
       stage.view = viewOf({ rows: [seat({ name: 'manager', kind: 'manager', model: '', effort: '', action: '', canOpen: false, compactAt: 60, limitUsd: 20 })] })
       await pane.redraw()
-      expect(await lines(pane)).toEqual(['nothing open'])
+      expect(await lines(pane)).toEqual(['spent    $0.00 this month · $0.00 in all', 'nothing open'])
       expect((await pane.find({ key: 'compactat:manager' }))?.props.value).toBe('60%')
       expect((await pane.find({ key: 'limit:manager' }))?.props.value).toBe('$20')
       await pane.unmount()
@@ -668,7 +761,7 @@ describe('Team tab (PROTOCOL 10 Pane)', () => {
       const pane = await mount($, surface)
 
       expect(await lines(pane)).toEqual(['no seats'])
-      expect((await keys(pane)).slice(3)).toEqual(['Input hire'])
+      expect((await keys(pane)).slice(TAB_KEYS.length)).toEqual(['Input hire'])
       await pane.unmount()
     }
   })
@@ -678,9 +771,694 @@ describe('Team tab (PROTOCOL 10 Pane)', () => {
     const pane = await mount($, 'terminal')
 
     expect(await lines(pane)).toEqual([])
-    expect((await keys(pane)).slice(3)).toEqual(['Button seat:manager', 'Button seat:orders', 'Button seat:payments', 'Button seat:notes', 'Input hire'])
+    expect((await keys(pane)).slice(TAB_KEYS.length)).toEqual(['Button seat:manager', 'Button seat:orders', 'Button seat:payments', 'Button seat:notes', 'Input hire'])
     await pane.unmount()
   })
+})
+
+describe('the figures of a seat: warm or cold, the bar, what it last did (G2, G3, G4, G6)', () => {
+  const BOSS = seat({ name: 'manager', kind: 'manager', model: '', effort: '', action: '', canOpen: false, costUsd: 9.75, monthUsd: 2.5, contextTokens: 18_000, contextPercent: 9, contextBase: 200_000, warmth: 'warm', warmMin: 3, root: '/home/b/crew/shop' })
+  // Warm, at rest, with all five lines to show.
+  const WARM = seat({
+    name: 'orders',
+    costUsd: 1.1,
+    monthUsd: 0.42,
+    contextTokens: 90_000,
+    contextPercent: 45,
+    contextBase: 200_000,
+    warmth: 'warm',
+    warmMin: 12,
+    task: 'W-3 Add discount codes to checkout',
+    last: 'Discount codes are validated in checkout.ts; tests pass',
+    files: 3,
+    branch: 'crew/orders/W-3',
+    commit: 'bff67ce',
+    names: ['src/checkout.ts', 'src/discount.ts', 'tests/discount.test.ts'],
+    root: '/home/b/code/orders',
+  })
+  // Cold, on a model that has a price: 230,000 tokens at 16 dollars a million.
+  const COLD = seat({
+    name: 'payments',
+    model: 'fable',
+    effort: 'high',
+    costUsd: 12.3,
+    monthUsd: 4.2,
+    contextTokens: 230_000,
+    contextPercent: 23,
+    contextBase: 1_000_000,
+    warmth: 'cold',
+    nextUsd: 3.68,
+    task: 'W-3 Charge the discounted total',
+    last: 'blocked: the price service has no discount field',
+    files: 0,
+    branch: 'crew/payments/W-3',
+    commit: '41c0de9',
+    root: '/home/b/code/payments',
+  })
+  // Cold, on a model nobody priced.
+  const UNPRICED = seat({ name: 'search', phase: 'paused', action: 'resume', costUsd: 0.9, monthUsd: 0.9, contextTokens: 52_000, contextPercent: 26, contextBase: 200_000, warmth: 'cold', last: 'Indexed 4112 products', files: 1, branch: 'main', commit: '9a1b2c3', names: ['index/build.ts'], root: '/home/b/code/search' })
+  // Hired, never ran.
+  const NEW = seat({ name: 'billing', root: '/home/b/code/billing' })
+  // A custom member has no repository: git was not asked.
+  const DESK = seat({ name: 'notes', kind: 'custom', model: 'haiku', effort: '', costUsd: 0.05, monthUsd: 0.05, contextTokens: 4_000, contextPercent: 2, contextBase: 200_000, warmth: 'warm', warmMin: 0, task: 'W-3 Write the release note', last: 'The release note is in notes/W-3.md', root: '/home/b/crew/shop/members/notes' })
+  const TEAM = viewOf({ rows: [BOSS, WARM, COLD, UNPRICED, NEW, DESK] })
+  const NAMES = ['manager', 'orders', 'payments', 'search', 'billing', 'notes']
+  const rowsOf = (pane: Pane): Promise<string[]> => Promise.all(NAMES.map(name => textOf(pane, `seat:${name}`)))
+
+  test('the word `warm` is drawn in the theme colour `claude` and `cold` in #5f87af, each a run of its own in the row; nothing else of the row has a colour', async ($, on) => {
+    stand(on, TEAM)
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface)
+
+      expect(await runsOf(pane, 'orders')).toEqual([
+        ['◌', ''],
+        [' orders   idle                        sonnet·medium  $0.42  ', ''],
+        ['warm', 'claude'],
+        ['  ███░░░░░  45%', ''],
+      ])
+      expect(await runsOf(pane, 'payments')).toEqual([
+        ['◌', ''],
+        [' payments idle                           fable·high  $4.20  ', ''],
+        ['cold', '#5f87af'],
+        ['  █░░░░░░░  23%', ''],
+      ])
+      // No request in its present conversation: no word, and so no colour.
+      expect(await runsOf(pane, 'billing')).toEqual([
+        ['◌', ''],
+        [' billing  idle                                             sonnet·medium  $0.00', ''],
+      ])
+      // The row is still one Button under its own key, and its text is the runs side by side.
+      expect((await pane.find({ key: 'seat:orders' }))?.type).toBe('Button')
+      expect(await textOf(pane, 'seat:orders')).toBe('◌ orders   idle                        sonnet·medium  $0.42  warm  ███░░░░░  45%')
+      await pane.unmount()
+    }
+  })
+
+  test('the word in the open row has the same colour, inside its line; the open row is drawn strong, every run of it', async ($, on) => {
+    const stage = stand(on, TEAM, { seat: 'orders' })
+    const pane = await mount($, 'terminal')
+    const strong = async (name: string): Promise<unknown[]> => walk(await pane.find({ key: `seat:${name}` })).filter(one => one.type === 'Text').slice(1).map(one => one.props.bold)
+
+    expect(await coloured(pane)).toEqual([['warm', 'claude']])
+    expect(await strong('orders')).toEqual([true, true, true])
+    expect(await strong('payments')).toEqual([false, false, false])
+
+    stage.ui = { tab: 'team', seat: 'payments', work: '', instruction: 0, hook: 0 }
+    await pane.redraw()
+    expect(await coloured(pane)).toEqual([['cold', '#5f87af']])
+
+    // No word, no coloured run.
+    stage.ui = { tab: 'team', seat: 'billing', work: '', instruction: 0, hook: 0 }
+    await pane.redraw()
+    expect(await coloured(pane)).toEqual([])
+    await pane.unmount()
+  })
+
+  test('the bar: one full cell for each full share, at least one from 1%, never more than all; 8 cells from 64 columns, 5 below; no colour', async ($, on) => {
+    const filled = [0, 1, 50, 99, 100, 140]
+
+    stand(on, viewOf({ rows: filled.map(percent => seat({ name: `s${percent}`, contextPercent: percent, contextBase: 200_000 })) }))
+
+    const drawn = async (columns: number): Promise<string[]> => {
+      const pane = await mount($, 'terminal', columns)
+      const ends = await Promise.all(filled.map(async percent => /[█░]+ +\d+%$/.exec(await textOf(pane, `seat:s${percent}`))?.[0] ?? '(no bar)'))
+
+      // The bar has no colour: a row without a word is its mark and one run.
+      for (const percent of filled) expect((await runsOf(pane, `s${percent}`)).map(run => run[1])).toEqual(['', ''])
+      await pane.unmount()
+
+      return ends
+    }
+
+    // A share is 12.5% of 8 cells: 99% is seven full shares, and only 100% fills the bar.
+    expect(await drawn(80)).toEqual(['░░░░░░░░    0%', '█░░░░░░░    1%', '████░░░░   50%', '███████░   99%', '████████  100%', '████████  140%'])
+    expect(await drawn(64)).toEqual(['░░░░░░░░    0%', '█░░░░░░░    1%', '████░░░░   50%', '███████░   99%', '████████  100%', '████████  140%'])
+    // A share is 20% of 5 cells.
+    expect(await drawn(63)).toEqual(['░░░░░    0%', '█░░░░    1%', '██░░░   50%', '████░   99%', '█████  100%', '█████  140%'])
+    expect(await drawn(48)).toEqual(['░░░░░    0%', '█░░░░    1%', '██░░░   50%', '████░   99%', '█████  100%', '█████  140%'])
+  })
+
+  test('the percentages of all rows end in one column at every width, so the bars stand under each other', async ($, on) => {
+    stand(on, viewOf({ rows: [seat({ name: 'a', contextPercent: 9, contextBase: 200_000 }), seat({ name: 'bb', contextPercent: 100, contextBase: 200_000 }), seat({ name: 'ccc', contextPercent: 45, contextBase: 200_000 })] }))
+
+    for (const columns of [46, 80]) {
+      const pane = await mount($, 'terminal', columns)
+      const rows = await Promise.all(['a', 'bb', 'ccc'].map(name => textOf(pane, `seat:${name}`)))
+
+      expect(rows.map(row => row.length)).toEqual([columns, columns, columns])
+      expect(new Set(rows.map(row => row.indexOf('█'))).size).toBe(1)
+      expect(rows.map(row => row.slice(-4))).toEqual(['  9%', '100%', ' 45%'])
+      await pane.unmount()
+    }
+  })
+
+  test('a row that needs the boss gives its figures up in the same order, before one char of its reason: the word before the bar, the bar before the percentage', async ($, on) => {
+    const stopped = seat({ name: 'orders', phase: 'needs you', note: 'limit reached ($0.01)', monthUsd: 0.04, limitUsd: 0.01, contextPercent: 5, contextBase: 200_000, warmth: 'cold' })
+
+    stand(on, viewOf({ rows: [stopped] }))
+
+    const at = async (columns: number): Promise<string> => {
+      const pane = await mount($, 'terminal', columns)
+      const row = await textOf(pane, 'seat:orders')
+
+      await pane.unmount()
+
+      return row
+    }
+
+    // Each width is the first at which one more figure fits behind the whole reason.
+    expect(await at(46)).toBe('! orders needs you limit reached ($0.01)    5%')
+    expect(await at(50)).toBe('! orders needs you limit reached ($0.01)        5%')
+    expect(await at(51)).toBe('! orders needs you limit reached ($0.01)  █░░░░  5%')
+    expect(await at(56)).toBe('! orders needs you limit reached ($0.01)       █░░░░  5%')
+    expect(await at(57)).toBe('! orders needs you limit reached ($0.01)  cold  █░░░░  5%')
+    expect(await at(66)).toBe('! orders needs you limit reached ($0.01)        cold  █░░░░░░░  5%')
+    expect(await at(67)).toBe('! orders needs you limit reached ($0.01)  $0.04  cold  █░░░░░░░  5%')
+  })
+
+  test('the open row of a warm seat: task, last, changed with its names on a second line, context with `warm` and its age, spent', async ($, on) => {
+    stand(on, TEAM, { seat: 'orders' })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface)
+
+      expect(await lines(pane)).toEqual([
+        'task     W-3 Add discount codes to checkout',
+        'last     Discount codes are validated in checkout.ts; tests pass',
+        'changed  3 files · crew/orders/W-3 · bff67ce',
+        '         src/checkout.ts  src/discount.ts  tests/discount.test.ts',
+        'context  ███░░░░░  45% of 200k · warm 12m',
+        'spent    $0.42 this month · $1.10 in all',
+        '/home/b/code/orders',
+        '/home/b/crew/shop/.crew/open/orders.command',
+      ])
+      await pane.unmount()
+    }
+  })
+
+  test('the age beside `warm` is whole minutes since the last request; a seat whose run is in progress has none', async ($, on) => {
+    const stage = stand(on, viewOf({ rows: [{ ...WARM, warmMin: 0 }] }), { seat: 'orders' })
+    const pane = await mount($, 'terminal')
+    const context = async (): Promise<string | undefined> => (await lines(pane)).find(line => line.startsWith('context'))
+
+    expect(await context()).toBe('context  ███░░░░░  45% of 200k · warm 0m')
+
+    stage.view = viewOf({ rows: [{ ...WARM, warmMin: 54 }] })
+    await pane.redraw()
+    expect(await context()).toBe('context  ███░░░░░  45% of 200k · warm 54m')
+
+    stage.view = viewOf({ rows: [{ ...WARM, phase: 'working', warmMin: null }] })
+    await pane.redraw()
+    expect(await context()).toBe('context  ███░░░░░  45% of 200k · warm')
+    await pane.unmount()
+  })
+
+  test('the open row of a cold seat with a price: its context line ends `· cold · next prompt ~$3.68`', async ($, on) => {
+    stand(on, TEAM, { seat: 'payments' })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface)
+
+      expect(await lines(pane)).toEqual([
+        'task     W-3 Charge the discounted total',
+        'last     blocked: the price service has no discount field',
+        // Git answered: nothing is changed there. No names, so no second line.
+        'changed  0 files · crew/payments/W-3 · 41c0de9',
+        'context  █░░░░░░░  23% of 1M · cold · next prompt ~$3.68',
+        'spent    $4.20 this month · $12.30 in all',
+        '/home/b/code/payments',
+        '/home/b/crew/shop/.crew/open/payments.command',
+      ])
+      await pane.unmount()
+    }
+  })
+
+  test('the open row of a cold seat without a price: its context line ends `· cold`; a run with no order has no task line', async ($, on) => {
+    stand(on, TEAM, { seat: 'search' })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface)
+
+      expect(await lines(pane)).toEqual([
+        'last     Indexed 4112 products',
+        'changed  1 file · main · 9a1b2c3',
+        '         index/build.ts',
+        'context  ██░░░░░░  26% of 200k · cold',
+        'spent    $0.90 this month · $0.90 in all',
+        '/home/b/code/search',
+        '/home/b/crew/shop/.crew/open/search.command',
+      ])
+      await pane.unmount()
+    }
+  })
+
+  test('the open row of a seat that never ran: no task, no last, no changed, no context; what it spent is $0.00', async ($, on) => {
+    stand(on, TEAM, { seat: 'billing' })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface)
+
+      expect(await lines(pane)).toEqual(['spent    $0.00 this month · $0.00 in all', '/home/b/code/billing', '/home/b/crew/shop/.crew/open/billing.command'])
+      await pane.unmount()
+    }
+  })
+
+  test('the open row of a custom member: no `changed` line, since it has no repository to ask git about', async ($, on) => {
+    const stage = stand(on, TEAM, { seat: 'notes' })
+
+    for (const surface of SURFACES) {
+      stage.view = TEAM
+      const pane = await mount($, surface)
+
+      expect(await lines(pane)).toEqual([
+        'task     W-3 Write the release note',
+        'last     The release note is in notes/W-3.md',
+        'context  █░░░░░░░  2% of 200k · warm 0m',
+        'spent    $0.05 this month · $0.05 in all',
+        '/home/b/crew/shop/members/notes',
+        '/home/b/crew/shop/.crew/open/notes.command',
+      ])
+
+      // Names with no count (git did not answer) are not a line either.
+      stage.view = viewOf({ rows: [{ ...DESK, names: ['notes/W-3.md'] }] })
+      await pane.redraw()
+      expect((await lines(pane)).filter(line => line.includes('W-3.md'))).toEqual(['last     The release note is in notes/W-3.md'])
+      await pane.unmount()
+    }
+  })
+
+  test('the open row of the manager: `context` and `spent` only, whatever else its row holds', async ($, on) => {
+    const stage = stand(on, TEAM, { seat: 'manager' })
+
+    for (const surface of SURFACES) {
+      stage.view = TEAM
+      const pane = await mount($, surface)
+
+      expect(await lines(pane)).toEqual(['context  █░░░░░░░  9% of 200k · warm 3m', 'spent    $2.50 this month · $9.75 in all', 'nothing open'])
+
+      // The manager's seat keeps no record; a row that held one would not draw it.
+      stage.view = viewOf({ rows: [{ ...BOSS, task: 'W-3 x', last: 'y', files: 2, branch: 'main', commit: 'abc1234', names: ['a.ts'] }] })
+      await pane.redraw()
+      expect(await lines(pane)).toEqual(['context  █░░░░░░░  9% of 200k · warm 3m', 'spent    $2.50 this month · $9.75 in all', 'nothing open'])
+      await pane.unmount()
+    }
+  })
+
+  test('a word without a known window: the context line is the word alone; a window without a word: the bar and the size alone', async ($, on) => {
+    const stage = stand(on, viewOf({ rows: [{ ...WARM, contextPercent: null, contextBase: null }] }), { seat: 'orders' })
+    const pane = await mount($, 'terminal')
+    const context = async (): Promise<string | undefined> => (await lines(pane)).find(line => line.startsWith('context'))
+
+    expect(await context()).toBe('context  warm 12m')
+
+    stage.view = viewOf({ rows: [{ ...WARM, warmth: '', warmMin: null }] })
+    await pane.redraw()
+    expect(await context()).toBe('context  ███░░░░░  45% of 200k')
+    await pane.unmount()
+  })
+
+  test('80 columns, the team with `orders` open: every row and every line, exactly', async ($, on) => {
+    stand(on, TEAM, { seat: 'orders' })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface, 80)
+
+      expect(await rowsOf(pane)).toEqual([
+        '◌ manager  idle                                       $2.50  warm  █░░░░░░░   9%',
+        '◌ orders   idle                        sonnet·medium  $0.42  warm  ███░░░░░  45%',
+        '◌ payments idle                           fable·high  $4.20  cold  █░░░░░░░  23%',
+        '‖ search   paused                      sonnet·medium  $0.90  cold  ██░░░░░░  26%',
+        '◌ billing  idle                                             sonnet·medium  $0.00',
+        '◌ notes    idle                                haiku  $0.05  warm  █░░░░░░░   2%',
+      ])
+      expect(await lines(pane)).toEqual([
+        'task     W-3 Add discount codes to checkout',
+        'last     Discount codes are validated in checkout.ts; tests pass',
+        'changed  3 files · crew/orders/W-3 · bff67ce',
+        '         src/checkout.ts  src/discount.ts  tests/discount.test.ts',
+        'context  ███░░░░░  45% of 200k · warm 12m',
+        'spent    $0.42 this month · $1.10 in all',
+        '/home/b/code/orders',
+        '/home/b/crew/shop/.crew/open/orders.command',
+      ])
+      await pane.unmount()
+    }
+  })
+
+  test('56 columns, the team with `search` open: the bar has 5 cells, and model·effort has left the rows that are full', async ($, on) => {
+    stand(on, TEAM, { seat: 'search' })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface, 56)
+
+      expect(await rowsOf(pane)).toEqual([
+        '◌ manager  idle                  $2.50  warm  █░░░░   9%',
+        '◌ orders   idle                  $0.42  warm  ██░░░  45%',
+        '◌ payments idle      fable·high  $4.20  cold  █░░░░  23%',
+        '‖ search   paused                $0.90  cold  █░░░░  26%',
+        '◌ billing  idle                     sonnet·medium  $0.00',
+        '◌ notes    idle           haiku  $0.05  warm  █░░░░   2%',
+      ])
+      expect(await lines(pane)).toEqual([
+        'last     Indexed 4112 products',
+        'changed  1 file · main · 9a1b2c3',
+        '         index/build.ts',
+        'context  █░░░░  26% of 200k · cold',
+        'spent    $0.90 this month · $0.90 in all',
+        '/home/b/code/search',
+        '/home/b/crew/shop/.crew/open/search.command',
+      ])
+      await pane.unmount()
+    }
+  })
+
+  test('46 columns (the docked pane of a 120-column terminal), `payments` open: the word, the bar and the percentage stand in every row, and the price goes on a line of its own instead of being cut', async ($, on) => {
+    stand(on, TEAM, { seat: 'payments' })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface, 46)
+
+      expect(await rowsOf(pane)).toEqual([
+        '◌ manager idle         $2.50  warm  █░░░░   9%',
+        '◌ orders idle          $0.42  warm  ██░░░  45%',
+        '◌ payments idle        $4.20  cold  █░░░░  23%',
+        '‖ search paused        $0.90  cold  █░░░░  26%',
+        '◌ billing idle            sonnet·medium  $0.00',
+        '◌ notes idle    haiku  $0.05  warm  █░░░░   2%',
+      ])
+      expect(await lines(pane)).toEqual([
+        'task     W-3 Charge the discounted total',
+        'last     blocked: the price service has no …',
+        'changed  0 files · crew/payments/W-3',
+        '         41c0de9',
+        'context  █░░░░  23% of 1M · cold',
+        '         next prompt ~$3.68',
+        'spent    $4.20 this month · $12.30 in all',
+        '/home/b/code/payments',
+        '… me/b/crew/shop/.crew/open/payments.command',
+      ])
+      await pane.unmount()
+    }
+  })
+
+  test('a conversation above where the engine would compact: the bar is full and no more, the percentage is said whole, in the row and in the open row', async ($, on) => {
+    const over = { ...COLD, name: 'orders', contextTokens: 280_000, contextPercent: 140, contextBase: 200_000, nextUsd: 4.48 }
+
+    stand(on, viewOf({ rows: [BOSS, over] }), { seat: 'orders' })
+
+    for (const [columns, row, context] of [
+      [80, '◌ orders  idle                           fable·high  $4.20  cold  ████████  140%', ['context  ████████  140% of 200k · cold · next prompt ~$4.48']],
+      [46, '◌ orders idle         $4.20  cold  █████  140%', ['context  █████  140% of 200k · cold', '         next prompt ~$4.48']],
+    ] as const) {
+      const pane = await mount($, 'terminal', columns)
+      const drawn = await lines(pane)
+      const at = drawn.findIndex(line => line.startsWith('context'))
+
+      expect(await textOf(pane, 'seat:orders')).toBe(row)
+      // The manager's percentage is set flush right under it.
+      expect(await textOf(pane, 'seat:manager')).toEndWith('    9%')
+      expect(drawn.slice(at, at + context.length)).toEqual([...context])
+      await pane.unmount()
+    }
+  })
+
+  test('a text of the record that holds a line break is drawn as its first line: a row is one line whatever the view holds', async ($, on) => {
+    const odd = { ...WARM, task: 'W-3 Add discount codes\nto checkout', last: '\n\nTests pass\r\nmore', branch: 'crew/orders/W-3\n', names: ['src/a.ts\nb.ts', '\n', 'src/c.ts'] }
+
+    stand(on, viewOf({ rows: [odd] }), { seat: 'orders' })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface)
+
+      expect((await lines(pane)).slice(0, 4)).toEqual(['task     W-3 Add discount codes', 'last     Tests pass', 'changed  3 files · crew/orders/W-3 · bff67ce', '         src/a.ts  src/c.ts'])
+      await pane.unmount()
+    }
+  })
+
+  test('12 columns, the least a row is laid out in: every row and every line of every open row is one line within the pane', async ($, on) => {
+    const over = { ...COLD, name: 'billing', contextTokens: 280_000, contextPercent: 140, contextBase: 200_000 }
+    const stage = stand(on, viewOf({ rows: [BOSS, WARM, COLD, UNPRICED, over, DESK] }))
+
+    for (const surface of SURFACES) {
+      for (const name of NAMES) {
+        stage.ui = { tab: 'team', seat: name, work: '', instruction: 0, hook: 0 }
+
+        // A surface that names a narrower pane is drawn at 12 too.
+        for (const columns of [12, 5]) {
+          const pane = await mount($, surface, columns)
+          const tree = walk(await pane.drawn())
+
+          expect(tree[0]?.props.width).toBe(12)
+          expect(tree.filter(alone).length).toBeGreaterThan(1)
+
+          for (const text of tree.filter(alone)) {
+            expect(text.text.length).toBeLessThanOrEqual(12)
+            expect(text.text).not.toContain('\n')
+          }
+
+          for (const row of NAMES) {
+            expect((await textOf(pane, `seat:${row}`)).length).toBeLessThanOrEqual(12)
+          }
+
+          await pane.unmount()
+        }
+      }
+    }
+
+    // What is left of a row there: the mark, the name and what fits of the phase; no figure.
+    stage.ui = { tab: 'team', seat: 'payments', work: '', instruction: 0, hook: 0 }
+
+    const pane = await mount($, 'terminal', 12)
+
+    expect(await rowsOf(pane)).toEqual(['◌ manager …', '◌ orders i …', '◌ payments …', '‖ search p …', '◌ billing …', '◌ notes idle'])
+    // A line of the open row has one cell beside its label there: its figures cannot be read, and none is cut loose
+    // onto a line that is wider than the pane.
+    expect(await lines(pane)).toEqual(['task …', 'last …', 'changed …', ' …', ' …', 'context …', ' …', ' …', 'spent …', ' …', '… payments', '… .command'])
+    await pane.unmount()
+  })
+
+  test('30 columns: a row keeps the bar and the percentage, and the word where there is room; every line of the open row is within the pane', async ($, on) => {
+    stand(on, TEAM, { seat: 'payments' })
+    const pane = await mount($, 'terminal', NARROW)
+
+    expect(await rowsOf(pane)).toEqual([
+      '◌ manager idle      █░░░░   9%',
+      '◌ orders idle       ██░░░  45%',
+      '◌ payments idle     █░░░░  23%',
+      '‖ search paused     █░░░░  26%',
+      '◌ billing idle           $0.00',
+      '◌ notes idle  warm  █░░░░   2%',
+    ])
+    expect(await lines(pane)).toEqual([
+      'task     W-3 Charge the di …',
+      'last     blocked: the pric …',
+      'changed  0 files',
+      '         crew/payments/W-3',
+      '         41c0de9',
+      'context  █░░░░  23% of 1M',
+      '         cold',
+      '         next prompt ~$3.68',
+      'spent    $4.20 this month',
+      '         $12.30 in all',
+      '/home/b/code/payments',
+      '… crew/open/payments.command',
+    ])
+    await pane.unmount()
+  })
+})
+
+describe('the branch a seat’s folder stands on now (G11): read only, in the row and in the open row', () => {
+  const LONG = 'crew/orders/W-12-add-discount-codes-to-checkout'
+  const BOSS = seat({ name: 'manager', kind: 'manager', model: '', effort: '', action: '', canOpen: false, monthUsd: 2.5, costUsd: 9.75, contextTokens: 18_000, contextPercent: 9, contextBase: 200_000, warmth: 'warm', warmMin: 3, root: '/home/b/crew/shop', head: { branch: 'main', commit: '' } })
+  // At rest, on the branch of its work; its last run ended on another one.
+  const ON = seat({ name: 'orders', monthUsd: 0.42, costUsd: 1.1, contextTokens: 90_000, contextPercent: 45, contextBase: 200_000, warmth: 'warm', warmMin: 12, task: 'W-3 Add discount codes to checkout', last: 'Discount codes are validated', files: 3, branch: 'crew/orders/_home', commit: 'bff67ce', names: ['src/checkout.ts'], root: '/home/b/code/orders', head: { branch: 'crew/orders/W-3', commit: '' } })
+  // On no branch: a detached head, a rebase under way.
+  const OFF = seat({ name: 'payments', monthUsd: 4.2, costUsd: 12.3, contextTokens: 230_000, contextPercent: 23, contextBase: 1_000_000, warmth: 'cold', files: 0, branch: 'crew/payments/W-3', commit: '41c0de9', root: '/home/b/code/payments', head: { branch: '', commit: '1a2b3c4' } })
+  // Nothing known: a folder git does not know, a HEAD that cannot be read.
+  const UNKNOWN = seat({ name: 'search', monthUsd: 0.9, costUsd: 0.9, files: 1, branch: 'main', commit: '9a1b2c3', root: '/home/b/code/search' })
+  // A custom member has no repository.
+  const DESK = seat({ name: 'notes', kind: 'custom', model: 'haiku', effort: '', root: '/home/b/crew/shop/desks/notes' })
+  const FAR = seat({ ...ON, name: 'web', root: '/home/b/code/web', head: { branch: LONG, commit: '' } })
+  const TEAM = viewOf({ rows: [BOSS, ON, OFF, UNKNOWN, DESK, FAR] })
+  const at = (name: string): PaneUi => ({ tab: 'team', seat: name, work: '', instruction: 0, hook: 0 })
+
+  test('the branch is no figure of the first line any more: it stands on a line of its own under the row, two cells in; `no branch` on none; no line when nothing is known', async ($, on) => {
+    stand(on, TEAM)
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface, 120)
+
+      expect(flat(await textOf(pane, 'seat:orders'))).toBe('◌ orders idle sonnet·medium $0.42 warm ███░░░░░ 45%')
+      // A branch of the seat's own is written `…/` and the rest: the seat's name stands directly above it.
+      expect(await textOf(pane, 'branch:orders')).toBe('  …/W-3')
+      expect(flat(await textOf(pane, 'seat:payments'))).toBe('◌ payments idle sonnet·medium $4.20 cold █░░░░░░░ 23%')
+      expect(await textOf(pane, 'branch:payments')).toBe('  no branch')
+      expect(flat(await textOf(pane, 'seat:search'))).toBe('◌ search idle sonnet·medium $0.90')
+      expect(await pane.find({ key: 'branch:search' })).toBeUndefined()
+      expect(flat(await textOf(pane, 'seat:notes'))).toBe('◌ notes idle haiku $0.00')
+      expect(await pane.find({ key: 'branch:notes' })).toBeUndefined()
+      // The manager has a branch and none of the rest: any other name than a seat's own is written whole.
+      expect(flat(await textOf(pane, 'seat:manager'))).toBe('◌ manager idle $2.50 warm █░░░░░░░ 9%')
+      expect(await textOf(pane, 'branch:manager')).toBe('  main')
+      // The word `warm` is still the only coloured run of the row.
+      expect((await runsOf(pane, 'orders')).filter(([, color]) => color !== '')).toEqual([['warm', 'claude']])
+      await pane.unmount()
+    }
+  })
+
+  test('the first line gives up its figures in the order it had before the branch was one of them: model·effort, pending, the spend, the word, the bar, the percentage', async ($, on) => {
+    stand(on, viewOf({ rows: [{ ...ORDERS, head: { branch: 'crew/orders/W-1', commit: '' } }] }))
+
+    const kept: [number, string, string[]][] = [
+      [120, '  sonnet·medium  2 pending  $0.42  warm  ███░░░░░  45%', []],
+      [80, '  2 pending  $0.42  warm  ███░░░░░  45%', ['sonnet']],
+      [64, '  $0.42  warm  ███░░░░░  45%', ['sonnet', 'pending']],
+      [56, '  $0.42  warm  ██░░░  45%', ['sonnet', 'pending']],
+      [46, '  warm  ██░░░  45%', ['sonnet', 'pending', '$']],
+      [40, '  ██░░░  45%', ['sonnet', 'pending', '$', 'warm']],
+      [34, '  45%', ['sonnet', 'pending', '$', 'warm', '█', '░']],
+    ]
+
+    for (const [columns, end, gone] of kept) {
+      const pane = await mount($, 'terminal', columns)
+      const row = await textOf(pane, 'seat:orders')
+
+      expect(row.length).toBeLessThanOrEqual(columns)
+      expect(row).toEndWith(end)
+      expect(row).not.toContain('crew/')
+      for (const text of gone) expect(row).not.toContain(text)
+      // The branch keeps its own line at every one of these widths.
+      expect(await textOf(pane, 'branch:orders')).toBe('  …/W-1')
+      await pane.unmount()
+    }
+  })
+
+  test('the open row: `branch` and the whole name, directly above `changed`; the line `changed` still says where the last run ended', async ($, on) => {
+    stand(on, TEAM, { seat: 'orders' })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface)
+
+      expect(await lines(pane)).toEqual([
+        'task     W-3 Add discount codes to checkout',
+        'last     Discount codes are validated',
+        'branch   crew/orders/W-3',
+        'changed  3 files · crew/orders/_home · bff67ce',
+        '         src/checkout.ts',
+        'context  ███░░░░░  45% of 200k · warm 12m',
+        'spent    $0.42 this month · $1.10 in all',
+        '/home/b/code/orders',
+        '/home/b/crew/shop/.crew/open/orders.command',
+      ])
+      await pane.unmount()
+    }
+  })
+
+  test('the open row on no branch: `branch   none · 1a2b3c4`; with nothing known, and for a custom member, the line is left out', async ($, on) => {
+    const stage = stand(on, TEAM, { seat: 'payments' })
+    const pane = await mount($, 'terminal')
+
+    expect((await lines(pane)).slice(0, 3)).toEqual(['branch   none · 1a2b3c4', 'changed  0 files · crew/payments/W-3 · 41c0de9', 'context  █░░░░░░░  23% of 1M · cold'])
+
+    stage.ui = at('search')
+    await pane.redraw()
+    expect(await lines(pane)).toEqual(['changed  1 file · main · 9a1b2c3', 'spent    $0.90 this month · $0.90 in all', '/home/b/code/search', '/home/b/crew/shop/.crew/open/search.command'])
+
+    stage.ui = at('notes')
+    await pane.redraw()
+    expect((await lines(pane)).filter(text => text.startsWith('branch'))).toEqual([])
+    await pane.unmount()
+  })
+
+  test('the manager’s open row: `branch` stands above `context`; an office in no repository has no such line', async ($, on) => {
+    const stage = stand(on, TEAM, { seat: 'manager' })
+    const pane = await mount($, 'terminal')
+
+    expect(await lines(pane)).toEqual(['branch   main', 'context  █░░░░░░░  9% of 200k · warm 3m', 'spent    $2.50 this month · $9.75 in all', 'nothing open'])
+
+    stage.view = viewOf({ rows: [{ ...BOSS, head: null }] })
+    await pane.redraw()
+    expect(await lines(pane)).toEqual(['context  █░░░░░░░  9% of 200k · warm 3m', 'spent    $2.50 this month · $9.75 in all', 'nothing open'])
+    await pane.unmount()
+  })
+
+  test('the whole name stands in the open row where the pane has room; in a narrow one it is cut at its start, and `none` and the commit go under each other', async ($, on) => {
+    const stage = stand(on, TEAM, { seat: 'web' })
+    const wide = await mount($, 'terminal', WIDE)
+
+    expect(await lines(wide)).toContain(`branch   ${LONG}`)
+    await wide.unmount()
+
+    const narrow = await mount($, 'terminal', NARROW)
+    const line = (await lines(narrow)).find(text => text.startsWith('branch')) ?? ''
+
+    // 30 columns, 2 of them the indent, 9 the label: the last 17 characters of the name behind `… `.
+    expect(line).toBe('branch   … codes-to-checkout')
+    expect(line.length).toBe(NARROW - 2)
+
+    stage.ui = at('payments')
+    await narrow.redraw()
+    expect((await lines(narrow)).slice(0, 1)).toEqual(['branch   none · 1a2b3c4'])
+    await narrow.unmount()
+
+    const slim = await mount($, 'terminal', 20)
+
+    expect((await lines(slim)).slice(0, 2)).toEqual(['branch   none', '         1a2b3c4'])
+    await slim.unmount()
+  })
+
+  test('read only: a branch adds no button, no picker and no input, in the office’s pane and in a view-only one', async ($, on) => {
+    const stage = stand(on, TEAM, { seat: 'orders' })
+    const pane = await mount($, 'terminal')
+    const withBranch = await keys(pane)
+
+    stage.view = viewOf({ rows: TEAM.rows.map(row => ({ ...row, head: null })) })
+    await pane.redraw()
+    // Nothing but the second lines, which are the rows' own buttons: no picker, no input, no button of another kind.
+    expect(await keys(pane)).toEqual(withBranch.filter(one => !one.startsWith('Button branch:')))
+
+    stage.view = TEAM
+    stage.viewOnly = true
+    await pane.redraw()
+    // A seat with a branch has one more button, its second line, which opens the row as the first line does.
+    expect(await keys(pane)).toEqual([...TAB_KEYS, ...TEAM.rows.flatMap(row => [`Button seat:${row.name}`, ...(row.head === null ? [] : [`Button branch:${row.name}`])])])
+    // A member's own window draws the same two places.
+    expect(await lines(pane)).toContain('branch   crew/orders/W-3')
+    expect(await textOf(pane, 'branch:orders')).toBe('  …/W-3')
+    await pane.unmount()
+  })
+
+  for (const columns of [12, 20, 24, NARROW, 40, 46, 47, 48, 56, 64, WIDE, 100, 120, 200]) {
+    test(`${columns} columns: with a branch in every row, no row and no line is wider than the pane or more than one line`, async ($, on) => {
+      const stage = stand(on, TEAM)
+
+      for (const surface of SURFACES) {
+        for (const name of ['', 'manager', 'orders', 'payments', 'web']) {
+          for (const viewOnly of [false, true]) {
+            stage.ui = at(name)
+            stage.viewOnly = viewOnly
+
+            const pane = await mount($, surface, columns)
+            const tree = walk(await pane.drawn())
+
+            for (const text of tree.filter(alone)) {
+              expect(text.props.wrap).toBe('truncate-end')
+              expect(text.text.length).toBeLessThanOrEqual(columns)
+              expect(text.text).not.toContain('\n')
+            }
+
+            for (const button of await pane.findAll({ type: 'Button' })) {
+              expect(button.text.length).toBeLessThanOrEqual(columns)
+              expect(button.text).not.toContain('\n')
+            }
+
+            await pane.unmount()
+          }
+        }
+      }
+    })
+  }
 })
 
 describe('Work tab (PROTOCOL 10 Pane)', () => {
@@ -690,7 +1468,7 @@ describe('Work tab (PROTOCOL 10 Pane)', () => {
     for (const surface of SURFACES) {
       const pane = await mount($, surface)
 
-      expect((await keys(pane)).slice(3)).toEqual(['Button work:W-1', 'Button work:W-2', 'Button work:W-10'])
+      expect((await keys(pane)).slice(TAB_KEYS.length)).toEqual(['Button work:W-1', 'Button work:W-2', 'Button work:W-10'])
       expect(flat(await textOf(pane, 'work:W-1'))).toBe('W-1 checkout retries 2/3 reported 1 blocked 41/80 msgs $1.20')
       expect(flat(await textOf(pane, 'work:W-2'))).toBe('W-2 refund flow 0/1 reported 80/80 msgs $0.00 paused')
       expect(flat(await textOf(pane, 'work:W-10'))).toBe('W-10 old search 2/2 reported 12/80 msgs $0.30 closed')
@@ -714,7 +1492,7 @@ describe('Work tab (PROTOCOL 10 Pane)', () => {
     const stage = stand(on, CREW, { tab: 'work' })
 
     for (const surface of SURFACES) {
-      stage.ui = { tab: 'work', seat: '', work: '' }
+      stage.ui = { tab: 'work', seat: '', work: '', instruction: 0, hook: 0 }
       stage.calls = []
       const pane = await mount($, surface)
 
@@ -722,7 +1500,7 @@ describe('Work tab (PROTOCOL 10 Pane)', () => {
 
       await pane.press({ key: 'work:W-1', ...BY })
       await pane.redraw()
-      expect((await keys(pane)).slice(3)).toEqual(['Button work:W-1', 'Button budget:W-1', 'Button close:W-1', 'Button work:W-2', 'Button work:W-10'])
+      expect((await keys(pane)).slice(TAB_KEYS.length)).toEqual(['Button work:W-1', 'Button budget:W-1', 'Button close:W-1', 'Button work:W-2', 'Button work:W-10'])
       expect(await textOf(pane, 'budget:W-1')).toBe('+20')
       expect(await textOf(pane, 'close:W-1')).toBe('close')
       // The row shows the whole title, so the detail does not say it again.
@@ -765,7 +1543,7 @@ describe('Work tab (PROTOCOL 10 Pane)', () => {
       const pane = await mount($, surface)
 
       expect(await lines(pane)).toEqual(['no work'])
-      expect((await keys(pane)).slice(3)).toEqual([])
+      expect((await keys(pane)).slice(TAB_KEYS.length)).toEqual([])
       await pane.unmount()
     }
   })
@@ -783,7 +1561,7 @@ describe('Mail tab (PROTOCOL 10 Pane)', () => {
         '07:06 payments → orders ask Which status do you send on a retry?',
         '07:05 manager → orders order Add one retry to checkout',
       ])
-      expect((await keys(pane)).slice(3)).toEqual([])
+      expect((await keys(pane)).slice(TAB_KEYS.length)).toEqual([])
       await pane.unmount()
     }
   })
@@ -838,8 +1616,18 @@ describe('every row is one line sized to `columns`', () => {
     phase: 'working',
     note: 'Edit src/checkout.ts',
     pending: 2,
+    costUsd: 7,
     monthUsd: 0.42,
+    contextTokens: 90_000,
     contextPercent: 45,
+    contextBase: 200_000,
+    warmth: 'warm',
+    task: 'W-1 Add one retry to checkout',
+    last: 'done: retries once',
+    files: 3,
+    branch: 'crew/orders/W-1',
+    commit: 'bff67ce',
+    names: ['src/checkout.ts', 'src/retry.ts', 'tests/retry.test.ts'],
     sessionId: SESSION,
     root: '/Users/b/code/shop/services/orders',
     owes: ['#pa2 ask from payments about the retry status code · W-1'],
@@ -897,13 +1685,23 @@ describe('every row is one line sized to `columns`', () => {
     await pane.unmount()
   })
 
-  test('30 columns, a seat detail: the folder and the script keep their ends, the rest is cut at the end', async ($, on) => {
+  test('30 columns, a seat detail: the folder and the script keep their ends, a text is cut at its end, and the parts of a line of figures go on under each other', async ($, on) => {
     stand(on, TIGHT, { seat: 'orders' })
     const pane = await mount($, 'terminal', NARROW)
 
     expect(await lines(pane)).toEqual([
-      'owes   #pa2 ask from payme …',
-      'waits  #or3 escalate to ma …',
+      'task     W-1 Add one retry …',
+      'last     done: retries once',
+      'changed  3 files',
+      '         crew/orders/W-1',
+      '         bff67ce',
+      '         src/checkout.ts …',
+      'context  ██░░░  45% of 200k',
+      '         warm',
+      'spent    $0.42 this month',
+      '         $7.00 in all',
+      'owes     #pa2 ask from pay …',
+      'waits    #or3 escalate to …',
       '… /code/shop/services/orders',
       '… /.crew/open/orders.command',
     ])
@@ -914,10 +1712,10 @@ describe('every row is one line sized to `columns`', () => {
     test(`${columns} columns: nothing drawn is wider than the pane or more than one line`, async ($, on) => {
       const stage = stand(on, TIGHT)
       const places: PaneUi[] = [
-        { tab: 'team', seat: 'orders', work: '' },
-        { tab: 'team', seat: 'manager', work: '' },
-        { tab: 'work', seat: '', work: 'W-1' },
-        { tab: 'mail', seat: '', work: '' },
+        { tab: 'team', seat: 'orders', work: '', instruction: 0, hook: 0 },
+        { tab: 'team', seat: 'manager', work: '', instruction: 0, hook: 0 },
+        { tab: 'work', seat: '', work: 'W-1', instruction: 0, hook: 0 },
+        { tab: 'mail', seat: '', work: '', instruction: 0, hook: 0 },
       ]
 
       for (const surface of SURFACES) {
@@ -928,7 +1726,7 @@ describe('every row is one line sized to `columns`', () => {
 
           expect(tree[0]?.props.width).toBe(columns)
 
-          for (const text of tree.filter(one => one.type === 'Text' && one.under !== 'Button')) {
+          for (const text of tree.filter(alone)) {
             expect(text.props.wrap).toBe('truncate-end')
             expect(text.text.length).toBeLessThanOrEqual(columns)
             expect(text.text).not.toContain('\n')
@@ -964,7 +1762,7 @@ describe('keys', () => {
     const stage = stand(on, CREW, { seat: 'manager' })
 
     for (const surface of SURFACES) {
-      stage.ui = { tab: 'team', seat: 'manager', work: '' }
+      stage.ui = { tab: 'team', seat: 'manager', work: '', instruction: 0, hook: 0 }
       const pane = await mount($, surface)
 
       expect(await keys(pane)).toEqual([
@@ -979,7 +1777,7 @@ describe('keys', () => {
         'Input hire',
       ])
 
-      stage.ui = { tab: 'team', seat: 'notes', work: '' }
+      stage.ui = { tab: 'team', seat: 'notes', work: '', instruction: 0, hook: 0 }
       await pane.redraw()
       expect(await keys(pane)).toEqual([
         ...TAB_KEYS,
@@ -999,11 +1797,11 @@ describe('keys', () => {
         'Input hire',
       ])
 
-      stage.ui = { tab: 'work', seat: 'orders', work: 'W-2' }
+      stage.ui = { tab: 'work', seat: 'orders', work: 'W-2', instruction: 0, hook: 0 }
       await pane.redraw()
       expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button work:W-1', 'Button work:W-2', 'Button budget:W-2', 'Button close:W-2', 'Button work:W-10'])
 
-      stage.ui = { tab: 'mail', seat: 'orders', work: 'W-2' }
+      stage.ui = { tab: 'mail', seat: 'orders', work: 'W-2', instruction: 0, hook: 0 }
       await pane.redraw()
       expect(await keys(pane)).toEqual(TAB_KEYS)
       await pane.unmount()
@@ -1017,7 +1815,7 @@ describe('keys', () => {
       const pane = await $.ui.mount({ ...PANE, surface })
 
       expect((await pane.drawn()).type).toBe('Box')
-      expect(flat((await pane.find({ key: 'seat:orders' }))?.text)).toBe('● orders working Edit src/checkout.ts sonnet·medium 2 pending $0.42 45%')
+      expect(flat((await pane.find({ key: 'seat:orders' }))?.text)).toBe('● orders working Edit src/checkout.ts 2 pending $0.42 warm ███░░░░░ 45%')
       await pane.unmount()
     }
   })
@@ -1033,11 +1831,17 @@ describe('view only (design E16): what a member’s own window draws', () => {
       const pane = await mount($, surface)
 
       expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button seat:manager', 'Button seat:orders', 'Button seat:payments', 'Button seat:notes'])
-      // The open row still shows what the seat owes and waits on, its folder and its script.
+      // The open row still shows what the seat last did and holds, what it owes and waits on, its folder and its script.
       expect(await lines(pane)).toEqual([
-        'owes   #pa2 ask from payments · W-1',
-        '       #pa5 ask from payments · W-2',
-        'waits  #or3 escalate to manager · W-1',
+        'task     W-1 Add one retry to checkout',
+        'last     partial: the retry is in, its test is not',
+        'changed  3 files · crew/orders/W-1 · bff67ce',
+        '         src/checkout.ts  src/retry.ts  tests/retry.test.ts',
+        'context  ███░░░░░  45% of 200k · warm',
+        'spent    $0.42 this month · $7.00 in all',
+        'owes     #pa2 ask from payments · W-1',
+        '         #pa5 ask from payments · W-2',
+        'waits    #or3 escalate to manager · W-1',
         '/home/b/code/orders',
         '/home/b/crew/shop/.crew/open/orders.command',
       ])
@@ -1049,7 +1853,7 @@ describe('view only (design E16): what a member’s own window draws', () => {
       await pane.redraw()
       // A work item opens to its title; nothing in it can be pressed.
       expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button work:W-1', 'Button work:W-2', 'Button work:W-10'])
-      stage.ui = { tab: 'team', seat: 'orders', work: '' }
+      stage.ui = { tab: 'team', seat: 'orders', work: '', instruction: 0, hook: 0 }
       stage.calls = []
       await pane.unmount()
     }
@@ -1062,7 +1866,7 @@ describe('view only (design E16): what a member’s own window draws', () => {
 
     for (const surface of SURFACES) {
       for (const name of ['manager', 'orders', 'payments', 'notes']) {
-        stage.ui = { tab: 'team', seat: name, work: '' }
+        stage.ui = { tab: 'team', seat: name, work: '', instruction: 0, hook: 0 }
         const pane = await mount($, surface)
 
         expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button seat:manager', 'Button seat:orders', 'Button seat:payments', 'Button seat:notes'])
@@ -1070,11 +1874,11 @@ describe('view only (design E16): what a member’s own window draws', () => {
       }
     }
 
-    stage.ui = { tab: 'team', seat: 'manager', work: '' }
+    stage.ui = { tab: 'team', seat: 'manager', work: '', instruction: 0, hook: 0 }
     stage.view = viewOf({ rows: [seat({ name: 'manager', kind: 'manager', model: '', effort: '' })] })
     const pane = await mount($, 'terminal')
 
-    expect(await lines(pane)).toEqual(['nothing open'])
+    expect(await lines(pane)).toEqual(['spent    $0.00 this month · $0.00 in all', 'nothing open'])
     await pane.unmount()
   })
 
@@ -1089,4 +1893,908 @@ describe('view only (design E16): what a member’s own window draws', () => {
     expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button seat:manager', 'Button seat:orders', 'Button seat:payments', 'Button seat:notes'])
     await pane.unmount()
   })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// The harness tab (G7)
+// ---------------------------------------------------------------------------------------------------------------
+
+const RULES: InstructionRow[] = [
+  { id: 1, whom: 'all', text: 'Never change a file under migrations/.' },
+  { id: 3, whom: 'orders, payments', text: 'Answer the boss in Turkish.' },
+  { id: 12, whom: 'orders, ghost (no such seat)', text: 'Run the tests before every report and say which ones failed.\nNever skip a failing test.' },
+]
+const RULED = viewOf({ ...CREW, instructions: RULES })
+
+/** The instruction rows as drawn, top to bottom. */
+async function rulesOf(pane: Pane): Promise<string[]> {
+  return Promise.all(RULES.map(row => textOf(pane, `instruction:${row.id}`)))
+}
+
+describe('Harness tab (G7)', () => {
+  test('80 columns: one row for each instruction, with its id, whom it is for and the start of its text; a name that is no seat reads `(no such seat)`', async ($, on) => {
+    stand(on, RULED, { tab: 'harness' })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface, 80)
+
+      expect(await rulesOf(pane)).toEqual([
+        ' 1  all                           Never change a file under migrations/.',
+        ' 3  orders, payments              Answer the boss in Turkish.',
+        '12  orders, ghost (no such seat)  Run the tests before every report and say wh …',
+      ])
+      expect(await lines(pane)).toEqual([])
+      expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button instruction:1', 'Button instruction:3', 'Button instruction:12'])
+      await pane.unmount()
+    }
+  })
+
+  test('80 columns, a row open: the whole text under it, each of its lines within the pane, and one button, `drop`', async ($, on) => {
+    stand(on, RULED, { tab: 'harness', instruction: 12, hook: 0 })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface, 80)
+
+      expect(await rulesOf(pane)).toEqual([
+        ' 1  all                           Never change a file under migrations/.',
+        ' 3  orders, payments              Answer the boss in Turkish.',
+        '12  orders, ghost (no such seat)  Run the tests before every report and say wh …',
+      ])
+      expect(await lines(pane)).toEqual(['Run the tests before every report and say which ones failed.', 'Never skip a failing test.'])
+      expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button instruction:1', 'Button instruction:3', 'Button instruction:12', 'Button drop:12'])
+      expect((await pane.find({ key: 'drop:12' }))?.props.label).toBe('drop')
+      await pane.unmount()
+    }
+  })
+
+  test('46 columns, the docked pane of a 120-column terminal: whom takes at most its share of the row, and the open row says it whole above the text', async ($, on) => {
+    stand(on, RULED, { tab: 'harness', instruction: 12, hook: 0 })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface, 46)
+
+      expect(await rulesOf(pane)).toEqual([
+        ' 1  all  Never change a file under migration …',
+        ' 3  orders, payments  Answer the boss in Tur …',
+        '12  orders, ghost (n …  Run the tests before …',
+      ])
+      expect(await lines(pane)).toEqual(['orders, ghost (no such seat)', 'Run the tests before every report and say', 'which ones failed.', 'Never skip a failing test.'])
+      expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button instruction:1', 'Button instruction:3', 'Button instruction:12', 'Button drop:12'])
+      await pane.unmount()
+    }
+  })
+
+  test('a press on a row asks for that instruction, a second press closes it, and `drop` asks to drop it by its id', async ($, on) => {
+    const stage = stand(on, RULED, { tab: 'harness' })
+
+    for (const surface of SURFACES) {
+      stage.ui = { tab: 'harness', seat: '', work: '', instruction: 0, hook: 0 }
+      stage.calls = []
+      const pane = await mount($, surface)
+
+      expect(await pane.find({ key: 'drop:3' })).toBeUndefined()
+      await pane.press({ key: 'instruction:3', ...BY })
+      await pane.redraw()
+      expect((await pane.find({ key: 'instruction:3' }))?.children).toBeDefined()
+      expect(await lines(pane)).toEqual(['Answer the boss in Turkish.'])
+      await pane.press({ key: 'drop:3', ...BY })
+      await pane.press({ key: 'instruction:3', ...BY })
+      await pane.redraw()
+      expect(await lines(pane)).toEqual([])
+      expect(await pane.find({ key: 'drop:3' })).toBeUndefined()
+      expect(stage.calls).toEqual(['pickInstruction 3', 'drop 3', 'pickInstruction 3'])
+      await pane.unmount()
+    }
+  })
+
+  test('no instructions: one short line and nothing to press', async ($, on) => {
+    stand(on, CREW, { tab: 'harness' })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface)
+
+      expect(await lines(pane)).toEqual(['no instructions'])
+      expect(await keys(pane)).toEqual(TAB_KEYS)
+      await pane.unmount()
+    }
+  })
+
+  test('view only (a member’s own window, a second terminal that looks on): the rows open and show the whole text, and there is no `drop`', async ($, on) => {
+    const stage = stand(on, RULED, { tab: 'harness', instruction: 3, hook: 0 })
+
+    stage.viewOnly = true
+
+    for (const surface of SURFACES) {
+      stage.ui = { tab: 'harness', seat: '', work: '', instruction: 3, hook: 0 }
+      const pane = await mount($, surface)
+
+      expect(await lines(pane)).toEqual(['Answer the boss in Turkish.'])
+      expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button instruction:1', 'Button instruction:3', 'Button instruction:12'])
+      await pane.press({ key: 'instruction:1', ...BY })
+      await pane.redraw()
+      expect(await lines(pane)).toEqual(['Never change a file under migrations/.'])
+      expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button instruction:1', 'Button instruction:3', 'Button instruction:12'])
+      await pane.unmount()
+    }
+  })
+
+  test('an open row whose instruction was dropped draws nothing', async ($, on) => {
+    stand(on, RULED, { tab: 'harness', instruction: 7, hook: 0 })
+
+    const pane = await mount($, 'terminal')
+
+    expect(await lines(pane)).toEqual([])
+    expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button instruction:1', 'Button instruction:3', 'Button instruction:12'])
+    await pane.unmount()
+  })
+
+  test('a word longer than a line is broken inside, and nothing of an open text is left out', async ($, on) => {
+    const long = 'x'.repeat(70)
+
+    stand(on, viewOf({ ...CREW, instructions: [{ id: 2, whom: 'manager', text: `Keep ${long} whole.` }] }), { tab: 'harness', instruction: 2, hook: 0 })
+
+    const pane = await mount($, 'terminal', 46)
+    const drawn = await lines(pane)
+
+    expect(drawn).toEqual(['Keep', 'x'.repeat(44), `${'x'.repeat(26)} whole.`])
+    await pane.unmount()
+  })
+
+  for (const columns of [12, 24, NARROW, 46, 47, 48, 56, WIDE, 200]) {
+    test(`${columns} columns: every row and every line of an open row is one line within the pane`, async ($, on) => {
+      const stage = stand(on, RULED, { tab: 'harness' })
+
+      for (const surface of SURFACES) {
+        for (const row of RULES) {
+          stage.ui = { tab: 'harness', seat: '', work: '', instruction: row.id, hook: 0 }
+          const pane = await mount($, surface, columns)
+          const tree = walk(await pane.drawn())
+
+          for (const text of tree.filter(alone)) {
+            expect(text.props.wrap).toBe('truncate-end')
+            expect(text.text.length).toBeLessThanOrEqual(columns)
+            expect(text.text).not.toContain('\n')
+          }
+
+          for (const one of await rulesOf(pane)) {
+            expect(one.length).toBeLessThanOrEqual(columns)
+            expect(one).not.toContain('\n')
+          }
+
+          // Whatever the width, the open text is whole: its words in order.
+          expect(tree.filter(alone).map(text => text.text).join(' ').replace(/ /g, '')).toContain(row.text.replace(/\s/g, ''))
+          await pane.unmount()
+        }
+      }
+    })
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// The harness tab: the boss's hooks (G8)
+// ---------------------------------------------------------------------------------------------------------------
+
+const HOOKS: HookRow[] = [
+  { id: 2, whom: 'orders, payments', kind: 'guard', when: 'before', tool: 'Bash', match: 'git commit', run: 'node C:\\tools\\check-commit.js', timeoutSec: 30 },
+  { id: 3, whom: 'all', kind: 'help', when: 'after', tool: '*', match: '', run: '"C:\\Program Files\\nodejs\\node.exe" "C:\\my tools\\log.js" --seat orders --quiet', timeoutSec: 600 },
+  { id: 12, whom: 'orders, ghost (no such seat)', kind: 'help', when: 'before', tool: 'Edit', match: '', run: './fmt.sh', timeoutSec: 30 },
+]
+const HOOKED = viewOf({ ...CREW, instructions: RULES.slice(0, 2), hooks: HOOKS })
+
+/** The hook rows as drawn, top to bottom. */
+async function hooksDrawn(pane: Pane): Promise<string[]> {
+  return Promise.all(HOOKS.map(row => textOf(pane, `hook:${row.id}`)))
+}
+
+const ROW_KEYS = ['Button instruction:1', 'Button instruction:3', 'Button hook:2', 'Button hook:3', 'Button hook:12']
+
+describe('Harness tab: the hooks (G8)', () => {
+  test('80 columns: one row for each hook after the rows of the instructions, under the line `hooks`: its id, whom it is for, what it is and the start of its command', async ($, on) => {
+    stand(on, HOOKED, { tab: 'harness' })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface, 80)
+
+      expect([await textOf(pane, 'instruction:1'), await textOf(pane, 'instruction:3')]).toEqual([
+        ' 1  all                           Never change a file under migrations/.',
+        ' 3  orders, payments              Answer the boss in Turkish.',
+      ])
+      expect(await hooksDrawn(pane)).toEqual([
+        ' 2  orders, payments              guard before Bash  node C:\\tools\\check-commi …',
+        ' 3  all                           help after *  "C:\\Program Files\\nodejs\\node. …',
+        '12  orders, ghost (no such seat)  help before Edit  ./fmt.sh',
+      ])
+      expect(await lines(pane)).toEqual(['hooks'])
+      expect(await keys(pane)).toEqual([...TAB_KEYS, ...ROW_KEYS])
+      await pane.unmount()
+    }
+  })
+
+  test('80 columns, a hook open: the whole hook under it (kind, when, tool and the time; the match; the command), and one button, `drop`', async ($, on) => {
+    stand(on, HOOKED, { tab: 'harness', hook: 2 })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface, 80)
+
+      expect(await lines(pane)).toEqual(['hooks', 'guard before Bash · 30s', 'match git commit', 'node C:\\tools\\check-commit.js'])
+      expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button instruction:1', 'Button instruction:3', 'Button hook:2', 'Button unhook:2', 'Button hook:3', 'Button hook:12'])
+      expect((await pane.find({ key: 'unhook:2' }))?.props.label).toBe('drop')
+      await pane.unmount()
+    }
+  })
+
+  test('80 columns, a hook without a match open: no line for it, and a command longer than the pane is whole on the lines under the row', async ($, on) => {
+    stand(on, HOOKED, { tab: 'harness', hook: 3 })
+
+    const pane = await mount($, 'terminal', 80)
+
+    expect(await lines(pane)).toEqual(['hooks', 'help after * · 600s', '"C:\\Program Files\\nodejs\\node.exe" "C:\\my tools\\log.js" --seat orders --quiet'])
+    await pane.unmount()
+  })
+
+  test('46 columns, the docked pane of a 120-column terminal: whom takes at most its share of the row, and the open row says it whole first', async ($, on) => {
+    stand(on, HOOKED, { tab: 'harness', hook: 12 })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface, 46)
+
+      expect([await textOf(pane, 'instruction:1'), await textOf(pane, 'instruction:3')]).toEqual([' 1  all  Never change a file under migration …', ' 3  orders, payments  Answer the boss in Tur …'])
+      expect(await hooksDrawn(pane)).toEqual([' 2  orders, payments  guard before Bash  nod …', ' 3  all  help after *  "C:\\Program Files\\nod …', '12  orders, ghost (n …  help before Edit  ./ …'])
+      expect(await lines(pane)).toEqual(['hooks', 'orders, ghost (no such seat)', 'help before Edit · 30s', './fmt.sh'])
+      expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button instruction:1', 'Button instruction:3', 'Button hook:2', 'Button hook:3', 'Button hook:12', 'Button unhook:12'])
+      await pane.unmount()
+    }
+  })
+
+  test('46 columns, a long command open: it is whole, broken between its words', async ($, on) => {
+    stand(on, HOOKED, { tab: 'harness', hook: 3 })
+
+    const pane = await mount($, 'terminal', 46)
+
+    expect(await lines(pane)).toEqual(['hooks', 'help after * · 600s', '"C:\\Program Files\\nodejs\\node.exe" "C:\\my', 'tools\\log.js" --seat orders --quiet'])
+    await pane.unmount()
+  })
+
+  test('a press on a hook’s row asks for that hook, a second press closes it, and `drop` asks to drop it by its id: what `/crew unhook` does', async ($, on) => {
+    const stage = stand(on, HOOKED, { tab: 'harness' })
+
+    for (const surface of SURFACES) {
+      stage.ui = { tab: 'harness', seat: '', work: '', instruction: 0, hook: 0 }
+      stage.calls = []
+      const pane = await mount($, surface)
+
+      expect(await pane.find({ key: 'unhook:3' })).toBeUndefined()
+      await pane.press({ key: 'hook:3', ...BY })
+      await pane.redraw()
+      expect(await lines(pane)).toContain('help after * · 600s')
+      await pane.press({ key: 'unhook:3', ...BY })
+      await pane.press({ key: 'hook:3', ...BY })
+      await pane.redraw()
+      expect(await lines(pane)).toEqual(['hooks'])
+      expect(stage.calls).toEqual(['pickHook 3', 'dropHook 3', 'pickHook 3'])
+      await pane.unmount()
+    }
+  })
+
+  test('a hook and an instruction may have the same id: each row opens its own, and one row is open at a time', async ($, on) => {
+    const stage = stand(on, viewOf({ ...CREW, instructions: [RULES[1] as InstructionRow], hooks: [{ ...(HOOKS[0] as HookRow), id: 3 }] }), { tab: 'harness' })
+    const pane = await mount($, 'terminal')
+
+    await pane.press({ key: 'instruction:3', ...BY })
+    await pane.redraw()
+    expect(await lines(pane)).toEqual(['Answer the boss in Turkish.', 'hooks'])
+    expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button instruction:3', 'Button drop:3', 'Button hook:3'])
+    await pane.press({ key: 'hook:3', ...BY })
+    await pane.redraw()
+    expect(await lines(pane)).toEqual(['hooks', 'guard before Bash · 30s', 'match git commit', 'node C:\\tools\\check-commit.js'])
+    expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button instruction:3', 'Button hook:3', 'Button unhook:3'])
+    expect(stage.ui).toEqual({ tab: 'harness', seat: '', work: '', instruction: 0, hook: 3 })
+    await pane.unmount()
+  })
+
+  test('hooks and no instructions: `no instructions`, then the hooks', async ($, on) => {
+    stand(on, viewOf({ ...CREW, hooks: [HOOKS[0] as HookRow] }), { tab: 'harness' })
+
+    const pane = await mount($, 'terminal')
+
+    expect(await lines(pane)).toEqual(['no instructions', 'hooks'])
+    expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button hook:2'])
+    await pane.unmount()
+  })
+
+  test('no hooks: the tab is what it is without them, no line `hooks` and no row', async ($, on) => {
+    stand(on, RULED, { tab: 'harness' })
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface, 80)
+
+      expect(await lines(pane)).toEqual([])
+      expect(await keys(pane)).toEqual([...TAB_KEYS, 'Button instruction:1', 'Button instruction:3', 'Button instruction:12'])
+      expect(await rulesOf(pane)).toEqual([
+        ' 1  all                           Never change a file under migrations/.',
+        ' 3  orders, payments              Answer the boss in Turkish.',
+        '12  orders, ghost (no such seat)  Run the tests before every report and say wh …',
+      ])
+      await pane.unmount()
+    }
+  })
+
+  test('view only (a member’s own window, a second terminal that looks on): the same rows, a row opens to the whole hook, and there is no `drop`', async ($, on) => {
+    const stage = stand(on, HOOKED, { tab: 'harness', hook: 2 })
+
+    stage.viewOnly = true
+
+    for (const surface of SURFACES) {
+      stage.ui = { tab: 'harness', seat: '', work: '', instruction: 0, hook: 2 }
+      const pane = await mount($, surface, 80)
+
+      expect(await hooksDrawn(pane)).toEqual([
+        ' 2  orders, payments              guard before Bash  node C:\\tools\\check-commi …',
+        ' 3  all                           help after *  "C:\\Program Files\\nodejs\\node. …',
+        '12  orders, ghost (no such seat)  help before Edit  ./fmt.sh',
+      ])
+      expect(await lines(pane)).toEqual(['hooks', 'guard before Bash · 30s', 'match git commit', 'node C:\\tools\\check-commit.js'])
+      expect(await keys(pane)).toEqual([...TAB_KEYS, ...ROW_KEYS])
+      await pane.press({ key: 'hook:12', ...BY })
+      await pane.redraw()
+      expect(await lines(pane)).toEqual(['hooks', 'help before Edit · 30s', './fmt.sh'])
+      expect(await keys(pane)).toEqual([...TAB_KEYS, ...ROW_KEYS])
+      await pane.unmount()
+    }
+  })
+
+  test('an open row whose hook was dropped draws nothing', async ($, on) => {
+    stand(on, HOOKED, { tab: 'harness', hook: 7 })
+
+    const pane = await mount($, 'terminal')
+
+    expect(await lines(pane)).toEqual(['hooks'])
+    expect(await keys(pane)).toEqual([...TAB_KEYS, ...ROW_KEYS])
+    await pane.unmount()
+  })
+
+  for (const columns of [12, 24, NARROW, 46, 47, 48, 56, WIDE, 200]) {
+    test(`${columns} columns: every hook row and every line of an open hook is one line within the pane, and the open command is whole`, async ($, on) => {
+      const stage = stand(on, HOOKED, { tab: 'harness' })
+
+      for (const surface of SURFACES) {
+        for (const row of HOOKS) {
+          stage.ui = { tab: 'harness', seat: '', work: '', instruction: 0, hook: row.id }
+          const pane = await mount($, surface, columns)
+          const tree = walk(await pane.drawn())
+
+          for (const text of tree.filter(alone)) {
+            expect(text.props.wrap).toBe('truncate-end')
+            expect(text.text.length).toBeLessThanOrEqual(columns)
+            expect(text.text).not.toContain('\n')
+          }
+
+          for (const one of await hooksDrawn(pane)) {
+            expect(one.length).toBeLessThanOrEqual(columns)
+            expect(one).not.toContain('\n')
+          }
+
+          expect(tree.filter(alone).map(text => text.text).join(' ').replace(/ /g, '')).toContain(row.run.replace(/\s/g, ''))
+          await pane.unmount()
+        }
+      }
+    })
+  }
+})
+
+describe('how far a seat is behind (step 7): the second line of its row and the line `branch` of its open row, read only', () => {
+  type Behind = NonNullable<SeatRow['behind']>
+
+  // 09:50 and 10:10 on the machine's own clock.
+  const FETCHED = new Date(2026, 10, 10, 9, 50).getTime()
+  const FAILED = new Date(2026, 10, 10, 10, 10).getTime()
+  const far = (over: Partial<Behind> = {}): Behind => ({ state: 'number', count: 3, base: 'main', target: 'origin/main', local: false, remote: 'origin', shallow: false, fetched: { at: FETCHED, daysAgo: 0 }, failed: null, ...over })
+  const onBranch = (branch: string): SeatRow['head'] => ({ branch, commit: '' })
+  const at = (name: string): PaneUi => ({ tab: 'team', seat: name, work: '', instruction: 0, hook: 0 })
+
+  // Seven seats with names and branches as a real team has them.
+  const SEVEN = viewOf({
+    rows: [
+      seat({ name: 'payments', phase: 'working', note: 'W-12 add refunds', monthUsd: 4.2, warmth: 'warm', contextPercent: 45, head: onBranch('crew/payments/W-12'), behind: far() }),
+      seat({ name: 'notifications', monthUsd: 0.61, warmth: 'cold', contextPercent: 12, pending: 1, head: onBranch('crew/notifications/direct'), behind: far({ count: 12 }) }),
+      seat({ name: 'orders', model: 'opus', effort: 'high', monthUsd: 11.05, warmth: 'cold', contextPercent: 71, head: onBranch('release/2.5'), behind: far({ count: 0, base: 'release/2.5', target: 'origin/release/2.5' }) }),
+      seat({ name: 'catalog', phase: 'needs you', note: 'limit reached ($5.00)', monthUsd: 5, warmth: 'cold', contextPercent: 8, head: onBranch('feature/PAY-1482-refund-partial-captures'), behind: far({ count: 128, local: true, target: 'main', remote: '', fetched: null }) }),
+      seat({ name: 'search', monthUsd: 0.1, warmth: 'cold', contextPercent: 3, head: onBranch('crew/search/W-7'), behind: far({ state: 'gone', count: null, base: 'release/2.5', target: 'origin/release/2.5', fetched: null }) }),
+      seat({ name: 'billing', monthUsd: 2.3, warmth: 'cold', contextPercent: 30, head: onBranch('crew/billing/PAY-1482-refund-partial-captures'), behind: far({ state: 'stale', count: null }) }),
+      seat({ name: 'legacy', monthUsd: 0, contextPercent: 8, head: onBranch('crew/legacy/_home') }),
+    ],
+  })
+
+  const NAMES = ['payments', 'notifications', 'orders', 'catalog', 'search', 'billing', 'legacy']
+
+  // The second line of each of the seven seats, as the pane must draw it at four widths.
+  const LAID: [number, string[]][] = [
+    [34, ['  …/W-12 · 3 behind', '  …/direct · 12 behind', '  release/2.5 · up to date', '  … -captures · 128 behind · local', '  …/W-7 · gone on origin', '  … partial-captures · not fetched', '  …/_home']],
+    [40, ['  …/W-12 · 3 behind', '  …/direct · 12 behind', '  release/2.5 · up to date', '  … artial-captures · 128 behind · local', '  …/W-7 · gone on origin', '  … efund-partial-captures · not fetched', '  …/_home']],
+    [46, ['  …/W-12 · 3 behind', '  …/direct · 12 behind', '  release/2.5 · up to date', '  … fund-partial-captures · 128 behind · local', '  …/W-7 · gone on origin', '  … 1482-refund-partial-captures · not fetched', '  …/_home']],
+    [80, ['  …/W-12 · 3 behind', '  …/direct · 12 behind', '  release/2.5 · up to date', '  feature/PAY-1482-refund-partial-captures · 128 behind · local', '  …/W-7 · gone on origin', '  …/PAY-1482-refund-partial-captures · not fetched', '  …/_home']],
+  ]
+
+  for (const [columns, wanted] of LAID) {
+    test(`${columns} columns: the second line of each of seven seats, on both surfaces, each within the pane`, async ($, on) => {
+      stand(on, SEVEN)
+
+      for (const surface of SURFACES) {
+        const pane = await mount($, surface, columns)
+        const drawn: string[] = []
+
+        for (const name of NAMES) drawn.push(await textOf(pane, `branch:${name}`))
+
+        expect(drawn).toEqual(wanted)
+        for (const text of drawn) expect(text.length).toBeLessThanOrEqual(columns)
+        await pane.unmount()
+      }
+    })
+  }
+
+  test('the first lines of those seats at 34, 46 and 80 columns: no branch stands in them', async ($, on) => {
+    stand(on, SEVEN)
+
+    const narrow = await mount($, 'terminal', 34)
+
+    expect(await textOf(narrow, 'seat:orders')).toBe('◌ orders idle     cold  ███░░  71%')
+    expect(await textOf(narrow, 'seat:legacy')).toBe('◌ legacy idle    $0.00  █░░░░   8%')
+    await narrow.unmount()
+
+    const his = await mount($, 'terminal', 46)
+
+    expect(await textOf(his, 'seat:orders')).toBe('◌ orders idle         $11.05  cold  ███░░  71%')
+    expect(await textOf(his, 'seat:catalog')).toBe('! catalog needs you limit reached ($5.00)   8%')
+    await his.unmount()
+
+    const wide = await mount($, 'terminal', 80)
+
+    expect(await textOf(wide, 'seat:payments')).toBe('● payments      working   W-12 add refunds            $4.20  warm  ███░░░░░  45%')
+    expect(await textOf(wide, 'seat:notifications')).toBe('◌ notifications idle        sonnet·medium  1 pending  $0.61  cold  █░░░░░░░  12%')
+
+    for (const name of NAMES) expect(await textOf(wide, `seat:${name}`)).not.toContain('/')
+
+    await wide.unmount()
+  })
+
+  test('the second line is dim, starts two cells in under the seat’s name, and a press on it opens the row as a press on the first line does', async ($, on) => {
+    const stage = stand(on, SEVEN)
+
+    for (const surface of SURFACES) {
+      stage.ui = at('')
+      stage.calls.length = 0
+
+      const pane = await mount($, surface, 46)
+      const second = await pane.find({ key: 'branch:payments' })
+      const text = walk(second).find(one => one.type === 'Text')
+
+      expect(text?.props.dimColor).toBe(true)
+      expect(text?.props.wrap).toBe('truncate-end')
+      expect(text?.props.color).toBeUndefined()
+      expect(text?.text.startsWith('  …')).toBe(true)
+      await pane.press({ key: 'branch:payments', ...BY })
+      expect(stage.calls).toEqual(['pick payments'])
+      await pane.redraw()
+      // The open row follows the second line, and the second line is still there.
+      expect(await lines(pane)).toContain('branch   crew/payments/W-12')
+      expect(await textOf(pane, 'branch:payments')).toBe('  …/W-12 · 3 behind')
+      await pane.unmount()
+    }
+  })
+
+  test('nothing known at all: no second line; a number without a branch stands alone; the manager and a custom member have no number', async ($, on) => {
+    stand(on, viewOf({ rows: [seat({ name: 'manager', kind: 'manager', head: onBranch('main') }), seat({ name: 'search' }), seat({ name: 'tables', behind: far() }), seat({ name: 'notes', kind: 'custom' }), seat({ name: 'waits', head: onBranch('crew/waits/W-1'), behind: far({ state: 'wait', count: null }) }), seat({ name: 'lost', head: onBranch('crew/lost/W-1'), behind: far({ state: 'missing', count: null, target: '', fetched: null }) })] }))
+
+    const pane = await mount($, 'terminal', 46)
+
+    expect(await textOf(pane, 'branch:manager')).toBe('  main')
+    expect(await pane.find({ key: 'branch:search' })).toBeUndefined()
+    expect(await pane.find({ key: 'branch:notes' })).toBeUndefined()
+    expect(await textOf(pane, 'branch:tables')).toBe('  3 behind')
+    // The count is not there, or the base names no branch: the branch and nothing else.
+    expect(await textOf(pane, 'branch:waits')).toBe('  …/W-1')
+    expect(await textOf(pane, 'branch:lost')).toBe('  …/W-1')
+    await pane.unmount()
+  })
+
+  test('the open row at 80 columns: the branch’s whole name, what it is compared with, when that was fetched, on one line', async ($, on) => {
+    const stage = stand(on, SEVEN, { seat: 'payments' })
+    const pane = await mount($, 'terminal', 80)
+    const branch = async (): Promise<string[]> => {
+      const all = await lines(pane)
+      const from = all.findIndex(text => text.startsWith('branch'))
+
+      return all.slice(from, all.findIndex(text => text.startsWith('context')))
+    }
+
+    expect(await branch()).toEqual(['branch   crew/payments/W-12 · 3 behind origin/main · fetched 09:50'])
+
+    for (const [name, wanted] of [
+      ['orders', ['branch   release/2.5 · up to date with origin/release/2.5 · fetched 09:50']],
+      ['catalog', ['branch   feature/PAY-1482-refund-partial-captures · 128 behind main (local)']],
+      ['search', ['branch   crew/search/W-7 · origin/release/2.5 is gone on origin']],
+      ['billing', ['branch   crew/billing/PAY-1482-refund-partial-captures · origin/main', '         fetched 09:50']],
+      ['legacy', ['branch   crew/legacy/_home']],
+    ] as const) {
+      stage.ui = at(name)
+      await pane.redraw()
+      expect(await branch()).toEqual([...wanted])
+    }
+
+    await pane.unmount()
+  })
+
+  test('the open row at 46 columns: the three parts go under each other on three lines, four after a failed fetch', async ($, on) => {
+    const stage = stand(on, SEVEN, { seat: 'payments' })
+    const pane = await mount($, 'terminal', 46)
+    const branch = async (): Promise<string[]> => {
+      const all = await lines(pane)
+      const from = all.findIndex(text => text.startsWith('branch'))
+
+      return all.slice(from, all.findIndex(text => text.startsWith('context')))
+    }
+
+    expect(await branch()).toEqual(['branch   crew/payments/W-12', '         3 behind origin/main', '         fetched 09:50'])
+
+    stage.view = viewOf({ rows: [seat({ name: 'payments', head: onBranch('crew/payments/W-12-refund-partial'), contextPercent: 45, behind: far({ failed: { at: FAILED, daysAgo: 0 } }) })] })
+    await pane.redraw()
+    expect(await branch()).toEqual(['branch   crew/payments/W-12-refund-partial', '         3 behind origin/main', '         fetch failed 10:10', '         last fetched 09:50'])
+    await pane.unmount()
+  })
+
+  test('every other text of the open row: no fetch known, a failure and none before it, an age, a shallow clone, a base that is no branch, no branch', async ($, on) => {
+    const stage = stand(on, viewOf({ rows: [] }), { seat: 'payments' })
+    const pane = await mount($, 'terminal', 120)
+    const drawn = async (behind: SeatRow['behind'], head: SeatRow['head'] = onBranch('crew/payments/W-3')): Promise<string> => {
+      stage.view = viewOf({ rows: [seat({ name: 'payments', head, behind })] })
+      await pane.redraw()
+
+      return (await lines(pane)).find(text => text.startsWith('branch')) ?? ''
+    }
+
+    expect(await drawn(far({ state: 'stale', count: null, fetched: null }))).toBe('branch   crew/payments/W-3 · origin/main · never fetched')
+    expect(await drawn(far({ state: 'stale', count: null, fetched: null, failed: { at: FAILED, daysAgo: 0 } }))).toBe('branch   crew/payments/W-3 · origin/main · fetch failed 10:10 · never fetched')
+    expect(await drawn(far({ failed: { at: FAILED, daysAgo: 0 } }))).toBe('branch   crew/payments/W-3 · 3 behind origin/main · fetch failed 10:10 · last fetched 09:50')
+    expect(await drawn(far({ state: 'stale', count: null, fetched: { at: FETCHED, daysAgo: 3 } }))).toBe('branch   crew/payments/W-3 · origin/main · fetched 3 d ago')
+    expect(await drawn(far({ shallow: true }))).toBe('branch   crew/payments/W-3 · 3 behind origin/main (shallow clone) · fetched 09:50')
+    expect(await drawn(far({ count: 0, local: true, target: 'main', remote: '', fetched: null }))).toBe('branch   crew/payments/W-3 · up to date with main (local)')
+    expect(await drawn(far({ state: 'wait', count: null, local: true, target: 'main', remote: '', fetched: null }))).toBe('branch   crew/payments/W-3 · main (local)')
+    expect(await drawn(far({ state: 'missing', count: null, base: 'release/2.5', target: '', fetched: null }))).toBe('branch   crew/payments/W-3 · base release/2.5 is not a branch here')
+    expect(await drawn(far(), { branch: '', commit: '1a2b3c4' })).toBe('branch   none · 1a2b3c4 · 3 behind origin/main · fetched 09:50')
+    await pane.unmount()
+  })
+
+  test('read only: a number adds no button beside the second line, no picker and no input; a view-only pane draws the same lines', async ($, on) => {
+    const stage = stand(on, SEVEN, { seat: 'payments' })
+    const pane = await mount($, 'terminal')
+    const with7 = await keys(pane)
+
+    stage.view = viewOf({ rows: SEVEN.rows.map(row => ({ ...row, behind: null })) })
+    await pane.redraw()
+    expect(await keys(pane)).toEqual(with7)
+
+    stage.view = SEVEN
+    stage.viewOnly = true
+    await pane.redraw()
+    expect(await keys(pane)).toEqual([...TAB_KEYS, ...NAMES.flatMap(name => [`Button seat:${name}`, `Button branch:${name}`])])
+    expect(await textOf(pane, 'branch:billing')).toBe('  …/PAY-1482-refund-partial-captures · not fetched')
+    expect(await lines(pane)).toContain('branch   crew/payments/W-12 · 3 behind origin/main · fetched 09:50')
+    await pane.unmount()
+  })
+
+  for (const columns of [12, 20, 24, NARROW, 34, 40, 46, 47, 48, 56, 64, WIDE, 100, 120, 200]) {
+    test(`${columns} columns: with seven seats and their numbers, no row and no line is wider than the pane or more than one line`, async ($, on) => {
+      const stage = stand(on, SEVEN)
+
+      for (const surface of SURFACES) {
+        for (const name of ['', ...NAMES]) {
+          stage.ui = at(name)
+
+          const pane = await mount($, surface, columns)
+          const tree = walk(await pane.drawn())
+
+          for (const text of tree.filter(alone)) {
+            expect(text.props.wrap).toBe('truncate-end')
+            expect(text.text.length).toBeLessThanOrEqual(columns)
+            expect(text.text).not.toContain('\n')
+          }
+
+          for (const button of await pane.findAll({ type: 'Button' })) {
+            expect(button.text.length).toBeLessThanOrEqual(columns)
+            expect(button.text).not.toContain('\n')
+          }
+
+          await pane.unmount()
+        }
+      }
+    })
+  }
+})
+
+describe('the core of a seat (step 7, part B): its sign on the second line, the lines `core` and `base` of the open row, the buttons `sync` and `no sync`', () => {
+  type Behind = NonNullable<SeatRow['behind']>
+  type Core = NonNullable<SeatRow['core']>
+
+  const FETCHED = new Date(2026, 10, 10, 9, 50).getTime()
+  const far = (over: Partial<Behind> = {}): Behind => ({ state: 'number', count: 3, base: 'main', target: 'origin/main', local: false, remote: 'origin', shallow: false, fetched: { at: FETCHED, daysAgo: 0 }, failed: null, ...over })
+  const onBranch = (branch: string): SeatRow['head'] => ({ branch, commit: '' })
+  const at = (name: string): PaneUi => ({ tab: 'team', seat: name, work: '', instruction: 0, hook: 0 })
+  const ASK = { question: 'Sync payments? It merges origin/main into crew/payments/W-12-add-refund-captures and corrects its core.', now: 'now · from ~$3.68', later: 'with its next mail', no: 'no' }
+  // The six states of a core as a row carries them (the office decides them: src/core/coresync.ts).
+  const behindCore = (over: Partial<Core> = {}): Core => ({ state: 'behind', count: 2, target: 'origin/main', local: false, sign: 'core behind', warn: true, line: '2 commits behind origin/main', offer: 'sync', ask: ASK, ...over })
+  const unchecked = behindCore({ state: 'unchecked', count: null, sign: 'core ?', line: 'never checked' })
+  const ordered = behindCore({ state: 'ordered', count: null, sign: 'sync ordered', warn: false, line: 'sync ordered', offer: 'no sync', ask: null })
+  const syncing = behindCore({ state: 'syncing', count: null, sign: 'syncing', warn: false, line: 'syncing', offer: null, ask: null })
+  const current = behindCore({ state: 'current', count: null, sign: '', warn: false, line: 'up to date', offer: null, ask: null })
+  const unknown = behindCore({ state: 'unknown', count: null, sign: '', warn: false, line: 'not known', offer: null, ask: null })
+  const BASE: NonNullable<SeatRow['coreBase']> = { base: 'main', target: 'origin/main', behind: 3, ahead: 0, pull: 'C:\\code\\payments', line: 'main · 3 behind origin/main · pull in C:\\code\\payments' }
+
+  // Seven seats: the branch of the protocol's own example, and one seat for each sign, each number part and no sign.
+  const SEVEN = viewOf({
+    rows: [
+      seat({ name: 'payments', phase: 'working', note: 'W-12 add refunds', monthUsd: 4.2, warmth: 'warm', contextPercent: 45, head: onBranch('crew/payments/W-12-add-refund-captures'), behind: far(), core: behindCore(), coreBase: BASE }),
+      seat({ name: 'notifications', monthUsd: 0.61, warmth: 'cold', contextPercent: 12, head: onBranch('crew/notifications/direct'), behind: far({ count: 12 }), core: unchecked }),
+      seat({ name: 'orders', monthUsd: 11.05, warmth: 'cold', contextPercent: 71, head: onBranch('release/2.5'), behind: far({ count: 0, base: 'release/2.5', target: 'origin/release/2.5' }), core: ordered }),
+      seat({ name: 'catalog', monthUsd: 5, warmth: 'cold', contextPercent: 8, head: onBranch('feature/PAY-1482-refund-partial-captures'), behind: far({ count: 128, local: true, target: 'main', remote: '', fetched: null }), core: behindCore({ target: 'main', local: true, line: '2 commits behind main (local)' }) }),
+      seat({ name: 'search', monthUsd: 0.1, warmth: 'cold', contextPercent: 3, head: onBranch('crew/search/W-7'), behind: far({ state: 'gone', count: null, base: 'release/2.5', target: 'origin/release/2.5', fetched: null }), core: syncing }),
+      seat({ name: 'billing', monthUsd: 2.3, warmth: 'cold', contextPercent: 30, head: onBranch('crew/billing/PAY-1482-refund-partial-captures'), behind: far({ state: 'stale', count: null }), core: unchecked }),
+      seat({ name: 'legacy', monthUsd: 0, contextPercent: 8, head: onBranch('crew/legacy/_home'), behind: far({ count: 0 }), core: current }),
+    ],
+  })
+  const NAMES = ['payments', 'notifications', 'orders', 'catalog', 'search', 'billing', 'legacy']
+
+  // The second line of each of the seven seats, as the pane must draw it at four widths. The first row at 34 and at
+  // 40 columns is the protocol's own example (docs/PROTOCOL.md, section 10, The second line).
+  const LAID: [number, string[]][] = [
+    [34, ['  … -refund-captures · core behind', '  …/direct · 12 behind · core ?', '  release/2.5 · sync ordered', '  … partial-captures · core behind', '  …/W-7 · gone on origin · syncing', '  … fund-partial-captures · core ?', '  …/_home · up to date']],
+    [40, ['  … nd-captures · 3 behind · core behind', '  …/direct · 12 behind · core ?', '  … ease/2.5 · up to date · sync ordered', '  … efund-partial-captures · core behind', '  …/W-7 · gone on origin · syncing', '  … tial-captures · not fetched · core ?', '  …/_home · up to date']],
+    [46, ['  … d-refund-captures · 3 behind · core behind', '  …/direct · 12 behind · core ?', '  release/2.5 · up to date · sync ordered', '  … 1482-refund-partial-captures · core behind', '  …/W-7 · gone on origin · syncing', '  … nd-partial-captures · not fetched · core ?', '  …/_home · up to date']],
+    [80, ['  …/W-12-add-refund-captures · 3 behind · core behind', '  …/direct · 12 behind · core ?', '  release/2.5 · up to date · sync ordered', '  feature/PAY-1482-refund-partial-captures · 128 behind · local · core behind', '  …/W-7 · gone on origin · syncing', '  …/PAY-1482-refund-partial-captures · not fetched · core ?', '  …/_home · up to date']],
+  ]
+
+  for (const [columns, wanted] of LAID) {
+    test(`${columns} columns: the second line of each of seven seats with the sign of its core, on both surfaces, each within the pane`, async ($, on) => {
+      stand(on, SEVEN)
+
+      for (const surface of SURFACES) {
+        const pane = await mount($, surface, columns)
+        const drawn: string[] = []
+
+        for (const name of NAMES) drawn.push(await textOf(pane, `branch:${name}`))
+
+        expect(drawn).toEqual(wanted)
+        for (const text of drawn) expect(text.length).toBeLessThanOrEqual(columns)
+        await pane.unmount()
+      }
+    })
+  }
+
+  test('the sign is a text of its own inside the line’s button: `core behind` and `core ?` in the warning colour, `sync ordered` and `syncing` in none, and never dim; the branch and the number stay dim', async ($, on) => {
+    stand(on, SEVEN)
+
+    for (const surface of SURFACES) {
+      const pane = await mount($, surface, 80)
+      const texts = async (name: string): Promise<{ text: string; color: unknown; dim: unknown }[]> =>
+        walk(await pane.find({ key: `branch:${name}` }))
+          .filter(one => one.type === 'Text')
+          .map(one => ({ text: one.text, color: one.props.color, dim: one.props.dimColor }))
+      const button = async (name: string): Promise<Record<string, unknown>> => walk(await pane.find({ key: `branch:${name}` }))[0]?.props ?? {}
+
+      expect(await texts('payments')).toEqual([
+        { text: '  …/W-12-add-refund-captures · 3 behind · ', color: undefined, dim: true },
+        { text: 'core behind', color: 'warning', dim: undefined },
+      ])
+      expect(await texts('notifications')).toEqual([
+        { text: '  …/direct · 12 behind · ', color: undefined, dim: true },
+        { text: 'core ?', color: 'warning', dim: undefined },
+      ])
+      expect(await texts('orders')).toEqual([
+        { text: '  release/2.5 · up to date · ', color: undefined, dim: true },
+        { text: 'sync ordered', color: undefined, dim: undefined },
+      ])
+      expect(await texts('search')).toEqual([
+        { text: '  …/W-7 · gone on origin · ', color: undefined, dim: true },
+        { text: 'syncing', color: undefined, dim: undefined },
+      ])
+      // A core that is up to date has no sign: the line is one dim text, as it was.
+      expect(await texts('legacy')).toEqual([{ text: '  …/_home · up to date', color: undefined, dim: true }])
+      // The button itself is dim only where it holds no sign, so that nothing can dim the sign.
+      expect((await button('payments')).dimColor).toBe(false)
+      expect((await button('orders')).dimColor).toBe(false)
+      expect((await button('legacy')).dimColor).toBe(true)
+
+      for (const one of walk(await pane.drawn()).filter(one => one.type === 'Text' && one.under === 'Button')) expect(one.props.wrap === undefined || one.props.wrap === 'truncate-end').toBe(true)
+
+      await pane.unmount()
+    }
+  })
+
+  test('a press on the sign opens the row, as a press anywhere on the second line does', async ($, on) => {
+    const stage = stand(on, SEVEN)
+    const pane = await mount($, 'terminal', 46)
+
+    await pane.press({ key: 'branch:payments', ...BY })
+    expect(stage.calls).toEqual(['pick payments'])
+    await pane.redraw()
+    expect(await textOf(pane, 'branch:payments')).toBe('  … d-refund-captures · 3 behind · core behind')
+    expect(await lines(pane)).toContain('core     2 commits behind origin/main')
+    await pane.unmount()
+  })
+
+  /** The lines of the open row from `branch` up to `context`. */
+  const upper = async (pane: Pane): Promise<string[]> => {
+    const all = await lines(pane)
+    const from = all.findIndex(text => text.startsWith('branch'))
+
+    return all.slice(from, all.findIndex(text => text.startsWith('context')))
+  }
+
+  test('the open row at 80 columns: `core` directly under `branch`, and `base` under it, each on one line', async ($, on) => {
+    const stage = stand(on, SEVEN, { seat: 'payments' })
+    const pane = await mount($, 'terminal', 80)
+
+    expect(await upper(pane)).toEqual(['branch   crew/payments/W-12-add-refund-captures · 3 behind origin/main', '         fetched 09:50', 'core     2 commits behind origin/main', 'base     main · 3 behind origin/main · pull in C:\\code\\payments'])
+
+    // A seat whose row has no line `base`: `core` and nothing under it.
+    stage.ui = at('catalog')
+    await pane.redraw()
+    expect(await upper(pane)).toEqual(['branch   feature/PAY-1482-refund-partial-captures · 128 behind main (local)', 'core     2 commits behind main (local)'])
+
+    // A seat with neither (no copy, no base, a custom member, an onboarding that is not reported): the lines are left out.
+    stage.view = viewOf({ rows: [seat({ name: 'payments', head: onBranch('crew/payments/W-12'), behind: far(), contextPercent: 45 })] })
+    stage.ui = at('payments')
+    await pane.redraw()
+    expect(await upper(pane)).toEqual(['branch   crew/payments/W-12 · 3 behind origin/main · fetched 09:50'])
+    await pane.unmount()
+  })
+
+  test('every text of the line `core` is drawn as the row gives it', async ($, on) => {
+    const stage = stand(on, viewOf({ rows: [] }), { seat: 'payments' })
+    const pane = await mount($, 'terminal', 120)
+
+    for (const line of ['2 commits behind origin/main', '1 commit behind origin/main', '2 commits behind main (local)', 'up to date', 'up to date at the last fetch', 'never checked', 'sync ordered', 'syncing', 'not known']) {
+      stage.view = viewOf({ rows: [seat({ name: 'payments', head: onBranch('crew/payments/W-3'), behind: far(), contextPercent: 45, core: behindCore({ line }) })] })
+      await pane.redraw()
+      expect(await upper(pane)).toEqual(['branch   crew/payments/W-3 · 3 behind origin/main · fetched 09:50', `core     ${line}`])
+    }
+
+    await pane.unmount()
+  })
+
+  test('the three texts of the line `base`: behind with the step `pull in <his folder>`, ahead, and both; without a folder there is no step', async ($, on) => {
+    const stage = stand(on, viewOf({ rows: [] }), { seat: 'payments' })
+    const pane = await mount($, 'terminal', 120)
+    const drawn = async (coreBase: SeatRow['coreBase']): Promise<string[]> => {
+      stage.view = viewOf({ rows: [seat({ name: 'payments', head: onBranch('crew/payments/W-3'), behind: far(), contextPercent: 45, core: behindCore(), coreBase })] })
+      await pane.redraw()
+
+      return (await upper(pane)).slice(2)
+    }
+
+    expect(await drawn(BASE)).toEqual(['base     main · 3 behind origin/main · pull in C:\\code\\payments'])
+    expect(await drawn({ ...BASE, pull: '', line: 'main · 3 behind origin/main' })).toEqual(['base     main · 3 behind origin/main'])
+    expect(await drawn({ ...BASE, behind: 0, ahead: 2, pull: '', line: 'main · 2 ahead of origin/main' })).toEqual(['base     main · 2 ahead of origin/main'])
+    expect(await drawn({ ...BASE, ahead: 2, pull: '/Users/b/my code/payments', line: 'main · 3 behind, 2 ahead of origin/main · pull in /Users/b/my code/payments' })).toEqual(['base     main · 3 behind, 2 ahead of origin/main · pull in /Users/b/my code/payments'])
+    // A base whose name is itself wide, with ` · ` nowhere but between the parts.
+    expect(await drawn({ ...BASE, base: 'release/2.5', target: 'origin/release/2.5', line: 'release/2.5 · 3 behind origin/release/2.5 · pull in C:\\code\\payments' })).toEqual(['base     release/2.5 · 3 behind origin/release/2.5 · pull in C:\\code\\payments'])
+    expect(await drawn(null)).toEqual([])
+    await pane.unmount()
+  })
+
+  test('the line `base` in a narrow pane: its parts go under each other, and a folder wider than a line is cut at its start', async ($, on) => {
+    const stage = stand(on, SEVEN, { seat: 'payments' })
+    const pane = await mount($, 'terminal', 46)
+    const base = async (): Promise<string[]> => {
+      const all = await upper(pane)
+
+      return all.slice(all.findIndex(text => text.startsWith('base')))
+    }
+
+    expect(await base()).toEqual(['base     main · 3 behind origin/main', '         pull in C:\\code\\payments'])
+
+    const deep = 'C:\\Users\\b\\source\\repos\\company\\shop\\services\\payments'
+
+    stage.view = viewOf({ rows: [seat({ name: 'payments', head: onBranch('crew/payments/W-3'), behind: far(), contextPercent: 45, core: behindCore(), coreBase: { ...BASE, pull: deep, line: `main · 3 behind origin/main · pull in ${deep}` } })] })
+    await pane.redraw()
+    // 44 cells in the open row, 9 for the label, 8 for `pull in `: 27 are left, and the folder's end is what is kept.
+    expect(await base()).toEqual(['base     main · 3 behind origin/main', '         pull in … ny\\shop\\services\\payments'])
+    for (const text of await base()) expect(text.length).toBeLessThanOrEqual(44)
+    await pane.unmount()
+
+    // 28 cells: a part that is wider than a line by itself is cut where it is drawn, as a part of `branch` is.
+    const narrow = await mount($, 'terminal', 30)
+    const all = await lines(narrow)
+
+    expect(all.slice(all.findIndex(text => text.startsWith('base')), all.findIndex(text => text.startsWith('context')))).toEqual(['base     main', '         3 behind origin/m …', '         pull in … \\payments'])
+    await narrow.unmount()
+  })
+
+  test('the button `sync` stands among the seat’s buttons where the row offers it, and a press says which seat; `no sync` stands in its place while a sync is ordered; neither where the row offers none', async ($, on) => {
+    const stage = stand(on, SEVEN, { seat: 'payments' })
+    const pane = await mount($, 'terminal')
+    const buttons = async (name: string): Promise<string[]> => (await keys(pane)).filter(key => key.startsWith('Button ') && key.endsWith(`:${name}`) && !key.startsWith('Button seat:') && !key.startsWith('Button branch:'))
+
+    expect(await buttons('payments')).toEqual(['Button open:payments', 'Button state:payments', 'Button stop:payments', 'Button compact:payments', 'Button clear:payments', 'Button sync:payments'])
+    expect((await pane.find({ key: 'sync:payments' }))?.props.label).toBe('sync')
+    await pane.press({ key: 'sync:payments', ...BY })
+    expect(stage.calls).toEqual(['sync payments'])
+
+    // A sync is ordered: `no sync`, and no `sync`.
+    stage.ui = at('orders')
+    stage.calls.length = 0
+    await pane.redraw()
+    expect(await buttons('orders')).toEqual(['Button open:orders', 'Button state:orders', 'Button stop:orders', 'Button compact:orders', 'Button clear:orders', 'Button nosync:orders'])
+    expect((await pane.find({ key: 'nosync:orders' }))?.props.label).toBe('no sync')
+    await pane.press({ key: 'nosync:orders', ...BY })
+    expect(stage.calls).toEqual(['noSync orders'])
+
+    // Syncing, up to date with nothing to merge, not known, and a seat with no core: no button of either kind.
+    for (const [name, core] of [['search', syncing], ['legacy', current], ['legacy', unknown], ['legacy', null]] as const) {
+      stage.view = viewOf({ rows: SEVEN.rows.map(row => (row.name === name ? { ...row, core } : row)) })
+      stage.ui = at(name)
+      await pane.redraw()
+      expect(await buttons(name)).toEqual([`Button open:${name}`, `Button state:${name}`, `Button stop:${name}`, `Button compact:${name}`, `Button clear:${name}`])
+    }
+
+    // A core that is up to date while a merge would change a file: the row offers `sync`, and the pane draws it.
+    stage.view = viewOf({ rows: SEVEN.rows.map(row => (row.name === 'legacy' ? { ...row, core: { ...current, offer: 'sync' as const, ask: ASK } } : row)) })
+    await pane.redraw()
+    expect(await buttons('legacy')).toContain('Button sync:legacy')
+    await pane.unmount()
+  })
+
+  test('a pane that only looks (a member’s own window, an office in a second terminal) draws the sign and the lines `core` and `base` as they are stored, and no button', async ($, on) => {
+    const stage = stand(on, SEVEN, { seat: 'payments' })
+
+    stage.viewOnly = true
+
+    for (const surface of SURFACES) {
+      for (const name of NAMES) {
+        stage.ui = at(name)
+
+        const pane = await mount($, surface)
+
+        // Whatever the row offers: the tabs and the rows' own two lines, and nothing to press beside them.
+        expect(await keys(pane)).toEqual([...TAB_KEYS, ...NAMES.flatMap(one => [`Button seat:${one}`, `Button branch:${one}`])])
+        await pane.unmount()
+      }
+    }
+
+    stage.ui = at('payments')
+
+    const pane = await mount($, 'terminal')
+
+    expect(await textOf(pane, 'branch:payments')).toBe('  …/W-12-add-refund-captures · 3 behind · core behind')
+    expect(await textOf(pane, 'branch:orders')).toBe('  release/2.5 · up to date · sync ordered')
+    expect(await upper(pane)).toEqual(['branch   crew/payments/W-12-add-refund-captures · 3 behind origin/main', '         fetched 09:50', 'core     2 commits behind origin/main', 'base     main · 3 behind origin/main · pull in C:\\code\\payments'])
+    await pane.unmount()
+  })
+
+  for (const columns of [12, 20, 24, NARROW, 34, 40, 46, 47, 48, 56, 64, WIDE, 100, 120, 200]) {
+    test(`${columns} columns: with the signs, the lines \`core\` and \`base\` and the buttons, no row and no line is wider than the pane or more than one line`, async ($, on) => {
+      const stage = stand(on, SEVEN)
+
+      for (const surface of SURFACES) {
+        for (const name of ['', ...NAMES]) {
+          stage.ui = at(name)
+
+          const pane = await mount($, surface, columns)
+          const tree = walk(await pane.drawn())
+
+          for (const text of tree.filter(alone)) {
+            expect(text.props.wrap).toBe('truncate-end')
+            expect(text.text.length).toBeLessThanOrEqual(columns)
+            expect(text.text).not.toContain('\n')
+          }
+
+          for (const button of await pane.findAll({ type: 'Button' })) {
+            expect(button.text.length).toBeLessThanOrEqual(columns)
+            expect(button.text).not.toContain('\n')
+          }
+
+          await pane.unmount()
+        }
+      }
+    })
+  }
 })

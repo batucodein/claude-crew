@@ -2,13 +2,17 @@
 // session opened by hand). It gives the model its two tools, guards every tool call, and supplies the rules the model
 // reads. It never schedules anything: mail leaves through the member's outbox file and the office does the rest.
 
-import { leftOf } from '../core/books'
+import { CONTEXT_DOC_CHARS, CONTEXT_SECTION_CHARS, arrivalContext, docSection, leftText } from '../core/arrival'
+import { leftOf, turnRecord } from '../core/books'
 import { cardLine, directoryText, normalizeCard, renderCard } from '../core/cards'
 import { effective, findMember, limitOf } from '../core/config'
 import { copyDoc } from '../core/copies'
 import { draftOf } from '../core/draft'
 import { MEMBER_RULES, NOT_SENT, memberIdentity, receipt } from '../core/frames'
 import { guardTool } from '../core/guard'
+import { emptyHarness, harnessDelivery } from '../core/harness'
+import { headFolders } from '../core/head'
+import type { Head } from '../core/head'
 import type { GuardCtx } from '../core/guard'
 import { openTo } from '../core/ledger'
 import { dirname, join, key } from '../core/paths'
@@ -17,9 +21,11 @@ import { dayBefore, localMonth, utcDay } from '../core/text'
 import { ONBOARD } from '../core/types'
 import type { CrewFile, Member, Sys, View, WindowLine } from '../core/types'
 import { waitingLine, windowView } from '../core/view'
-import { isOpen, officeUse, unbookedUsd } from '../core/window'
-import { wordsOf } from '../io/git'
-import { appendOutbox, loadCards, loadCrew, loadHost, loadLedger, newHost, officeAlive, officePaths, readOutbox, saveCard } from '../io/office'
+import { arrivedInWindow, isOpen, officeUse, toldInWindow, unbookedUsd } from '../core/window'
+import { lookOn } from '../io/behind'
+import { headsOf, wordsOf } from '../io/git'
+import { appendOutbox, loadCards, loadCrew, loadHarness, loadHost, loadLedger, newHost, officeAlive, officePaths, readOutbox, readServiceDoc, saveCard, serviceDocPath } from '../io/office'
+import { refsOf } from '../io/refs'
 import { realPaths } from '../io/real'
 import { localOffset } from '../io/sys'
 import { appendWindow, readBeat, readWindow, writeBeat } from '../io/window'
@@ -89,10 +95,56 @@ export type MemberSide = {
   turn: (turn: WindowTurn) => Promise<void>
   /**
    * A member's own window: the team as its pane shows it, read from crew.json, host.json and the beats, and the
-   * window's status line (mail that waits for this seat). `own`: the session's context as the engine reads it now.
-   * Undefined when the team file cannot be read. Never rejects.
+   * window's status line (mail that waits for this seat). `own`: the session's context as the engine reads it now
+   * (`tokens` 0 = no reading), and whether a turn of it is in progress. Its own row is warm from the last turn that
+   * `turn` was told of in the conversation it holds now (G2), not from the books. Its instructions are those of the
+   * office's copy of the harness. Undefined when the team file cannot be read. Never rejects.
    */
-  view: (own?: { tokens: number; window: number }) => Promise<{ view: View; waiting: string | undefined } | undefined>
+  view: (own?: { tokens: number; window: number; busy?: boolean }) => Promise<{ view: View; waiting: string | undefined } | undefined>
+  /**
+   * A member's own window (G7): what the boss's next prompt carries of his instructions for this seat, as context
+   * beside it. `text`: the seat's whole list as the office's copy of the harness holds it (never his own file), or
+   * the line that says he took it back. Undefined when the conversation this session holds now has read the list as
+   * it is, and when that cannot be told (the copy or the books cannot be read: the next prompt asks again).
+   *
+   * What the conversation has read: the digest a prompt of this session delivered and no line has carried yet; else
+   * the newest line of that conversation in the window's file that the office has not taken and that names one; else
+   * what the books hold for that conversation. So a seat is told once with the office closed, too.
+   *
+   * `entered`: the prompt went in. The line of the next turn that ends carries the digest (`turn`), and the office
+   * books it from there. Never called for a prompt that was dropped: such a one told the conversation nothing.
+   *
+   * Always undefined in a run the office started: there the office heads the mail with the list. Never rejects.
+   *
+   * not run: no real window ever got an instruction this way. A compaction typed in the window, or one the engine
+   * makes there, is not seen by anybody: the list comes back when it next changes, or after a clear.
+   */
+  instructed: () => Promise<{ text: string; entered: () => void } | undefined>
+  /**
+   * A member's own window (G9, G10): what the boss's next prompt carries because it is the first of a new
+   * conversation, as one block of context beside it: what the conversation before left, then the member's service
+   * document (`arrivalContext`), each as far as there is one. `text` is '' when there is neither; `entered` is to be
+   * called all the same, so that the conversation counts as begun.
+   *
+   * The conversation this session holds now is new when the books mark it so (the office cleared the seat, or its
+   * transcript was lost, and no mail came first), when the boss typed `/clear` in this window and the office has not
+   * followed it yet, or when it is a new hire's first and no turn of it has ended. What the one before left: the
+   * record the books kept for it, and after it every turn of an earlier conversation that this window wrote and the
+   * office has not taken.
+   *
+   * Undefined when the conversation is not new, when a prompt of this session or a line the office has not taken
+   * says that it was told already, and when that cannot be told (the team file or the books cannot be read: the
+   * next prompt asks again). So a seat is told once with the office closed, too.
+   *
+   * `entered`: the prompt went in. The line of the next turn that ends says so (`turn`), and the office then gives
+   * that conversation neither part with its next mail. Never called for a prompt that was dropped.
+   *
+   * Always undefined in a run the office started: there the office heads the mail with both. Never rejects.
+   *
+   * not run: no real window ever got its service document this way. A compaction is not a new conversation: nothing
+   * is given after one, here or by the office.
+   */
+  arriving: () => Promise<{ text: string; entered: () => void } | undefined>
 }
 
 /** What a member's own window knows of a turn that ended: its cost and the session's, the engine's figures, whether it changed files, the member's answer. */
@@ -112,6 +164,19 @@ export function createMember(deps: MemberDeps): MemberSide {
   // The conversations this session has held the seat under: the one it took it with, and each one a `/clear` typed
   // in the member's own window started. The last is the one it holds now.
   const held = [deps.sessionId]
+  // A member's own window: when the last turn of the conversation it holds now ended, and which model answered it.
+  let answered = { at: 0, model: '' }
+  // A member's own window (G7): what a prompt gave a conversation of the boss's instructions, until a line carries it.
+  let told: { sessionId: string; digest: string } | undefined
+  // A member's own window (G9, G10): the conversations a prompt of this session gave what a new one is given, for as
+  // long as the session lives, and the one of them whose next line has yet to say so.
+  const greeted = new Set<string>()
+  let greeting: string | undefined
+  // A member's own window (G11): where the git folder of each seat's folder lies, as this session has learnt it.
+  const heads = headsOf(sys)
+  // A member's own window (step 7): what this session has read of each seat's two commits. It only looks: it never
+  // asks git about them and counts nothing (`lookOn`).
+  const refs = refsOf(sys)
   // Kept from the first successful read: a later read of crew.json that fails must not change the system prompt (a
   // changed section re-bills the whole conversation).
   let identity: string | undefined
@@ -373,14 +438,27 @@ export function createMember(deps: MemberDeps): MemberSide {
   async function turn(input: WindowTurn): Promise<void> {
     try {
       const words = input.changed && me !== undefined ? await wordsOf(sys, me.root) : undefined
+      const ts = await sys.now()
 
-      await appendWindow(sys, office, seat, { ...input, ts: await sys.now(), sessionId: held[held.length - 1] ?? deps.sessionId, branch: words?.branch ?? '', commit: words?.commit ?? '', files: words?.files ?? null })
+      const sessionId = held[held.length - 1] ?? deps.sessionId
+      // G7: what a prompt of this conversation delivered since its last line. Kept until a line is on disk: one that
+      // cannot be written leaves it for the next.
+      const given = told !== undefined && told.sessionId === sessionId ? told : undefined
+      // G9, G10: the first prompt of this conversation was given what a new one is given. Kept the same way.
+      const first = greeting === sessionId
+
+      // Kept before the line is written: the turn happened whether or not the office will read of it.
+      answered = { at: ts, model: input.model }
+      await appendWindow(sys, office, seat, { ...input, ts, sessionId, branch: words?.branch ?? '', commit: words?.commit ?? '', files: words?.files ?? null, ...(given === undefined ? {} : { harness: given.digest }), ...(first ? { arrival: true as const } : {}) })
+
+      if (given !== undefined && told === given) told = undefined
+      if (first && greeting === sessionId) greeting = undefined
     } catch (error) {
       sys.log(`the line of a turn in ${seat}'s window was not written: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
-  async function view(own?: { tokens: number; window: number }): Promise<{ view: View; waiting: string | undefined } | undefined> {
+  async function view(own?: { tokens: number; window: number; busy?: boolean }): Promise<{ view: View; waiting: string | undefined } | undefined> {
     try {
       const got = await loadCrew(sys, office)
 
@@ -396,8 +474,123 @@ export function createMember(deps: MemberDeps): MemberSide {
 
       const closed = !(await officeAlive(sys, office, now))
       const use = officeUse(closed || books.state !== 'ok' ? undefined : books.host)
+      // The pane's `harness` tab: the office's copy. One that cannot be read shows no rows.
+      const copy = await loadHarness(sys, office)
+      // G11: the branch each seat's folder stands on now. This session reads them itself, with the office's own
+      // code and its rule for the cost (`headsOf`): it shares no memory with the office, and none may be there.
+      const branches: Record<string, Head> = {}
+      const folders = headFolders(got.crew, office)
 
-      return { view: windowView({ now, crew: got.crew, host, ...use, open, closed, ...(own === undefined ? {} : { own: { seat, ...own } }) }, office), waiting: waitingLine(host, seat) }
+      // A member that left the team and comes back at the same place is asked about anew (`headsOf` says why).
+      heads.only(folders.map(one => one.folder))
+
+      for (const { seat: name, folder } of folders) {
+        const head = await heads.look(folder, now)
+
+        if (head !== null) branches[name] = head
+      }
+
+      // Step 7: how far each seat is behind, as the office stored it, for as long as this session reads the same
+      // commits from the same files. No process.
+      const behind = await lookOn(sys, got.crew, office, heads, refs, now)
+
+      return { view: windowView({ now, crew: got.crew, host, ...use, open, closed, heads: branches, behind, ...(own === undefined ? {} : { own: { seat, ...own, turnAt: answered.at, model: answered.model } }), ...(copy.state === 'ok' ? { harness: copy.harness } : {}) }, office), waiting: waitingLine(host, seat) }
+    } catch {
+      return undefined
+    }
+  }
+
+  async function instructed(): Promise<{ text: string; entered: () => void } | undefined> {
+    if (deps.hosted) return undefined
+
+    try {
+      const copy = await loadHarness(sys, office)
+
+      // Not known what is in force: nothing is said, and nothing is taken back.
+      if (copy.state === 'broken') return undefined
+
+      const sessionId = held[held.length - 1] ?? deps.sessionId
+      let seen = told !== undefined && told.sessionId === sessionId ? told.digest : undefined
+
+      if (seen === undefined) {
+        const books = await loadHost(sys, office)
+        const lines = await readWindow(sys, office, seat)
+
+        if (books.state === 'broken' || lines === undefined) return undefined
+
+        const host = books.state === 'ok' ? books.host : newHost()
+        const kept = host.seats[seat]?.harnessSeen
+
+        seen = toldInWindow(lines, host.windows[seat] ?? 0, sessionId) ?? (kept !== undefined && kept.sessionId === sessionId ? kept.digest : '')
+      }
+
+      // No copy is an office without a harness: nothing to read, and a list this conversation still holds is taken back.
+      const due = harnessDelivery(copy.state === 'ok' ? copy.harness : emptyHarness(), seat, seen)
+
+      if (due === undefined) return undefined
+
+      return {
+        text: due.text,
+        entered: () => {
+          told = { sessionId, digest: due.digest }
+        },
+      }
+    } catch {
+      return undefined
+    }
+  }
+
+  async function arriving(): Promise<{ text: string; entered: () => void } | undefined> {
+    if (deps.hosted) return undefined
+
+    try {
+      const sessionId = held[held.length - 1] ?? deps.sessionId
+
+      if (greeted.has(sessionId)) return undefined
+      if ((await load()) !== 'ok' || crew === undefined || me === undefined) return undefined
+
+      const books = await loadHost(sys, office)
+      const lines = await readWindow(sys, office, seat)
+
+      // Not known whether it was told: nothing is said, and the next prompt asks again.
+      if (books.state === 'broken' || lines === undefined) return undefined
+
+      const host = books.state === 'ok' ? books.host : newHost()
+      const cursor = host.windows[seat] ?? 0
+
+      if (arrivedInWindow(lines, cursor, sessionId)) return undefined
+
+      const stats = host.seats[seat]
+      const untaken = lines.filter(line => line.n > cursor)
+      // The three ways this conversation is a new one. The books' mark: the office cleared the seat, followed a
+      // clear typed here, or lost the transcript. A clear typed here that the office has not followed: the team
+      // file still names the conversation before it. A new hire: it never ran, its seat was not cleared, and no turn
+      // of it has ended (after its first turn the document may be one it has just written itself).
+      const marked = stats?.arrival?.sessionId === sessionId ? stats.arrival : undefined
+      const typed = held.length > 1 && me.sessionId !== sessionId
+      const hired = me.sessionId === sessionId && !me.started && stats?.cleared !== true && stats?.arrival === undefined && !untaken.some(line => line.sessionId === sessionId)
+
+      if (marked === undefined && !typed && !hired) return undefined
+
+      // What the conversation before left: the books' record of it, and then every turn of an earlier conversation
+      // that this window wrote and the office has yet to take (the office adds those the same way when it takes them).
+      let left = hired ? undefined : marked !== undefined ? marked.left : stats?.record
+
+      for (const line of untaken) if (line.sessionId !== sessionId && !hired) left = turnRecord(left, line)
+
+      const offset = deps.offsetMin ?? localOffset
+      const path = serviceDocPath(office, me)
+      // Two bounds a mail does not have: the document is cut at 90,000 characters at most, and the section it makes
+      // (two more characters for every line) stays within what the engine reads whole of one entry of context.
+      const doc = path === undefined ? '' : docSection(await readServiceDoc(sys, office, me), Math.min(crew.policy.maxAttachChars, CONTEXT_DOC_CHARS), path, CONTEXT_SECTION_CHARS)
+
+      return {
+        text: arrivalContext(left === undefined ? '' : leftText(left, offset(left.at)), doc),
+        entered: () => {
+          greeted.add(sessionId)
+          greeting = sessionId
+        },
+      }
     } catch {
       return undefined
     }
@@ -405,8 +598,16 @@ export function createMember(deps: MemberDeps): MemberSide {
 
   return {
     start: async () => (await load()) === 'ok',
+    instructed,
+    arriving,
     adopt: sessionId => {
-      if (sessionId !== '' && held[held.length - 1] !== sessionId) held.push(sessionId)
+      if (sessionId === '' || held[held.length - 1] === sessionId) return
+
+      held.push(sessionId)
+      // Another conversation (a `/clear` typed in the window): no turn of it has ended yet.
+      answered = { at: 0, model: '' }
+      // Nor has it read anything of the boss's instructions.
+      told = undefined
     },
     beat,
     turn,

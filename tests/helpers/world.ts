@@ -91,7 +91,7 @@ function frozen<T>(value: T): T {
 }
 
 function zeroStats(): SeatStats {
-  return { runs: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0 }
+  return { runs: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, lastRequestAt: 0, model: '', cacheShort: false, launchKey: '' }
 }
 
 function memberOf(name: string, crew: CrewFile, now: number, more: Partial<Member> = {}): Member {

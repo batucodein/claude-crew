@@ -9,6 +9,93 @@
 // and calls it prunable, git asked inside the moved folder still answers, and `worktree repair` relinks it. `robocopy`
 // could not be run: its exit codes are the ones its manual gives (0 nothing copied, 1 copied, 8 and up a failure).
 //
+// The two questions asked where a run is settled (`stateOf`) were recorded from the same git on 2026-11-25: `status
+// --porcelain -z --branch` starts with `## <branch>` and a NUL, `log -1 --format=%h` prints the commit's first seven
+// characters. Their answers on a commit that is no branch's (`## HEAD (no branch)`) and in a repo without a commit
+// (`## No commits yet on <branch>`, and `log` refusing with exit 128) could not be recorded: they are as git's own
+// source writes them.
+//
+// Where a working tree's git folder lies (`rev-parse --absolute-git-dir`, G11) was recorded from the same git on
+// 2026-12-03: `<top>/.git` for the main working tree, asked in a folder below its top too, `<top>/.git/worktrees/<name>`
+// for a linked one, a space in the path written as it is, and exit 128 outside a repository. What a `HEAD` file there
+// holds was recorded with it: `ref: refs/heads/<branch>` and a line feed, the commit's 40 hex characters on no
+// branch, `ref: refs/heads/.invalid` in a repository of the reftable format. The fake writes no `HEAD` file by
+// itself: a test that wants a branch read puts the file on the disk. That Git for Windows answers with `/` is as its
+// other answers here are played; it was not recorded.
+//
+// How git names the git folder of a linked working tree was recorded from the same git on 2026-12-04, with three
+// working trees whose paths all end in `repo` (every member's copy does): after the last part of the tree's path, and
+// where that name is taken, with the first free number behind it (`repo`, `repo1`, `repo2`). A name is free again
+// once its tree is removed, and the next tree made takes it: two copies that were removed and made again in the other
+// order have swapped their git folders, and a third tree made in between takes the folder the first one had. A tree
+// whose folder was deleted by hand holds its name until `worktree prune` or `worktree remove` forgets the tree.
+//
+// What the office's own fetch asks and does was recorded from the same git on 2026-12-04, in a lab folder
+// outside the project, with a remote that was a bare repository on the same disk. `for-each-ref` with the format of
+// five fields set apart by NULs: one line for the branch that is asked for, and for every branch below that name
+// too (`refs/heads/release` also answers for `release/2.5`); empty fields for a branch that follows nothing; `.` as
+// the remote of a branch that follows a local one; no line and exit 0 for a name that is no branch. `remote get-url`:
+// the address and a line feed, `error: No such remote '<name>'` and exit 2. `config --get-regexp`: `<key in lower
+// case> <value>` a line, exit 1 and nothing when no key matches. The fetch of one branch with `--porcelain`: nothing
+// when nothing moved; ` <old> <new> <ref>` for a ref that moved (`*` and forty zeros for one that is new); the ref's
+// own file is written, 40 hex characters and a line feed, also where the ref was a line of `packed-refs` before;
+// `fatal: couldn't find remote ref <ref>` and exit 128 for a branch the remote has not; two `fatal:` lines for a
+// remote that is no repository. The fake cannot tell a forced update (`+` in front): a test scripts that answer, as
+// it does a fetch that lost against another git, one that met a lock file, and one that would have asked.
+// `rev-parse <ref>…`: a commit for each ref in its order; at the first ref git does not know, the word itself on
+// stdout, `fatal: ambiguous argument` and exit 128, nothing for the words behind it; `--symbolic-full-name HEAD`
+// answers `refs/heads/<branch>`, and `HEAD` on no branch. `rev-list --count <a>..<b> --`: the number and a line feed,
+// `fatal: Invalid revision range` and exit 128 for a commit git does not know. The fake counts nothing itself: a test
+// declares the number of a pair (`behind`), and the refs that are packed (`refs`); a ref's own file on the fake disk
+// is read before those.
+//
+// The questions about a member's core (step 7, part B) were recorded from the same git on 2026-12-07, in a lab folder
+// outside the project, each with `GIT_NO_LAZY_FETCH=1` and `GIT_NO_REPLACE_OBJECTS=1` set, in the owner's repository
+// and in a linked working tree whose path holds a blank. `rev-list --no-walk --ignore-missing <commit>…`: a line for
+// each commit git knows, exit 0, nothing for one it does not. `rev-list --count --no-merges [--full-history] <tip>…
+// --not <commit>… -- <part>` (`:/` or `:(top,literal)<path>`): the number; `fatal: bad object` and 128 for a commit
+// it does not know. `rev-parse <commit>^{tree}` and `<commit>:<path>`: 40 hex characters; the word itself, a `fatal:`
+// line and 128 for a path that is not in the commit. `rev-list --count <commit> --not <commit>… --`: the number.
+// `merge-base --independent <commit>…`: the commits none of the others holds, a line each. `merge-base <a> <b>`:
+// one commit. `rev-list --left-right --count <a>...<b>`: two numbers with a tab between them. `merge-base
+// --is-ancestor <a> <b>`: exit 0 for yes, 1 for no, nothing printed; `fatal: Not a valid commit name` (a commit)
+// or `fatal: Not a valid object name` (a ref) and 128 for a name it does not know. `rev-parse --verify --quiet
+// refs/heads/<branch>`: the commit and exit 0, nothing and exit 1 for a branch that is not there. The fake works out
+// none of these: a test declares each answer by the command's words (`core`), and one that is not declared ends as
+// any command the fake does not know.
+//
+// What the fetch command does in a repository that borrows objects from another one (its file
+// `objects/info/alternates` names that one's `objects` folder) was recorded from the same git on 2026-12-04, in a
+// third lab folder outside the project. With `core.alternateRefsCommand` set in the repository's config and no word
+// for it in the command, git started that command with the other repository's folder behind it: twice by a fetch
+// that moved the ref, once by one that found nothing new, never by one whose branch is not on the remote. With
+// `-c core.alternateRefsCommand=` in the command it started nothing: a fetch that moved the ref ended with exit 0
+// and two lines `error: cannot run : No such file or directory` on stderr, one that found nothing new with exit 0
+// and no line, one whose branch is not on the remote with its `fatal:` line alone. A repository that borrows
+// nothing wrote no such line and started nothing, whatever its config named. The fake starts no program: it writes
+// each one a real git would have started into the repo's `started`. A fetch that brings a ref that is new was not
+// recorded in such a repository: the fake plays it as one that moved the ref.
+//
+// What the fetch command does with the repository's hooks, and how git answers the question about its settings
+// with the place of each value, was recorded from the same git on 2026-12-04, in a fourth lab folder outside the
+// project. An executable file `reference-transaction` in the repository's `hooks` folder (or in the folder
+// `core.hooksPath` names) was started twice by a fetch that moved the ref, with the word `prepared` and then with
+// `committed`, in the repository's folder; never by a fetch that found nothing new; and never with `-c
+// core.hooksPath=/dev/null` in the command, whatever the repository's config named. The fake starts no hook: it
+// writes each start into the repo's `started`. `config --show-scope -z --get-regexp <pattern>`: one record for
+// each value, in the order git reads them (system, global, local, worktree, command; inside one file the order of
+// its lines, a file pulled in by `include.path` at the place of that line and with the scope `local`), as
+// `<scope>` NUL `<key>` LF `<value>` NUL; the key's section and name in lower case, a remote's name or a url
+// between them as it was written; an empty value is the key, LF and nothing; a key written with no value at all is
+// the key with no LF; exit 1 and nothing when no key matches. Such a record was, byte for byte,
+// `local\0core.sshcommand\nssh -i ~/.ssh/id_work -o IdentitiesOnly=yes\0`.
+//
+// Which remote has a branch (`/crew set <name> base=`) was recorded from the same git on 2026-12-04, in another lab
+// folder outside the project: `git remote` prints the remotes' names, a line each, sorted, and nothing (exit 0) in a
+// repository without one; `for-each-ref --format=%(refname) <ref> <ref>` prints the full name of each ref that is
+// there, sorted, also a ref below a word (`refs/remotes/origin/release` answers `refs/remotes/origin/release/2.5`),
+// and nothing (exit 0) when none is.
+//
 // A working tree's tracked files are the files below its folder on the fake disk, less what the repo lists as
 // untracked there. `worktree add -B … HEAD` writes them below the new folder (a folder exists on the fake disk once a
 // file lies in it) and remembers them as what the new branch holds; `worktree add <path> <branch>` writes what that
@@ -39,6 +126,35 @@ export type FakeRepo = {
   moved: Map<string, string>
   /** What a branch made by `worktree add -B … HEAD` held when it was made: path below the top → text. */
   held: Map<string, Map<string, string>>
+  /** The name of each linked working tree's git folder below `.git/worktrees`, by the folder git knows the tree by. */
+  dirs: Map<string, string>
+  /** The remotes by name, each with its address as `git remote get-url` answers it. None unless a test names one. */
+  remotes: Map<string, string>
+  /** What a branch follows: the remote's name (`.` for a local branch) and the ref there (`refs/heads/main`). A branch that is not named follows nothing. */
+  upstreams: Map<string, { remote: string; merge: string }>
+  /** The settings of the repository's own config file (scope `local`), by their key as `git config --get-regexp` lists it: section and name in lower case (`core.sshcommand`), a remote's name or a url between them as it was written. */
+  config: Map<string, string>
+  /**
+   * Every other value git reads, as a test names them: a value from another place (`system`, `global`, `worktree`,
+   * `command`), or one more `local` value (a second value of a key, a value from a file the config pulls in). They
+   * are listed by place in git's order, a `local` one behind those of `config`. `value: null`: the key was written
+   * with no value at all.
+   */
+  scoped: { scope: 'system' | 'global' | 'local' | 'worktree' | 'command'; key: string; value: string | null }[]
+  /** Refs that have no file of their own (they are packed), by full name, each with its commit. */
+  refs: Map<string, string>
+  /** What each remote holds: the remote's name → a ref there (`refs/heads/main`) → its commit. */
+  tips: Map<string, Map<string, string>>
+  /** The answer of `rev-list --count <a>..<b> --`, by `<a>..<b>`. */
+  behind: Map<string, number>
+  /**
+   * The answers to the questions about a member's core (step 7, part B), by the words of the command joined by
+   * blanks, whichever working tree of the repository it is asked in. The fake works none of them out: a test
+   * declares what git said. A question with no answer here ends as every command the fake does not know.
+   */
+  core: Map<string, GitAnswer>
+  /** Every program a fetch would have started because the repository names it, as a real git ran it: the command of `core.alternaterefscommand`, a blank, the folder it was handed; the hook `reference-transaction` by its path, a blank, the word it was handed (`prepared`, `committed`). */
+  started: string[]
 }
 
 export type FakeGit = {
@@ -128,6 +244,7 @@ export function fakeGit(fake: FakeSys): FakeGit {
   const rename = (repo: FakeRepo, from: string, to: string): void => {
     repo.trees = new Map([...repo.trees].map(([name, branch]) => [name === from ? to : name, branch]))
     repo.moved.delete(from)
+    repo.dirs = new Map([...repo.dirs].map(([name, dir]) => [name === from ? to : name, dir]))
 
     if (repo.locked.delete(from)) repo.locked.add(to)
   }
@@ -136,9 +253,22 @@ export function fakeGit(fake: FakeSys): FakeGit {
     repo.trees.delete(name)
     repo.moved.delete(name)
     repo.locked.delete(name)
+    repo.dirs.delete(name)
   }
 
-  function git(dir: string, words: string[]): GitAnswer {
+  // Recorded: the last part of the tree's path, and where a tree of this repo holds that name, the first free number
+  // behind it. A tree whose folder is gone holds its name until git forgets the tree.
+  const dirFor = (repo: FakeRepo, path: string): string => {
+    const taken = new Set(repo.dirs.values())
+    const base = basename(path)
+    let name = base
+
+    for (let n = 1; taken.has(name); n++) name = `${base}${n}`
+
+    return name
+  }
+
+  function git(dir: string, words: string[], settings: Map<string, string> = new Map()): GitAnswer {
     const at = treeOf(dir)
     const [verb = '', ...rest] = words
 
@@ -153,6 +283,9 @@ export function fakeGit(fake: FakeSys): FakeGit {
 
     const { repo, tree, name } = at
     const files = (): string[] => tracked(repo, tree, name)
+    const declared = repo.core.get(words.join(' '))
+
+    if (declared !== undefined) return declared
 
     if (verb === 'rev-parse' && rest.includes('--show-toplevel')) {
       const prefix = below(tree, dir)
@@ -162,6 +295,14 @@ export function fakeGit(fake: FakeSys): FakeGit {
 
     if (verb === 'rev-parse' && rest.includes('--git-common-dir')) return { code: 0, stdout: `${join(repo.top, '.git')}\n`, stderr: '' }
     if (verb === 'rev-parse' && rest.includes('--is-inside-work-tree')) return { code: 0, stdout: 'true\n', stderr: '' }
+
+    if (verb === 'rev-parse' && rest.includes('--absolute-git-dir')) {
+      // A linked working tree's `.git` is a file that names its git folder; without one here, git's own naming.
+      const link = /^gitdir: (.+)$/m.exec(textAt(join(tree, '.git')) ?? '')?.[1]
+      const dir = link ?? (key(name) === key(repo.top) ? join(repo.top, '.git') : join(repo.top, '.git', 'worktrees', repo.dirs.get(name) ?? basename(name)))
+
+      return { code: 0, stdout: `${/^[A-Za-z]:/.test(dir) ? dir.replace(/\\/g, '/') : dir}\n`, stderr: '' }
+    }
 
     // Recorded: the commit when the branch is there; nothing, and exit 1, when it is not.
     if (verb === 'rev-parse' && rest.includes('--verify')) return repo.branches.has((rest[rest.length - 1] ?? '').replace(/^refs\/heads\//, '')) ? { code: 0, stdout: `${HEAD}\n`, stderr: '' } : { code: 1, stdout: '', stderr: '' }
@@ -233,10 +374,14 @@ export function fakeGit(fake: FakeSys): FakeGit {
 
       if (made) repo.held.set(branch, commit)
 
+      const dir = dirFor(repo, path)
+
+      repo.dirs.set(path, dir)
+
       if (self.cutOff) {
         // Recorded with a repo of 20,000 files and `kill -9` a quarter of a second into the checkout.
         self.cutOff = false
-        fake.files.set(join(path, '.git'), `gitdir: ${join(repo.top, '.git', 'worktrees', basename(path))}\n`)
+        fake.files.set(join(path, '.git'), `gitdir: ${join(repo.top, '.git', 'worktrees', dir)}\n`)
         fake.files.set(join(path, [...commit.keys()][0] ?? 'half'), '')
         repo.trees.set(path, branch)
         repo.locked.add(path)
@@ -246,7 +391,7 @@ export function fakeGit(fake: FakeSys): FakeGit {
 
       for (const [rel, text] of commit) fake.files.set(join(path, rel), text)
 
-      fake.files.set(join(path, '.git'), `gitdir: ${join(repo.top, '.git', 'worktrees', basename(path))}\n`)
+      fake.files.set(join(path, '.git'), `gitdir: ${join(repo.top, '.git', 'worktrees', dir)}\n`)
       repo.trees.set(path, branch)
 
       return { code: 0, stdout: `HEAD is now at ${HEAD.slice(0, 7)} first\n`, stderr: preparing }
@@ -331,6 +476,133 @@ export function fakeGit(fake: FakeSys): FakeGit {
       return { code: 0, stdout: `Deleted branch ${branch} (was ${HEAD.slice(0, 7)}).\n`, stderr: '' }
     }
 
+    // The commit a ref stands on: its own file in the repository's git folder, else what is declared as packed, else
+    // (a branch the repo has and nobody gave a commit) the commit every fake repo stands at.
+    const commitAt = (ref: string): string | undefined => {
+      const own = /^[0-9a-f]{40}$/.exec((textAt(join(repo.top, '.git', ...ref.split('/'))) ?? '').trim())?.[0]
+
+      return own ?? repo.refs.get(ref) ?? (!repo.empty && ref.startsWith('refs/heads/') && repo.branches.has(ref.slice('refs/heads/'.length)) ? HEAD : undefined)
+    }
+
+    if (verb === 'for-each-ref' && rest.some(word => word.startsWith('--format=%(refname)%00%(upstream)'))) {
+      const pattern = rest[rest.length - 1] ?? ''
+      const lines = [...repo.branches]
+        .sort()
+        .filter(branch => `refs/heads/${branch}` === pattern || `refs/heads/${branch}`.startsWith(pattern.endsWith('/') ? pattern : `${pattern}/`))
+        .map(branch => {
+          const up = repo.upstreams.get(branch)
+          const name = up?.merge.replace(/^refs\/heads\//, '') ?? ''
+          const fields = up === undefined ? ['', '', '', ''] : up.remote === '.' ? [up.merge, '.', up.merge, name] : [`refs/remotes/${up.remote}/${name}`, up.remote, up.merge, `${up.remote}/${name}`]
+
+          return `${[`refs/heads/${branch}`, ...fields].join('\0')}\n`
+        })
+
+      return { code: 0, stdout: lines.join(''), stderr: '' }
+    }
+
+    // `git remote`: the remotes' names, a line each, in the order of their names; nothing without a remote.
+    if (verb === 'remote' && rest.length === 0) return { code: 0, stdout: [...repo.remotes.keys()].sort().map(one => `${one}\n`).join(''), stderr: '' }
+
+    // `for-each-ref --format=%(refname) <ref>…`: the name of each ref that is one of the words or lies below one, in
+    // the order of their names. Exit 0 with nothing when none is there.
+    if (verb === 'for-each-ref' && rest[0] === '--format=%(refname)') {
+      const top = join(repo.top, '.git')
+      const files = [...fake.files.keys()].filter(file => isUnder(join(top, 'refs'), file)).map(file => below(top, file))
+      const names = [...new Set([...repo.refs.keys(), ...files, ...[...repo.branches].map(branch => `refs/heads/${branch}`)])].sort()
+
+      return { code: 0, stdout: names.filter(ref => rest.slice(1).some(word => ref === word || ref.startsWith(`${word}/`))).map(ref => `${ref}\n`).join(''), stderr: '' }
+    }
+
+    if (verb === 'remote' && rest[0] === 'get-url') {
+      const address = repo.remotes.get(rest[1] ?? '')
+
+      return address === undefined ? { code: 2, stdout: '', stderr: `error: No such remote '${rest[1] ?? ''}'\n` } : { code: 0, stdout: `${address}\n`, stderr: '' }
+    }
+
+    if (verb === 'config' && rest[0] === '--show-scope' && rest[1] === '-z' && rest[2] === '--get-regexp') {
+      const pattern = new RegExp(rest[3] ?? '')
+      const all = [...[...repo.config].map(([name, value]) => ({ scope: 'local' as const, key: name, value: value as string | null })), ...repo.scoped]
+      const records = (['system', 'global', 'local', 'worktree', 'command'] as const).flatMap(scope => all.filter(one => one.scope === scope && pattern.test(one.key))).map(one => `${one.scope}\0${one.key}${one.value === null ? '' : `\n${one.value}`}\0`)
+
+      return records.length === 0 ? { code: 1, stdout: '', stderr: '' } : { code: 0, stdout: records.join(''), stderr: '' }
+    }
+
+    if (verb === 'config' && rest[0] === '--get-regexp') {
+      const pattern = new RegExp(rest[1] ?? '')
+      const lines = [...repo.config].filter(([name]) => pattern.test(name)).map(([name, value]) => `${name} ${value}\n`)
+
+      return lines.length === 0 ? { code: 1, stdout: '', stderr: '' } : { code: 0, stdout: lines.join(''), stderr: '' }
+    }
+
+    if (verb === 'fetch') {
+      const [remote = '', spec = ''] = rest.filter(word => !word.startsWith('-'))
+      const [from = '', to = ''] = spec.replace(/^\+/, '').split(':')
+
+      if (!repo.remotes.has(remote)) return { code: 128, stdout: '', stderr: `fatal: '${remote}' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n` }
+
+      const tip = repo.tips.get(remote)?.get(from)
+
+      if (tip === undefined) return fatal(`couldn't find remote ref ${from}`)
+
+      const old = commitAt(to)
+      // The repository borrows objects from another one: git asks that one for its refs with the command a setting
+      // names, a word of this command before the repository's config. The empty value starts nothing and is told.
+      const lent = (textAt(join(repo.top, '.git', 'objects', 'info', 'alternates')) ?? '').split(/\r?\n/).find(line => line.trim() !== '')
+      const named = settings.get('core.alternaterefscommand') ?? repo.config.get('core.alternaterefscommand')
+      const asks = (times: number): string => {
+        if (lent === undefined || named === undefined) return ''
+        if (named === '') return times > 1 ? 'error: cannot run : No such file or directory\n'.repeat(times) : ''
+
+        for (let n = 0; n < times; n++) repo.started.push(`${named} ${dirname(lent.trim())}`)
+
+        return ''
+      }
+
+      if (old === tip) return { code: 0, stdout: '', stderr: asks(1) }
+
+      // The ref moves: git starts the hook `reference-transaction` of the folder its hooks lie in, twice. A word of
+      // this command names that folder before the repository's config does, and `/dev/null` holds no hook.
+      const hook = join(settings.get('core.hookspath') ?? repo.config.get('core.hookspath') ?? join(repo.top, '.git', 'hooks'), 'reference-transaction')
+
+      if (textAt(hook) !== undefined) repo.started.push(`${hook} prepared`, `${hook} committed`)
+
+      fake.files.set(join(repo.top, '.git', ...to.split('/')), `${tip}\n`)
+
+      return { code: 0, stdout: `${old === undefined ? '*' : ' '} ${old ?? '0'.repeat(40)} ${tip} ${to}\n`, stderr: asks(2) }
+    }
+
+    if (verb === 'rev-list' && rest[0] === '--count') {
+      const range = rest[1] ?? ''
+      const [from = '', to = ''] = range.split('..')
+      const count = from === to ? 0 : repo.behind.get(range)
+
+      return count === undefined ? fatal(`Invalid revision range ${range}`) : { code: 0, stdout: `${count}\n`, stderr: '' }
+    }
+
+    // `rev-parse <ref>… [--symbolic-full-name HEAD]`: every word is `HEAD` or a ref's full name.
+    if (verb === 'rev-parse' && rest.length > 0 && rest.every(word => word === 'HEAD' || word === '--symbolic-full-name' || word.startsWith('refs/'))) {
+      const branch = repo.trees.get(name) ?? ''
+      // A tree on no branch stands on a commit its `HEAD` file names, or on the one every fake repo stands at.
+      const head = branch === '' ? (repo.empty ? undefined : HEAD) : commitAt(`refs/heads/${branch}`)
+      const lines: string[] = []
+      let symbolic = false
+
+      for (const word of rest) {
+        if (word === '--symbolic-full-name') {
+          symbolic = true
+          continue
+        }
+
+        const commit = word === 'HEAD' ? head : commitAt(word)
+
+        if (commit === undefined) return { code: 128, stdout: [...lines, word].map(line => `${line}\n`).join(''), stderr: `fatal: ambiguous argument '${word}': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\n` }
+
+        lines.push(symbolic ? (word === 'HEAD' ? (branch === '' ? 'HEAD' : `refs/heads/${branch}`) : word) : commit)
+      }
+
+      return { code: 0, stdout: lines.map(line => `${line}\n`).join(''), stderr: '' }
+    }
+
     if (verb === 'for-each-ref') {
       const under = rest[rest.length - 1] ?? ''
 
@@ -351,7 +623,15 @@ export function fakeGit(fake: FakeSys): FakeGit {
       return { code: 0, stdout: files().includes(prefix === '' ? file : `${prefix}/${file}`) ? `${file}\0` : '', stderr: '' }
     }
 
-    if (verb === 'status') return { code: 0, stdout: [...(key(name) === key(repo.top) ? repo.changed : []), ...othersOf(repo, name).map(entry => `?? ${entry}`)].map(entry => `${entry}\0`).join(''), stderr: '' }
+    if (verb === 'status') {
+      const branch = repo.trees.get(name) ?? ''
+      const head = repo.empty ? `## No commits yet on ${branch}` : branch === '' ? '## HEAD (no branch)' : `## ${branch}`
+
+      return { code: 0, stdout: [...(rest.includes('--branch') ? [head] : []), ...(key(name) === key(repo.top) ? repo.changed : []), ...othersOf(repo, name).map(entry => `?? ${entry}`)].map(entry => `${entry}\0`).join(''), stderr: '' }
+    }
+
+    // The short name of the newest commit; a repo without one has no log.
+    if (verb === 'log' && rest.includes('-1') && rest.includes('--format=%h')) return repo.empty ? fatal(`your current branch '${repo.trees.get(name) ?? ''}' does not have any commits yet`) : { code: 0, stdout: `${HEAD.slice(0, 7)}\n`, stderr: '' }
 
     return { code: 129, stdout: '', stderr: `fake git: no answer recorded for: ${words.join(' ')}\n` }
   }
@@ -388,6 +668,16 @@ export function fakeGit(fake: FakeSys): FakeGit {
         locked: new Set(),
         moved: new Map(),
         held: new Map(),
+        dirs: new Map(),
+        remotes: new Map(),
+        upstreams: new Map(),
+        config: new Map(),
+        scoped: [],
+        refs: new Map(),
+        tips: new Map(),
+        behind: new Map(),
+        core: new Map(),
+        started: [],
       }
 
       repos.push(repo)
@@ -399,6 +689,8 @@ export function fakeGit(fake: FakeSys): FakeGit {
       const repo = repos.find(one => key(one.top) === key(top))
 
       if (repo === undefined) throw new Error(`fake git: no repo at ${top}`)
+
+      if (!repo.dirs.has(norm(folder))) repo.dirs.set(norm(folder), dirFor(repo, folder))
 
       repo.trees.set(norm(folder), branch)
 
@@ -463,11 +755,20 @@ export function fakeGit(fake: FakeSys): FakeGit {
       // `git [-C <folder>] [-c <setting>] [--literal-pathspecs] [--no-optional-locks] <verb> …`
       let dir = ''
       let at = 0
+      // The settings of this one command, by their key in lower case; of two words for one key the last counts.
+      const settings = new Map<string, string>()
 
       for (; at < args.length; at++) {
-        if (args[at] === '-C') dir = args[++at] ?? ''
-        else if (args[at] === '-c') at++
-        else if (args[at] !== '--literal-pathspecs' && args[at] !== '--no-optional-locks') break
+        if (args[at] === '-C') {
+          dir = args[++at] ?? ''
+        } else if (args[at] === '-c') {
+          const word = args[++at] ?? ''
+          const cut = word.indexOf('=')
+
+          settings.set((cut < 0 ? word : word.slice(0, cut)).toLowerCase(), cut < 0 ? 'true' : word.slice(cut + 1))
+        } else if (args[at] !== '--literal-pathspecs' && args[at] !== '--no-optional-locks') {
+          break
+        }
       }
 
       const words = args.slice(at)
@@ -480,7 +781,7 @@ export function fakeGit(fake: FakeSys): FakeGit {
       if (planned >= 0) return note(argv, scripted.splice(planned, 1)[0]?.answer ?? OK)
       if (said === '--version') return note(argv, { code: 0, stdout: 'git version 2.50.1 (Apple Git-155)\n', stderr: '' })
 
-      return note(argv, git(norm(dir), words))
+      return note(argv, git(norm(dir), words, settings))
     },
 
     ran,

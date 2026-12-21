@@ -5,8 +5,10 @@
 // The engine runs git with the repo's hooks off, so no hook of the boss's repo runs for a command of the office.
 // Nothing here is fast enough to stand under the office's mutex: the callers run it outside (docs/HOST.md).
 
-import { branchPrefix, changedCount, copied, copyArgv, gitError, homeBranch, parseBranches, parseLocate, parseTrees, parseUntracked, sourceOf, standing } from '../core/copies'
+import { branchPrefix, changedCount, copied, copyArgv, gitError, homeBranch, parseBranches, parseLocate, parseStatus, parseTrees, parseUntracked, sourceOf, standing } from '../core/copies'
 import type { Tree } from '../core/copies'
+import { gitDirOf, parseHead } from '../core/head'
+import type { Head } from '../core/head'
 import { join, key } from '../core/paths'
 import type { Sys } from '../core/types'
 import { statusCount } from '../core/window'
@@ -104,6 +106,140 @@ export async function wordsOf(sys: Sys, folder: string): Promise<{ branch: strin
   const branch = await git(sys, folder, ['symbolic-ref', '-q', '--short', 'HEAD'], 5000)
 
   return { branch: branch.code === 0 ? branch.stdout.trim() : '', commit: commit.code === 0 ? commit.stdout.trim() : '', files: statusCount(status.stdout) }
+}
+
+/**
+ * Git's words about the folder a member works in, asked where a run of it was settled (G6): the branch (`''` on
+ * none), the short commit (`''` in a repo without one), how many entries `git status --porcelain` lists and the
+ * first three of their names. Undefined when git does not answer for the folder: nothing is said then.
+ *
+ * Two short commands, 5 s each at most. Without the optional locks: a plain `git status` refreshes the index and
+ * writes it back, and the folder may be the boss's own working tree, or hold something the member left running.
+ */
+export async function stateOf(sys: Sys, folder: string): Promise<{ branch: string; commit: string; files: number; names: string[] } | undefined> {
+  const status = await git(sys, folder, ['--no-optional-locks', 'status', '--porcelain', '-z', '--branch'], 5000)
+
+  if (status.code !== 0) return undefined
+
+  const commit = await git(sys, folder, ['log', '-1', '--format=%h'], 5000)
+
+  return { ...parseStatus(status.stdout), commit: commit.code === 0 ? commit.stdout.trim() : '' }
+}
+
+/** How long a folder that git was asked about is left alone before git is asked about it again. */
+const HEAD_ASK_MS = 60_000
+
+/**
+ * The branch each folder stands on now (G11), for a caller that looks every few seconds: the office's cycle, a
+ * member's own window. What it has learnt is kept in memory, for as long as the caller lives.
+ *
+ * The rule for the cost: a look starts no process. The branch is read from the file `HEAD` of the working tree's git
+ * folder, one small file for each folder and look. Where that git folder lies is asked from git once for each folder
+ * (`rev-parse --absolute-git-dir`, 5 s at most) and kept. It is asked again only after the file could not be read
+ * at some look, and never within a minute of the last question about the same folder: so a folder that git does not
+ * know (no repository, no git on the machine) costs one process a minute at most, however often it is looked at.
+ *
+ * A file that could not be read puts the place in doubt until git has named it again, also when the file can be read
+ * again at the next look. Until then the file is shown as it reads; the one question follows when the minute allows.
+ * The reason: a git folder that went away may come back as another working tree's (`only` says how git hands the
+ * names out), and from then on its file can be read at every look and holds somebody else's branch.
+ *
+ * `peek`: the file alone, never a process; null when nothing is known. `due`: git would be asked about the folder
+ * now. `find`: asks git. `look`: `peek`, and when the folder is due, `find` and `peek` again. None of them rejects,
+ * and none writes anything. `dir`: the git folder that is kept for a folder, for whoever reads more of its files
+ * (src/io/refs.ts); it is in doubt exactly when the place itself is.
+ *
+ * `only`: the folders the caller looks at from now on, named at each look: its team's. What was learnt of any other
+ * folder is forgotten, and nothing is learnt of one until it is named again. Without it a folder that left the team
+ * and came back (crew.json is the boss's to edit by hand; the office itself gives a member's name, and so its copy's
+ * place, to one member only) would be read by what was known of it before, and that can be another seat's file: git
+ * names the git folder of a member's copy `repo`, `repo1`, `repo2` (every copy's path ends in `repo`) and hands a
+ * name that was freed to the next copy it makes, so two copies that were removed and made again in the other order
+ * have swapped their git folders. Such a file can be read at every look, so nothing would ever ask git again.
+ *
+ * not run: never on a real system. On Windows git answers `C:/…/.git` for a folder the office spells `C:\…`, and a
+ * path may hold a space; both go through as one word and one path, but neither was watched there. Nor was a `HEAD`
+ * read at the moment git replaces it: such a look knows nothing, the next one reads the file again, and git is asked
+ * about the folder once more when the minute allows.
+ */
+export type Heads = {
+  peek: (folder: string) => Promise<Head | null>
+  due: (folder: string, now: number) => boolean
+  find: (folder: string, now: number) => Promise<void>
+  look: (folder: string, now: number) => Promise<Head | null>
+  only: (folders: string[]) => void
+  /** The git folder git last named for a working tree's folder, as it is kept; undefined when none is known. No process, no file. */
+  dir: (folder: string) => string | undefined
+}
+
+export function headsOf(sys: Sys): Heads {
+  // By `key` of the folder. `dir`: the git folder, when git named one. `askedAt`: when git was last asked. `missed`:
+  // the file was not there, or could not be read, at some look since git last answered for the folder.
+  const known = new Map<string, { dir?: string; askedAt: number; missed: boolean }>()
+  // The folders the caller named last (`only`), by `key`; undefined = it never named any, and every folder counts.
+  let named: Set<string> | undefined
+
+  async function peek(folder: string): Promise<Head | null> {
+    const entry = known.get(key(folder))
+
+    if (entry?.dir === undefined) return null
+
+    const text = await sys.read(join(entry.dir, 'HEAD')).catch(() => undefined)
+
+    if (text === undefined) entry.missed = true
+
+    return parseHead(text) ?? null
+  }
+
+  function due(folder: string, now: number): boolean {
+    const entry = known.get(key(folder))
+
+    if (entry === undefined) return true
+
+    // A clock that was set back does not hold the question off for good.
+    return (entry.dir === undefined || entry.missed) && (now - entry.askedAt >= HEAD_ASK_MS || now < entry.askedAt)
+  }
+
+  async function find(folder: string, now: number): Promise<void> {
+    // A folder that left the team while a reading was under way: nothing is asked, and nothing is kept of it.
+    if (named !== undefined && !named.has(key(folder))) return
+
+    // Noted before git answers: a second look that comes meanwhile does not ask too.
+    const entry = known.get(key(folder)) ?? { askedAt: now, missed: false }
+
+    entry.askedAt = now
+    known.set(key(folder), entry)
+
+    const out = await git(sys, folder, ['rev-parse', '--absolute-git-dir'], 5000).catch(() => undefined)
+    // Git did not run (it is not there, or it was ended at its time limit): what was known of the folder stays, a
+    // doubt about it too.
+    if (out === undefined || out.code === -1) return
+
+    const dir = out.code === 0 ? gitDirOf(out.stdout) : undefined
+
+    entry.missed = false
+
+    if (dir === undefined) delete entry.dir
+    else entry.dir = dir
+  }
+
+  async function look(folder: string, now: number): Promise<Head | null> {
+    const head = await peek(folder)
+
+    if (!due(folder, now)) return head
+
+    await find(folder, now)
+
+    return peek(folder)
+  }
+
+  function only(folders: string[]): void {
+    named = new Set(folders.map(key))
+
+    for (const folder of [...known.keys()]) if (!named.has(folder)) known.delete(folder)
+  }
+
+  return { peek, due, find, look, only, dir: folder => known.get(key(folder))?.dir }
 }
 
 /**

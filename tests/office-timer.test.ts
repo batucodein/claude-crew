@@ -53,6 +53,7 @@ describe('how long a cold start holds the others when the first run gets no answ
       classify: fake.classify,
       log: fake.log,
       home: fake.home,
+      sshEnv: fake.sshEnv,
       sleep: ms =>
         new Promise<void>(resolve => {
           slept.push(ms)

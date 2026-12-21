@@ -1,13 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer, TurnUsage } from 'claude-code'
 
-import { askFailure, clearAsk, compactAsk, dismissed, ownAsk } from '../src/core/asks'
+import { askFailure, clearAsk, compactAsk, dismissed, ownAsk, syncLabels, syncPicked } from '../src/core/asks'
 import type { Ask } from '../src/core/asks'
 import { DUST, contextPercent } from '../src/core/books'
 import { limitOf } from '../src/core/config'
-import { LIMIT_CUT, MANAGER_TOOLS, MEMBER_TOOLS, NESTED_SESSION, managerRules } from '../src/core/frames'
+import { CLOSING_WORD, LIMIT_CUT, MANAGER_TOOLS, MEMBER_TOOLS, NESTED_SESSION, managerRules } from '../src/core/frames'
 import type { ToolSpec } from '../src/core/frames'
 import { changesFiles, guardTool } from '../src/core/guard'
+import { HOOKS_CLOSED, ownTool, whenBroken } from '../src/core/hooks'
 import { basename, dirname, key } from '../src/core/paths'
 import { oneLine, uuid, words } from '../src/core/text'
 import { MANAGER, PLUGIN } from '../src/core/types'
@@ -17,7 +18,9 @@ import { TERMINAL_MS, WINDOW_BEAT_MS, terminalStarted } from '../src/core/window
 import { createOffice } from '../src/host/host'
 import type { Office } from '../src/host/host'
 import { defaultOffice, initOffice, knownCrews, officeLauncher, openOffice } from '../src/host/setup'
-import { held, lookupSeat, officePaths } from '../src/io/office'
+import { createHooks } from '../src/io/hooks'
+import type { Hooks } from '../src/io/hooks'
+import { appendHookLine, held, lookupSeat, officePaths } from '../src/io/office'
 import { realPaths } from '../src/io/real'
 import { sysOf, takeSeatEnv } from '../src/io/sys'
 import { createMember } from '../src/member/member'
@@ -35,8 +38,8 @@ const PANE = 'crew'
 const TOOL = `mcp__${PLUGIN}__`
 
 // What the pane draws. The office replaces `view` whenever something changes; `pane` is where the boss is in it.
-const viewAtom = atom({ plugin: 'crew', key: 'view' } as const, null as View | null, { shape: 'view-6' })
-const paneAtom = atom({ plugin: 'crew', key: 'pane' } as const, { tab: 'team', seat: '', work: '' } as PaneUi, { shape: 'pane-3' })
+const viewAtom = atom({ plugin: 'crew', key: 'view' } as const, null as View | null, { shape: 'view-12' })
+const paneAtom = atom({ plugin: 'crew', key: 'pane' } as const, { tab: 'team', seat: '', work: '', instruction: 0, hook: 0 } as PaneUi, { shape: 'pane-5' })
 // What tells this process's office from any other on the same folder (PROTOCOL 1 One office). Kept in the session's
 // state: a hot reload finds it again, another process that opened the same conversation has its own.
 const nonceAtom = atom({ plugin: 'crew', key: 'nonce' } as const, '', { shape: 'nonce-1' })
@@ -92,7 +95,7 @@ function specOf(tools: readonly ToolSpec[], name: string): { description: string
   return { description: spec?.description ?? name, inputSchema: spec?.inputSchema ?? { type: 'object', properties: {} } }
 }
 
-const HELP = 'init <product> [folder] · open <product|folder> · hire <path> [name] · hire --custom <name> <job> · fire · bring · set · pause · resume · run · stop · talk · compact · clear · budget · close · limit · spend · status'
+const HELP = 'init <product> [folder] · open <product|folder> · hire <path> [name] · hire --custom <name> <job> · fire · bring · set · fetch [on|off] · sync <name> [later|done|off] · pause · resume · run · stop · talk · compact · clear · budget · close · limit · spend · instruct · instructions · uninstruct · hook · hooks · unhook · status'
 
 const CLOSED = 'The crew guard could not check this call; nothing was run.'
 
@@ -102,6 +105,8 @@ type State = {
   sys: Sys | undefined
   office: Office | undefined
   member: MemberSide | undefined
+  /** The boss's hooks for the seat this session holds (G8); undefined in a session that holds none: there no hook runs. */
+  hooks: Hooks | undefined
   /** A member run the office started (not a member session the boss opened by hand). */
   hosted: boolean
   cwd: string
@@ -328,13 +333,13 @@ async function compactAsked($: EngineInterface, st: State): Promise<string> {
 }
 
 /**
- * The pane asks before it compacts or clears a seat (design E10, E12): true only for the positive label. `Cancel`,
- * any other answer and a dialog he closed are a cancel; a question that could not be put to him is said in a toast
- * (`undone`: what was not done, as `orders: not compacted`). Never rejects.
+ * A question of the pane, put to the boss in the engine's dialog with `labels` as its answers (two to four): what he
+ * answered, a label or a text of his own, or undefined for a dialog he closed. A question that could not be put to
+ * him is said in a toast (`undone`: what was not done, as `orders: not compacted`) and is undefined too. Never rejects.
  */
-async function confirmed($: EngineInterface, ask: Ask, undone: string): Promise<boolean> {
+async function asked($: EngineInterface, question: string, labels: string[], undone: string): Promise<string | undefined> {
   try {
-    return (await $.ui.ask(ask.question, [ask.yes, ask.no])) === ask.yes
+    return await $.ui.ask(question, labels)
   } catch (error) {
     try {
       if (!dismissed(error)) $.ui.toast(`${undone}: ${askFailure(error)}`)
@@ -342,8 +347,17 @@ async function confirmed($: EngineInterface, ask: Ask, undone: string): Promise<
       // A screen that is gone: nothing is left to say it on.
     }
 
-    return false
+    return undefined
   }
+}
+
+/**
+ * The pane asks before it compacts or clears a seat (design E10, E12): true only for the positive label. `Cancel`,
+ * any other answer and a dialog he closed are a cancel; a question that could not be put to him is said in a toast
+ * (`undone`). Never rejects.
+ */
+async function confirmed($: EngineInterface, ask: Ask, undone: string): Promise<boolean> {
+  return (await asked($, ask.question, [ask.yes, ask.no], undone)) === ask.yes
 }
 
 /**
@@ -456,12 +470,13 @@ async function look($: EngineInterface, st: State, win: Window): Promise<void> {
 
   try {
     const figure = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0)
-    // Its own row shows the conversation as it is now; the books hold what the office booked last.
-    const own = await $.session.usage().then(
+    // Its own row shows the conversation as it is now, and is warm while a turn of it runs (`base` is set for as
+    // long as one does); the books hold what the office booked last.
+    const size = await $.session.usage().then(
       ({ context }) => ({ tokens: figure(context.tokens), window: figure(context.window) }),
-      () => undefined,
+      () => ({ tokens: 0, window: 0 }),
     )
-    const seen = await win.side.view(own)
+    const seen = await win.side.view({ ...size, busy: win.base !== undefined })
 
     if (seen === undefined || st.window !== win) return
 
@@ -747,6 +762,9 @@ async function becomeManager($: EngineInterface, st: State, officeDir: string): 
   st.member = undefined
   st.hosted = false
   st.role = 'manager'
+  // The boss's hooks for the manager's seat (G8). His own terminal: a line is a transcript line, and a copy of the
+  // harness that cannot be read leaves the last list in force.
+  st.hooks = createHooks({ sys: st.sys, office: officeDir, seat: MANAGER, closed: false, line: line => $.ui.log(line.line) })
 
   // Literal names, so `claude plugin validate` can see that the hooks below answer this plugin's own tools.
   await $.tool.register({ name: 'send', ...specOf(MANAGER_TOOLS, 'send'), isDeferred: false })
@@ -780,9 +798,14 @@ async function becomeMember($: EngineInterface, st: State, officeDir: string, se
   // The seat has to be this session's in crew.json: an environment variable or a store row alone proves nothing.
   if (!(await side.start())) return
 
+  const sys = st.sys
+
   st.member = side
   st.hosted = isHosted
   st.role = 'member'
+  // The boss's hooks for this seat (G8). A run the office started has no screen: its lines go to the seat's file,
+  // which the office reads. A session a person sits at (the member's own window) gets a transcript line.
+  st.hooks = createHooks({ sys, office: officeDir, seat, closed: true, line: line => (isHosted ? appendHookLine(sys, officeDir, seat, line) : $.ui.log(line.line)) })
 
   await $.tool.register({ name: 'send', ...specOf(MEMBER_TOOLS, 'send'), isDeferred: false })
   await $.tool.register({ name: 'card', ...specOf(MEMBER_TOOLS, 'card'), isDeferred: false })
@@ -941,6 +964,7 @@ function leave(st: State): void {
   st.office?.stop()
   st.office = undefined
   st.member = undefined
+  st.hooks = undefined
   st.hosted = false
   st.role = 'inert'
   st.mail = []
@@ -1042,7 +1066,7 @@ function strayOf(st: State, run: string | undefined): boolean {
 }
 
 export const register: Register = on => {
-  const st: State = { role: 'inert', sys: undefined, office: undefined, member: undefined, hosted: false, cwd: '', mail: [], drawing: false, drawAgain: false, drawn: '', status: undefined, decidedFor: '', cleared: false, alone: false, worked: false, typed: [], stored: [], meter: undefined, cut: false, costless: false, interactive: false, window: undefined, closing: undefined }
+  const st: State = { role: 'inert', sys: undefined, office: undefined, member: undefined, hooks: undefined, hosted: false, cwd: '', mail: [], drawing: false, drawAgain: false, drawn: '', status: undefined, decidedFor: '', cleared: false, alone: false, worked: false, typed: [], stored: [], meter: undefined, cut: false, costless: false, interactive: false, window: undefined, closing: undefined }
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
@@ -1131,6 +1155,10 @@ export const register: Register = on => {
   // Guards (PROTOCOL 9): they only ever tighten
   // -------------------------------------------------------------------------------------------------------------
 
+  // The order (G8): Crew's own guard, then the boss's hooks by id (the first refusal ends it), then the engine and
+  // whatever hooks the repository itself carries for Claude Code (they sit beneath every plugin's `tool.call` hook).
+  // A subagent's tool calls pass here too (`e.agentId`), so the boss's hooks hold for them as the guard does.
+  // not run: no real subagent's call was ever seen to pass a hook of the boss's.
   on('tool.call', async ($, e, next) => {
     const tool = String(e.tool)
 
@@ -1140,15 +1168,29 @@ export const register: Register = on => {
 
     st.worked = true
 
-    if (st.role === 'inert' || tool.startsWith(TOOL)) return next(e)
+    // A session without a seat is not guarded and runs no hook; Crew's own tools are never hooked. Crew's own are
+    // the tools it registers, by their whole names: a tool of another server that is also called `crew` passes
+    // Crew's guard as it always did, and the boss's hooks hold for it.
+    if (st.role === 'inert' || ownTool(tool)) return next(e)
 
+    const input = argsOf(e)
+    const hooks = st.hooks
     let deny: string | undefined
+    let at: string | undefined
+
+    // Before anything is judged, the session knows which tools the boss has a guard on as his list is now (one
+    // listing of a small folder, and a read only when the office's copy changed).
+    await hooks?.look()
 
     try {
-      const input = argsOf(e)
-      const at = await $.session.cwd()
+      at = await $.session.cwd()
 
-      if (st.member !== undefined) {
+      // A tool that is named like Crew's own and is none of them: Crew's guard has no rule for it, and never had.
+      const named = tool.startsWith(TOOL)
+
+      if (named) {
+        deny = undefined
+      } else if (st.member !== undefined) {
         deny = await st.member.guard(tool, input, at)
 
         // A member's own window: what the turn did decides whether its line says `changed`, an agent's calls too.
@@ -1162,13 +1204,42 @@ export const register: Register = on => {
         deny = guardTool(e.agentId === undefined ? ctx : { ...ctx, mailTurn: false }, tool, input, (await realPaths(st.sys, tool, input, at)).real)
       }
     } catch (error) {
-      // A member runs unattended and fails closed; the manager's session is the boss's own and fails open.
-      if (st.role === 'member') deny = CLOSED
+      // A member runs unattended and fails closed; the manager's session is the boss's own and fails open. But
+      // whether a call is refused when its guard breaks is decided by the kind of a hook, never by the seat (G8): a
+      // tool the boss has put a guard on is refused in the manager's terminal too.
+      if (st.role === 'member' || hooks?.guarded(tool) === true) deny = CLOSED
       else st.sys?.log(`guard failed open on ${tool}: ${String(error)}`)
     }
 
-    return deny === undefined ? next(e) : { deny }
-  }).catch(($, e, next) => (next.called || st.role !== 'member' ? next(e) : { deny: CLOSED }))
+    if (deny !== undefined) return { deny }
+
+    if (hooks === undefined) return next(e)
+
+    // The working folder is the session's as it is now; where the engine could not name it, the one it started in.
+    const call = { tool, input, cwd: at ?? st.cwd }
+    const asked = await hooks.before(call, true)
+
+    if (asked.deny !== undefined) return { deny: asked.deny }
+
+    const ran = await next(e)
+
+    // A call that was refused beneath (a permission, a hook of the repository's) did not run: nothing comes after it.
+    if (ran.deny !== undefined) return ran
+
+    const notes = [...asked.notes, ...(await hooks.after(call, ran.isError === true))]
+
+    // With no note the engine gets back the very object it gave. A helper never changes or withholds a result: its
+    // note is context after it, which the model reads and the person does not see.
+    // not run: no real model ever read such a note.
+    return notes.length === 0 ? ran : { ...ran, context: [...(ran.context ?? []), ...notes] }
+    // What escapes all of the above: after the tool ran its result stands; before it, a member is refused, and so is
+    // any seat for a tool the boss has put a guard on (by the list the session last read, which asks nothing of the
+    // machine).
+  }).catch(($, e, next) => {
+    const what = whenBroken(next.called, st.role === 'member', st.hooks?.guarded(String(e.tool)) === true)
+
+    return what === 'on' ? next(e) : { deny: what === 'guard' ? CLOSED : HOOKS_CLOSED }
+  })
 
   // Members take mail from the office only: a native peer message is not read, in a run the office started and in
   // the member's own window alike.
@@ -1228,6 +1299,35 @@ export const register: Register = on => {
 
     // A member's session the boss opened by hand must not run beside a run the office started (one writer per session).
     if (st.member !== undefined && !st.hosted && (await st.member.busyElsewhere())) return { drop: 'This seat is running in the office; wait until it is idle.' }
+
+    // G7. A member's own window: no office stands between the boss and his prompt, so the session itself puts his
+    // instructions for the seat beside it, when this conversation has not read them as they are now. Never in a run
+    // the office started (the office heads the mail with them), and only where the turn's line can say so.
+    //
+    // not run: an instruction as context beside a prompt in a member's own window was never tried in a real session
+    // (how the model reads a block that stands beside the boss's prompt there, and that it arrives once).
+    //
+    // G9, G10. The same carrier for what a new conversation is given when its first prompt is typed here and no mail
+    // came first: the seat's service document and what the conversation before it left, as one block behind the
+    // instructions' own. A prompt that carries neither passes as typed.
+    //
+    // not run: the service document as context beside a prompt in a member's own window was never tried either.
+    if (st.office === undefined && st.window !== undefined && !st.hosted) {
+      const due = await st.window.side.instructed()
+      const first = await st.window.side.arriving()
+
+      if (due === undefined && first === undefined) return next(e)
+
+      const blocks = [...(due === undefined ? [] : [due.text]), ...(first === undefined || first.text === '' ? [] : [first.text])]
+      const entered = await next(blocks.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...blocks] })
+
+      if (!('drop' in entered && entered.drop !== undefined)) {
+        due?.entered()
+        first?.entered()
+      }
+
+      return entered
+    }
 
     if (st.office === undefined) return next(e)
 
@@ -1355,10 +1455,10 @@ export const register: Register = on => {
     const closing = e.agentId === undefined && st.hosted && st.member !== undefined
 
     if (closing && st.member?.ending() === true && st.alone) {
-      yield { kind: 'text', index: 0, text: 'done' }
+      yield { kind: 'text', index: 0, text: CLOSING_WORD }
       yield { kind: 'stop', stopReason: 'end_turn', usage: null }
 
-      return { turnId: e.turnId, index: e.index, answer: 'done', toolUses: [], stopReason: 'end_turn', usage: null }
+      return { turnId: e.turnId, index: e.index, answer: CLOSING_WORD, toolUses: [], stopReason: 'end_turn', usage: null }
     }
 
     if (await spentOut($, st)) {
@@ -1557,6 +1657,16 @@ export const register: Register = on => {
       case 'set':
         return say(await st.office.set(name, rest.slice(1)))
 
+      // Step 7: a round of fetches now, or the switch of the office's own fetches.
+      case 'fetch':
+        return say(await st.office.fetch(name))
+
+      // Step 7, part B: a sync of a member's core. `/crew sync <name>` orders one now, `later` with the member's next
+      // mail, `off` takes an order back, `done` marks the core as checked on his word. Typing it is the yes: nothing
+      // is asked, as the pane's button asks. Every other form answers the usage line, which is the office's to say.
+      case 'sync':
+        return say(await st.office.coreSync(name, rest.slice(1)))
+
       case 'pause':
         return say(await st.office.pause(name, true))
 
@@ -1591,6 +1701,27 @@ export const register: Register = on => {
       case 'spend':
         return say(await st.office.spend(rest[0]))
 
+      // G7. Whom is the first word after `instruct`, whatever it reads: a seat may be named like a word of another
+      // command, so nothing after `instruct` is a command of its own. The text is the rest of the line as typed.
+      case 'instruct':
+        return say(await st.office.instruct(name, after(e.args, 2)))
+
+      case 'instructions':
+        return say(await st.office.instructions())
+
+      case 'uninstruct':
+        return say(await st.office.uninstruct(name))
+
+      // G8. Everything after `hook` is the office's to read, as typed: the command keeps its quotes and its spaces.
+      case 'hook':
+        return say(await st.office.hook(after(e.args, 1)))
+
+      case 'hooks':
+        return say(await st.office.hooks())
+
+      case 'unhook':
+        return say(await st.office.unhook(name))
+
       default:
         return say(HELP)
     }
@@ -1604,10 +1735,27 @@ export const register: Register = on => {
     const view = await read($, viewAtom)
     const ui = await read($, paneAtom)
     const tell = (line: Promise<string>): void => void line.then(text => $.ui.toast(text)).catch(() => undefined)
+    // An answer about a sync: a toast, and a transcript line too where it names a command he can type (a refusal
+    // with its step, as `… · /crew sync payments later rides its next mail`): a toast clips and leaves.
+    const answered = (line: Promise<string>): void =>
+      void line
+        .then(text => {
+          $.ui.toast(text)
+
+          if (text.includes('/crew ')) $.ui.log(text)
+        })
+        .catch(() => undefined)
     const act: PaneActions = {
       tab: tab => void update($, paneAtom, was => ({ ...was, tab })),
       pick: seat => void update($, paneAtom, was => ({ ...was, seat: was.seat === seat ? '' : seat })),
       pickWork: work => void update($, paneAtom, was => ({ ...was, work: was.work === work ? '' : work })),
+      // One row of the harness tab is open at a time, an instruction's or a hook's.
+      pickInstruction: id => void update($, paneAtom, was => ({ ...was, instruction: was.instruction === id ? 0 : id, hook: 0 })),
+      // What `/crew uninstruct <id>` does (G7).
+      drop: id => st.office !== undefined && tell(st.office.uninstruct(String(id))),
+      pickHook: id => void update($, paneAtom, was => ({ ...was, hook: was.hook === id ? 0 : id, instruction: 0 })),
+      // What `/crew unhook <id>` does (G8).
+      dropHook: id => st.office !== undefined && tell(st.office.unhook(String(id))),
       set: (seat, key, value) => st.office !== undefined && tell(st.office.set(seat, [`${key}=${value}`])),
       run: seat => st.office !== undefined && tell(st.office.run(seat)),
       pause: (seat, held) => st.office !== undefined && tell(st.office.pause(seat, held)),
@@ -1636,6 +1784,23 @@ export const register: Register = on => {
         void confirmed($, clearAsk(seat), `${seat}: not cleared`).then(yes => {
           if (yes && st.office !== undefined) tell(st.office.clear(seat))
         }),
+      // The button `sync` asks once (PROTOCOL 10 A sync of a member's core): the question and its answers are those of
+      // the row he pressed in, as the pane drew it. `now` starts a run of the seat and is offered only where one can
+      // start; `with its next mail` starts nothing; `no`, a text of his own and a closed dialog order nothing. What
+      // the office answers is decided when it is called, by the state of that moment.
+      sync: seat => {
+        const ask = view?.rows.find(row => row.name === seat)?.core?.ask ?? null
+
+        if (st.office === undefined || ask === null) return
+
+        void asked($, ask.question, syncLabels(ask), `${seat}: not synced`).then(answer => {
+          const how = answer === undefined ? undefined : syncPicked(ask, answer)
+
+          if (how !== undefined && st.office !== undefined) answered(st.office.coreSync(seat, how === 'now' ? [] : ['later']))
+        })
+      },
+      // What `/crew sync <name> off` does. It asks nothing.
+      noSync: seat => st.office !== undefined && answered(st.office.coreSync(seat, ['off'])),
       hire: path => st.office !== undefined && tell(st.office.hire({ path, cwd: st.cwd })),
       budget: (work, extra) => st.office !== undefined && tell(st.office.budget(work, extra)),
       close: work => st.office !== undefined && tell(st.office.close(work)),

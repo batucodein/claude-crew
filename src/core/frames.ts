@@ -32,6 +32,33 @@ export type FrameCtx = {
    * had read and not answered.
    */
   lost?: { orders: Envelope[] }
+  /**
+   * What heads the frame, before everything else (G7): the boss's instructions for the seat as it is to read them now,
+   * or the line that says he took them back (src/core/harness.ts `harnessDelivery`). Absent or '': the frame begins as
+   * it always did. A member's mail, and a hand-over of team mail to the manager.
+   */
+  harness?: string
+  /**
+   * The first mail of a member's new conversation (G10): what the conversation before it left, as the block to read
+   * (src/core/arrival.ts `leftText`). Absent or '': no such block.
+   */
+  left?: string
+  /**
+   * The first mail of a member's new conversation (G9): its service document as the section to read (`docSection`
+   * in src/core/arrival.ts). The head of the frame then no longer says "re-read". Absent or '': the document is not
+   * handed over, and the frame says what it always said.
+   */
+  doc?: string
+  /**
+   * A sync of the member's core rides this mail (step 7, part B): the office's own part that asks for it, every line
+   * at column zero (`syncMailText` in src/core/coresync.ts). It stands in front of the messages. Absent or '': none.
+   */
+  sync?: string
+  /**
+   * One line of the office that follows a message, by the message's id: for an order whose branch is still to be
+   * made, the commit to make it from (`branchLine` in src/core/coresync.ts). Absent: no message is followed by one.
+   */
+  after?: Record<string, string>
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -54,8 +81,40 @@ export const LIMIT_CUT = `${OFFICE_LINE}The office stopped this turn here: this 
  */
 export const NESTED_SESSION = `${OFFICE_LINE}This session was started from inside a member's run. Starting sessions is the office's job.`
 
+/**
+ * What the mod answers a hosted run's last step with, in place of the model: the run has sent its last report, and
+ * the receipt of that report told the model to end with this word (`receipt`).
+ */
+export const CLOSING_WORD = 'done'
+
+/**
+ * A turn's final text that is the mod's own and says nothing of the work: the closing word (also as a model writes it
+ * when it follows the receipt: `Done.`), the line of a turn cut at the spend limit, the line of a nested session.
+ */
+export function ownWords(text: string): boolean {
+  const said = text.trim()
+
+  return said === LIMIT_CUT || said === NESTED_SESSION || said.replace(/[.!]$/, '').toLowerCase() === CLOSING_WORD
+}
+
 /** What the frame of a batch says when the run that last carried it was cut at the limit. */
 const CUT_AGAIN = '(sent again: your last run was stopped at the spend limit; look at what you left uncommitted and go on from there)'
+
+/** What heads the first frame of a conversation that takes the place of one that is gone. */
+const GONE = `${OFFICE_LINE}your earlier conversation is gone`
+
+/**
+ * A member's service document as a part of its own (G9), for a new conversation that is not headed as one whose
+ * earlier conversation is gone: a new hire's first mail, and the context beside the first prompt in a member's own
+ * window. `section`: the document as `docSection` (src/core/arrival.ts) makes it; not ''.
+ *
+ * not run: this head and the one of a conversation that is gone (`renderBatch`) were never read by a real model.
+ * A member's rules tell it to keep its service document current and to read it when its context is new; whether a
+ * model that finds the text in its mail still opens the file was never looked at.
+ */
+export function docPart(section: string): string {
+  return `${OFFICE_LINE}your conversation is new. Your service document:\n${section}`
+}
 
 /** How much of a `done` report the manager's model reads; the rest is in the office's copy. */
 const DONE_CHARS = 600
@@ -167,6 +226,11 @@ function message(env: Envelope, ctx: FrameCtx): string {
     lines.push(`--- card ${one(name)}`, indent(card === undefined ? cardLine(one(name), undefined) : renderCard(card)))
   }
 
+  // The office's own line behind an order, at column zero.
+  const after = ctx.after === undefined ? undefined : own(ctx.after, textOf(env.id))
+
+  if (after !== undefined && after !== '') lines.push(after)
+
   return lines.join('\n')
 }
 
@@ -177,22 +241,45 @@ function message(env: Envelope, ctx: FrameCtx): string {
  */
 export function renderBatch(batch: Envelope[], ctx: FrameCtx): string {
   const parts: string[] = []
+  const handed = ctx.doc ?? ''
+
+  // The order of a frame's parts, first to last. Every part but the mail may be absent.
+  //   1. the boss's instructions for the seat (G7): his own words come first, so that all below is read with them;
+  //   2. what the conversation before this one left (G10): three lines, read before the work they are about;
+  //   3. the head of a new conversation with the seat's service document under it (G9), and behind it the orders
+  //      and asks a conversation that is gone had read;
+  //   4. a sync of the member's core that the boss ordered (step 7, part B), where one rides this mail;
+  //   5. the mail of this run;
+  //   6. the office's notes about work the boss did with a member himself;
+  //   7. the directory.
+  // A frame begins with an office line whichever parts it has: a member reads a prompt that does not as the boss's.
+  if (ctx.harness !== undefined && ctx.harness !== '') parts.push(ctx.harness)
+  if (ctx.left !== undefined && ctx.left !== '') parts.push(ctx.left)
 
   if (ctx.lost !== undefined) {
     // PROTOCOL 6 Failures, `No conversation found`: the new conversation never saw its open orders.
     const ids = new Set(batch.map(env => env.id))
     const orders = ctx.lost.orders.filter(env => !ids.has(env.id))
+    const open = orders.some(env => env.kind === 'order')
     const doc = docOf(findMember(ctx.crew, ctx.seat), ctx.crew)
+    // G9: a document that stands in this mail is not read a second time by tool.
+    const head = handed === '' ? `${GONE}; re-read ${one(doc)}${open ? '. Your open orders:' : ''}` : `${GONE}. Your service document${open ? ' and your open orders' : ''}:\n${handed}`
 
-    parts.push(`${OFFICE_LINE}your earlier conversation is gone; re-read ${one(doc)}${orders.some(env => env.kind === 'order') ? '. Your open orders:' : ''}`, ...orders.map(env => message(env, ctx)))
+    parts.push(head, ...orders.map(env => message(env, ctx)))
+  } else if (handed !== '') {
+    parts.push(docPart(handed))
   }
 
   // The office's notes about work the boss did with a member himself are no messages: outside the count, under a
   // heading of their own.
   const mail = batch.filter(env => env.ride !== true)
   const rides = batch.filter(env => env.ride === true)
+  const sync = ctx.sync ?? ''
 
-  if (mail.length > 0 || rides.length === 0) parts.push(`${OFFICE_LINE}${mail.length} ${mail.length === 1 ? 'message' : 'messages'}${ctx.cut === true ? ` ${CUT_AGAIN}` : ctx.again ? ' (sent again: your last run was cut off)' : ''}`, ...mail.map(env => message(env, ctx)))
+  if (sync !== '') parts.push(sync)
+
+  // A run that was started for a sync alone carries no message, and is not told of none.
+  if (mail.length > 0 || (rides.length === 0 && sync === '')) parts.push(`${OFFICE_LINE}${mail.length} ${mail.length === 1 ? 'message' : 'messages'}${ctx.cut === true ? ` ${CUT_AGAIN}` : ctx.again ? ' (sent again: your last run was cut off)' : ''}`, ...mail.map(env => message(env, ctx)))
   if (rides.length > 0) parts.push(`${OFFICE_LINE}${RIDE_HEADING}`, ...rides.map(env => message(env, ctx)))
 
   if (ctx.directory) parts.push(`${OFFICE_LINE}directory\n${indent(directoryText(ctx.crew, ctx.cards))}`)
@@ -330,9 +417,21 @@ export function syncText(names: string[], cards: Record<string, Card>, office: s
   return [`${what}. ${exists ? 'Update' : 'Create'} ${join(office, 'ARCHITECTURE.md')}.`, ...texts].join('\n')
 }
 
+const COMPACT_HEAD = '/compact At most 150 words. Keep: who you are on the team and what you own; '
+const COMPACT_REST = 'open orders, unanswered asks and what you wait on, with their ids; decisions and contracts still in force; where things are (your service document, key files). Drop: file contents, tool output, finished work.'
+
 /** The input line of a compaction run: what the summary keeps. One line: the command takes the rest of its line. */
-export const COMPACT_PROMPT =
-  '/compact At most 150 words. Keep: who you are on the team and what you own; open orders, unanswered asks and what you wait on, with their ids; decisions and contracts still in force; where things are (your service document, key files). Drop: file contents, tool output, finished work.'
+export const COMPACT_PROMPT = `${COMPACT_HEAD}${COMPACT_REST}`
+
+/**
+ * The input line of a compaction run of a seat. `instructed`: the boss has instructions for it (G7), and the summary
+ * is asked to keep them too. It cannot keep twenty of them word for word in 150 words: the office gives the seat its
+ * list again with its next mail, and this only keeps the seat from working against them until then. A seat with no
+ * instructions gets the same line as ever.
+ */
+export function compactPrompt(instructed: boolean): string {
+  return instructed ? `${COMPACT_HEAD}the boss's instructions for you; ${COMPACT_REST}` : COMPACT_PROMPT
+}
 
 /**
  * The tool's answer for an accepted send: `sent #or7 to payments`, and what to do next where the rules end the turn:

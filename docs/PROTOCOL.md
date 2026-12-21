@@ -1,8 +1,92 @@
-# Crew protocol (builder contract) — v4
+# Crew protocol (builder contract) — v5
 
 The rules every module implements. Shapes: `src/core/types.ts`. Module APIs: `docs/MODULES.md`. v2 folded in the
 adversarial review (71 findings); v3 folds in what the three code reviews and the runs with real sessions showed
-(D40 and later); v4 is the boss's first review.
+(D40 and later); v4 is the boss's first review; v5 is his second one, step by step: first what a seat's next prompt
+will cost, shown before it is paid; then the boss's harness, his instructions first; then what a member's new
+conversation is given; last his hooks, which are commands of his that run around the seats' tool calls.
+
+**What changed in v5**
+- The books keep a stamp for every seat: when its model last answered, on which model, with which settings, and how
+  long its cache entries live (12 The stamp).
+- Every seat reads `warm` or `cold`, on its row, in its open row and in the status text (10, 12 Warm and cold).
+- The row has a bar beside the percentage, and gives its figures up in a new order (10).
+- The open row of a cold seat names the price of its next prompt; the mod has a small table of prices and `crew.json`
+  an optional `prices` map (2, 12 The price of the next prompt).
+- After every run the office records what the seat last did: its task, its last words, and git's words about its
+  folder. The open row shows the record (10, 12 What a seat last did).
+- A run's final text has one reader now: the record, when the run sent no report (7).
+- Never run with a real session, stated where each stands: warm and cold against a real cache, the two colours, the
+  bar's characters on Windows, a price above 200,000 tokens (10, 12).
+- Every seat's row and open row show the branch its folder stands on now, read at every look from one small file and
+  with no process (10 The branch a seat stands on). The stored view has a new shape.
+- The branch left the one-line row: every seat has a second line under its row, with the branch and how far it is
+  behind what the member's work is cut from. A row has six figures again (10 Pane, How far a seat is behind).
+- The office fetches by itself: each member's base, at its start and every 10 minutes, with one command that asks
+  nobody and switches off the hooks and the settings through which the repository's config could start a program,
+  and with no fetch at all where such a setting cannot be switched off; `/crew fetch`, `/crew fetch off`, `/crew
+  fetch on` (10 The fetch).
+- A file of the office's own, `<office>/.crew/sync.json`, holds the switch, each base's last fetch and each seat's
+  number; a session that only looks draws it and starts no process (2, 10 The stored file).
+- `/crew set <name> base=<branch>` changes a member's base; the books keep the base of a seat's last run
+  (`launchBase`), and a seat whose base is another one reads `cold` (10 The command for the base, 12).
+- A rule of the guard for every member, whatever its `push` says: the git settings a fetch runs by are the boss's
+  (9).
+- The stored view is tagged `view-12`: a row has the keys `behind`, `core` and `coreBase` (10).
+- A member's core, which is its service document, is held against what its work is cut from: the office keeps
+  marks for each member, counts the commits nobody has held against the document, and shows a sign in the second
+  line and a line `core` in the open row (10 A sync of a member's core).
+- The boss can order a sync of a member's core, with a button that asks once or with `/crew sync <name>`: now (the
+  one case in which the office starts a run with no mail) or with the member's next mail. The member merges the
+  target's commit into its own branch and corrects its document; git says whether it is done. `/crew sync <name>
+  done` and `/crew sync <name> off` (10).
+- An order whose branch is still to be made is followed by one line of the office that names the commit to make
+  it from, where the boss's local base is behind what it follows. The office never moves his branch; the open row
+  says how far his own folder is behind (the line `base`) (7, 10).
+- The books keep the marks and the record of an open sync for each member (`coreMarks`, `coreSync`);
+  `.crew/sync.json` holds a copy of the marks and what the last look at each core found (2, 10).
+- Never run with a real session or a real git through Crew: all of a sync (10).
+- The boss has a harness file, `<office>/harness.json`, with his instructions for the seats; the office checks it
+  and keeps a copy, `<office>/.crew/harness.json`, that every session goes by (2, 15). The file has a second key,
+  `hooks` (16).
+- Three commands, `instruct`, `instructions` and `uninstruct`, and a fourth tab of the pane, `harness` (10, 15).
+- A frame can be headed with the boss's instructions for its seat; the manager and a member in its own window get
+  them as context beside the boss's prompt (7, 15). They are never a section of a system prompt.
+- The books remember, by conversation, which list a seat has read: `harnessSeen` and, for the manager's seat,
+  `harnessBefore`; a window's line can carry `harness` (15).
+- The manager's model may neither change nor read the two harness files (9).
+- With no `harness.json` in the office every prompt, frame, answer and tool list is byte for byte what it was (15).
+- Never run with a real session: all of section 15. Its last paragraph lists what that leaves unknown.
+- The first prompt of a member's new conversation (after a clear, a `/clear` typed in its window, a lost
+  transcript; a new hire's first) carries two more parts: what the conversation before it left, from the seat's
+  record, and the text of the member's service document (7 What a new conversation is given). The office writes
+  both; no model is asked.
+- Where the document is handed over, the head of the frame no longer says `re-read <document>` (7).
+- The order of a frame's parts is stated (7).
+- The books mark a member's conversation that is new and has not read its first prompt: `arrival` in the seat's
+  stats, with a copy of the record the conversation before left (7).
+- In a member's own window the member's session puts the same two texts beside the boss's first prompt of a new
+  conversation, and the window's line says so with `arrival` (14).
+- A compaction gives neither part. They are never a section of a system prompt, a tool or a launch flag (7).
+- Never run with a real session: the two parts, in a mail and in a window (7, 14).
+- The boss's hooks (16): the `hooks` of his file are checked like the rest of it and no longer carried unread; an
+  entry that is wrong makes the file invalid. Hooks have ids of their own, from a counter of their own
+  (`nextHook` in the copy).
+- Three commands, `hook`, `hooks` and `unhook`; the `harness` tab lists the hooks under its instructions (10, 16).
+- Every session that holds a seat starts the boss's commands around that seat's tool calls: after Crew's own guard,
+  before the engine. A guard refuses the call when its command says no or fails; a helper never refuses (16).
+- Whether a call is refused when a hook fails is decided by the hook's kind, never by the seat: the manager's guard,
+  which fails open, refuses a tool the boss has put a guard on (9, 16).
+- A member's run writes the lines its hooks left to `<office>/.crew/harness/<seat>.jsonl`; the office tells the boss
+  once for each hook and reason (2, 16). The manager's model may not read that folder (9).
+- A reader of the copy checks its `hooks` itself: a value that is no list of whole hooks is "cannot be read", never
+  "no hooks" (16).
+- The machine interface runs a command with a standard input and says how a command that gave no exit code failed
+  (`Sys.exec`, `docs/MODULES.md`).
+- A hook's command is started in the office's own folder `<office>/.crew`, where no model can write, and never in
+  the session's working folder; where the session works is told on the command's standard input (16).
+- With no hook in force no command is started, and every tool call and result is what it was (16).
+- Never run: all of section 16. No real command was ever started from a real tool call.
 
 **What changed in v4**
 - The boss's direct line is gone: the kinds `say` and `answer`, the `@name` line, `/crew tell` and the boss's outbox
@@ -145,6 +229,7 @@ or whose id is live in another process (section 6).
 ```
 <office>/
   crew.json  crew.bak.json          W: office        roster, settings, policy, work items
+  harness.json                      W: boss, office  his instructions and hooks for the seats; read by the office alone (section 15)
   open-<product>.cmd|.command|.sh   W: office        the launcher: opens the manager's terminal (below)
   ARCHITECTURE.md                   W: manager model
   manager/                          where the manager's terminal starts; its conversation is kept for this folder
@@ -165,6 +250,9 @@ or whose id is live in another process (section 6).
   .crew/nocost/<seat>               W: that member's session      when the engine last gave it no cost (section 12)
   .crew/open/<seat>.cmd|.command|.sh W: office       the script that opens a member's window (section 14)
   .crew/open/window.json            W: office        the settings a fullscreen window is started with
+  .crew/harness.json                W: office        its checked copy of harness.json: what every session reads (sections 15, 16)
+  .crew/harness/<seat>.jsonl        W: that member's session   the lines the boss's hooks left in its runs, the last 50 (section 16)
+  .crew/sync.json                   W: office        the switch of its fetches, each base's last fetch, each seat's number, a copy of the marks of each member's core and what the last look at it found (section 10, The stored file)
 ```
 
 Outbox owners: each member, `manager`, `office`. The last two are written by the manager session's process.
@@ -187,11 +275,17 @@ text differs: at its start, when `crew.json` was read again, and after the manag
 rules of a member's window script (section 14).
 
 The boss may edit `crew.json` by hand: the office reads it again when its size or modification time changed, and
-before every action that writes it (so a command never undoes his edit). Settings and policy are taken from the file.
+before every action that writes it (so a command never undoes his edit). Settings and policy are taken from the file,
+and so is `prices`, a map he alone writes (section 12, The price of the next prompt).
 The team is not: a member or work item the running office knows that is missing from the file, or whose entry there
 is not valid, is kept and written back, and the boss is told once how to let it go ("orders is missing from crew.json,
 or its entry there is not valid: kept. /crew fire orders lets it go."). A save from an older copy, or one typo, must
 not end a run and close its work without a word.
+
+`harness.json` is the boss's to write as well, by hand or through the commands of sections 15 and 16. The office
+reads it by the same sign (size or modification time) and before every command that writes it. Unlike `crew.json` it
+has no `.bak`, and a file that is not valid does not hold the office: the copy under `.crew` stays in force (section
+15). Only an office that was given an instruction, or found the file, has either of the two.
 
 Reader rules (writes are not atomic):
 - JSON file that fails to parse → retry up to 3 times 50 ms apart.
@@ -351,7 +445,10 @@ first), it is not paused, not at its spend limit (section 12), not in error hold
 session id is not live in another process (`claude agents --json`, cached 5 s, checked again right before the spawn; a
 failed or unreadable check means not able). It is *runnable* when able, not running, and it has pending mail that is more than
 `tell`s and non-urgent `notice`s — or has those and an open order it has read (an order that is only in the books,
-still on its way, keeps nobody at work; an onboarding order that was reported on does not count). Runnable members
+still on its way, keeps nobody at work; an onboarding order that was reported on does not count). One more case
+makes an able member runnable with no mail at all: the boss ordered a sync of its core for now, and its text can
+be written (section 10, A sync of a member's core). That run may have an empty batch, which no other run has; the
+time of the order sorts it among the others, and nothing stands in a queue for it. Runnable members
 are taken oldest-pending-first up to `maxParallel` (4) concurrent runs. A member counts as running from the moment it
 is picked (before any await) until its child has exited. The liveness check is made only while some member could be
 started; when it fails three times in a row the boss is told ("cannot check which sessions are open … no member is
@@ -585,7 +682,185 @@ is headed by "[crew] your earlier conversation is gone; re-read <document>. Your
 open orders with their texts and attachments and, behind them, the asks it had read and not answered, each with the
 header a new ask has; it ends with the directory. `<document>` is the full path of `SERVICE.md` beside the copy for a
 service that works in one, the crew's `serviceDoc` for a service of an office made before copies, `JOB.md` for a
-custom member. (`. Your open orders:` stands only when the list holds an order.)
+custom member. (`. Your open orders:` stands only when the list holds an order.) Where the office hands the
+document's text over in the frame itself, the head has another form (What a new conversation is given, below).
+
+**What a new conversation is given.** A member's conversation is *new* while its first prompt has not been read: it
+took the place of one that ended (a clear, a `/clear` typed in the member's window, a lost transcript), or it is a
+new hire's first. The first frame of such a conversation carries up to two parts more. The office writes both from
+what it holds, the books and one file; no model is asked, and no run is started for them.
+
+1. **What the conversation before it left**, from the seat's record (section 12, What a seat last did) as that
+   conversation left it:
+
+   ```
+   [crew] left by your last conversation (2026-11-26)
+     task     W-3 Add discount codes to checkout
+     last     Discount codes are validated in checkout.ts; tests pass
+     changed  3 files · crew/orders/W-3 · bff67ce
+   ```
+
+   - The first line is the office's. The day is the one the record was written on (`at`), as `YYYY-MM-DD` on the
+     boss's own calendar (the zone the spend month is counted in), never today. A record without a time names no
+     day: `[crew] left by your last conversation`.
+   - Each line below is two spaces, the label filled up to nine characters, then the text: `task` and `last` as the
+     record holds them, `changed` as `<n> files` (`1 file`), the branch and the commit, joined by ` · `, a part
+     that is `''` left out. Every text is one safe line (line ends become a space; the characters section 15
+     removes from an instruction are removed) of at most 200 characters.
+   - A line without content is left out: `task` after a turn in the member's window, `changed` when git was not
+     asked or did not answer (`files` is `null`: a custom member). With no line at all there is no block.
+   - A new hire's first conversation has no block: nothing came before it.
+
+2. **The member's service document**, as a section:
+
+   ```
+   --- your service document
+     # orders
+     Takes orders and prices them.
+   ```
+
+   - The text is the file `<office>/members/<name>/SERVICE.md` as it is when the frame is written. Only a service
+     that works in a copy has a document there. A service of an office made before copies keeps its document
+     inside the boss's repository, and a custom member has a job file: for both there is no section, and the head
+     says what it always said.
+   - The file is read only when it is a plain file at its real place (the real path of the path is that same path
+     under the office's real path): a link planted there pulls no other file into a prompt. The engine has no read
+     that refuses a link, so one swapped in between the check and the read is not caught, and a hard link is not
+     seen. The whole file is read before it is cut.
+   - Line ends of every kind become `\n`; control characters and the invisible characters of section 15 are
+     removed; blank lines at the start and white space at the end go; indentation, tabs and blank lines inside
+     stay. Every line is set in by two spaces, so a line of the document that begins with `[crew]`, `--- ` or
+     `#m9 order from manager` is the document's and never the office's.
+   - **The cut.** A text longer than `policy.maxAttachChars` (12,000 by default: the length an attached file is
+     cut at) is cut in the middle, because a document grows at its end. With `max` that length and `half` =
+     `floor(max / 2)`: the first `max - half` characters stay (white space at their end trimmed) and the last
+     `half` (line ends at their start dropped); half of a two-unit character is never left behind. Between them
+     stands one office line at column zero, with the count of what is missing and the document's full path:
+
+     ```
+     --- your service document
+       <the first half>
+     --- cut here: 8402 characters are left out. The whole document: <office>/members/orders/SERVICE.md
+       <the last half>
+     ```
+
+     For one character it reads `1 character is left out`. A mail has no other bound.
+   - No section: no file, a file that is not a plain file at its place, a text with nothing left in it after the
+     cleaning, and `maxAttachChars` of 0.
+
+**The head where the document is handed over.** The section never stands alone: a frame begins with an office line
+(a member reads a prompt that does not begin with `[crew]` as the boss's). The head is one of three, and the
+section follows on the next line:
+
+| The conversation | Head |
+|---|---|
+| Took the place of one that is gone; the list of what was open holds an order | `[crew] your earlier conversation is gone. Your service document and your open orders:` |
+| The same, no order in the list | `[crew] your earlier conversation is gone. Your service document:` |
+| A new hire's first (and the block of a member's own window, section 14) | `[crew] your conversation is new. Your service document:` |
+
+With no section the head is the one of the paragraph above (`…; re-read <document>…`), byte for byte, and a new
+hire's frame has no head.
+
+**The order of a frame's parts**, first to last, with one empty line between two parts. Every part but the mail may
+be absent:
+
+1. the boss's instructions for the seat, or the line that takes them back (The head of a frame, below);
+2. what the conversation before left;
+3. the head of a new conversation with the service document under it, and behind it the open orders and the
+   unanswered asks a conversation that is gone had read;
+4. a sync of the member's core, where one rides this mail (section 10, A sync of a member's core);
+5. the mail of this run: the count line and the messages. An order whose branch is still to be made can end with
+   one line of the office about the commit to make it from (section 10, New work starts from the newest commit).
+   A run that was started for a sync alone has part 4 and no count line;
+6. the office's notes about work the boss did with a member himself;
+7. the directory.
+
+The block of part 2 stands before the document so that three lines are not buried under 12,000 characters.
+
+```
+[crew] the boss's instructions for you (they hold until he changes them)
+  1. Never change a file under migrations/.
+
+[crew] left by your last conversation (2026-11-26)
+  task     W-3 Add discount codes to checkout
+  last     Discount codes are validated in checkout.ts; tests pass
+  changed  3 files · crew/orders/W-3 · bff67ce
+
+[crew] your earlier conversation is gone. Your service document and your open orders:
+--- your service document
+  # orders
+  Takes orders and prices them.
+
+#m7 order from manager · W-3
+  Now add the tests.
+
+[crew] 1 message
+
+#o3 notice from office
+  Look at the build.
+
+[crew] directory
+  orders — Owns orders
+  manager — plans and coordinates
+```
+
+**What is remembered, and when it is forgotten.** `host.json`, in a member's seat stats: `arrival = { sessionId,
+left? }`. It says: this conversation is new and has not read its first prompt; `left` is a copy of the seat's
+record as the conversation before left it (absent when there was none). The copy is needed because the seat's
+record is overwritten by the next thing the seat does: a first run that fails after its model answered writes a
+record of its own, and the try after it must not read its own half-done work as "left by your last conversation".
+A new hire's first conversation has no mark: it is known by `started: false` in a seat that is not `cleared`.
+
+| What happened | The books |
+|---|---|
+| The boss cleared the seat (`clear`, the pane) | `arrival` = the new conversation, `left` = the seat's record at that moment |
+| A `/clear` typed in the member's window that the office follows (section 14) | The same; where the office follows by the window's lines, `left` is the record as it was before the first of those lines that is of the new conversation. No mark when a line the office took had already said that the window gave that conversation the two parts |
+| The transcript was lost and a conversation starts in its place under the same id (section 6 Failures) | `arrival` = that id, `left` = the seat's record. Whatever a window once told the conversation that is gone does not count. A mark that already names the id stays as it is (its first run never got as far as a conversation) |
+| A new hire's first run was cut off after it had made the conversation (`already in use`) | `arrival` = its id, no `left`: the seat stops being known as a new hire there, and its first mail was not read |
+| A new hire's first turn ended in its window, on a line without `arrival` | The same |
+| Git's words for the record arrive after the conversation ended (section 12) | They are written into `left` too |
+| A turn of the conversation before is taken from the window's lines only after the mark was set | `left` becomes the record with that turn |
+| A mail run of the marked conversation ended with a result (one the spend limit cut too: its model read the frame) | `arrival` goes, whether or not the frame carried a part |
+| The office takes a window's line with `arrival` for the conversation the seat holds (section 14) | `arrival` goes |
+| A mail run that failed (no result, an error, stopped, cut off) | Nothing: the next frame carries both parts again |
+| A second mail; a compaction, whoever made it and whether in a run or between two | Nothing: a conversation without a mark is given neither part |
+
+The two parts are text of a prompt. They are never a section of a system prompt, a tool definition or a launch
+flag: the cached start of a seat's requests does not change by them, and a run that carries both is started with
+the same command line as one that carries neither. The identity section still says "re-read it when your context
+is new" about the document; changing that sentence would re-bill every conversation.
+
+Not covered, and known:
+- A first frame with a document is not counted against the batch size (section 6): the scheduler knows nothing of
+  up to `maxAttachChars` characters more. (The orders a lost conversation had read are not counted either.)
+- The document costs its tokens in every new conversation, and no screen shows that price.
+- A seat cleared by a version of the mod before this one (`cleared` set, no `arrival`) reads the old head and gets
+  neither part.
+- Nothing asks the boss before a member changes its service document, and the block is the books' record, not a
+  note the conversation wrote about itself.
+- With no service document and no record, every frame is byte for byte what it was (tests pin this).
+
+**Not run.** No first mail of a new conversation was ever read by a real model: the tests read the frame on the
+fake machine and on the whole-crew simulator. Unknown until one is: whether a model takes the block and the section
+for what they are (the office's words about its own seat, and its own document set in under an office line), and
+whether it then still opens the file, as its identity section tells it to.
+
+**The head of a frame.** When the boss has instructions for the seat and its conversation has not read them as they
+are now, the frame begins with them, before the count line and before the head of a lost conversation, with one
+empty line between:
+
+```
+[crew] the boss's instructions for you (they hold until he changes them)
+  1. Never change a file under migrations/.
+  3. Answer the boss in Turkish.
+
+[crew] 2 messages
+…
+```
+
+or with the one line `[crew] the boss took his instructions for you back`. This holds for a member's mail and for a
+hand-over of team mail to the manager. Which list, when, and what is remembered: section 15. A frame of a seat that
+has nothing to be told of them begins as it always did.
 
 The manager reads the same shape without the directory; a `done` report shows its first 600 chars and the path of
 the full copy, a `blocked` or `partial` one is shown whole. The office's notes about work the boss did with a member
@@ -631,8 +906,9 @@ mod answers the next model step itself with `done`: the turn ends without one mo
 conversation. Only when that report was the one tool call of its step: a model may ask for several calls in one step
 and reads none of their answers before its next request, so a turn ended there would hide a call that was refused
 beside the report. Not when a subagent of the member sent the report (the main loop has yet to read what that agent
-hands back), not while another order is open, not in a session the boss opened himself. A run's final text is read
-by nobody.
+hands back), not while another order is open, not in a session the boss opened himself. A run's final text is shown
+to nobody and is read once: when the run sent no report, its first line is the `last` of the seat's record, unless
+it is one of the mod's own texts (section 12, What a seat last did).
 
 **A notification about an old background task.** A background task dies with the run that started it (only what was
 started detached lives on, section 6 Leftovers), and the engine tells the member so at its next wake, in a row of its
@@ -693,6 +969,9 @@ long` for files the hire could check out. The office's own git calls into a copy
 
 ## 9. Guards (hooks that only ever tighten)
 
+These are Crew's own rules for a seat. The commands the boss himself puts around a seat's tool calls are section 16;
+they run after these, for a call these let through.
+
 In a **member** session the guard runs on **every** tool call: an argument named `command` gets the command rules, every
 string argument that is path-shaped (and the known path arguments of the file tools) gets the path rule; the sentence
 beside a shell command (its `description`) is prose and is not read. For Glob the
@@ -734,6 +1013,53 @@ in a copy.
   `GITHUB_TOKEN`, `GH_HOST`) or, in a `git` command, a url or credential key (`insteadOf`, `pushurl`, `credential.*`,
   `core.sshCommand`, `core.hooksPath`). What `echo` and `printf` print is not read. A member the boss lets push
   (`push=on`) gets none of this rule.
+- **Every** member, whatever its `push` setting says: a command that changes one of the git settings a fetch runs
+  by → deny: "These git settings are the boss's: remotes, and what a fetch runs by." Example: a member types `git
+  config remote.origin.uploadpack ./x.sh` in its copy. A copy shares its repository's config file with the boss's
+  own folder, and the office fetches there unattended, as the boss (section 10, The fetch): measured with a real
+  git, a program named in that file was started by the next fetch. So the command is refused. Refused are:
+  - a `git config` command that sets, adds, unsets or edits a key under `remote.`, `protocol.`, `http.`,
+    `credential.`, `include.`, `includeif.` or `ssh.`, one of the keys `core.gitproxy`, `core.sshcommand`,
+    `core.hookspath`, `core.alternaterefscommand`, or any key that ends in `insteadof` (letters in any case). "Sets"
+    is `git config <key> <value>` and the subcommand `set`; "adds" and "unsets" are `--add`, `--replace-all`,
+    `--unset`, `--unset-all` and the subcommand `unset`; `--edit`, `-e` and the subcommand `edit` are refused whole,
+    whatever file they name, since the editor has every key before it; `--rename-section`, `--remove-section` and the
+    subcommands of those names are refused for the sections `remote`, `protocol`, `http`, `credential`, `include`,
+    `includeif`, `ssh`, `url` and `core`. The file the command names (`--global`, `--file <path>`) makes no
+    difference: the boss's own config is read by the same fetch;
+  - `git remote` with `add`, `set-url`, `rename`, `remove`, `rm` or `set-branches`.
+
+  It is judged on the key of a `git config` command, never on every word after `git`: `git commit -m "use
+  http.Client"` and `git add remote.go` pass. Git gets its words with the quotes taken off, so a switch counts as
+  one whether it was typed in quotes or not (`git config "--add" remote.origin.fetch …` is refused), and behind
+  `--` every word is a plain one (`git config -- include.path -x` is refused). Reading a setting passes (`git
+  config --get remote.origin.url`, `git config remote.origin.url`, `git config --list`, `git remote -v`), and so do
+  `git fetch`, `git pull`, `git config user.name "A B"` and a setting for one command alone (`git -c
+  http.proxy=… fetch`), which is written nowhere. What `echo` and `printf` print is not read. The rule stands
+  behind the push rule: for a member that may not push, a command both rules refuse (`git remote set-url`, `git
+  config credential.helper …`, an `insteadOf` key) is answered with the push rule's text, and the push rule still
+  looks at every word after `git` for its own keys (`git config --global --get credential.helper` is refused for
+  such a member, with its text). The manager is not judged by this rule.
+  It is a seat belt, like the push block: a key held in a variable, a script, or an editor on the config file gets
+  past it. Not covered either: `git branch --set-upstream-to` (it points a base at another branch of a remote the
+  boss has; no program runs) and `git update-ref` on a remote-tracking ref (the number is then right for the refs
+  as they are and wrong for the remote). What holds behind the seat belt is the office's fetch itself (section 10,
+  The fetch, points 5 and 7), and this is exactly what it closes:
+  - by a word of the fetch command: the repository's hooks, `core.fsmonitor`, `core.alternateRefsCommand`
+    (measured with a real git, a fetch in a repository that borrows objects from another one, by a file
+    `objects/info/alternates`, ran the command it names; the key is refused here too), the `ext` transport, a
+    remote's `uploadpack`, and the saving of cookies into the file `http.cookieFile` names;
+  - by making no fetch: a remote that a helper program reaches (by its address, by `remote.<name>.vcs`, or by a
+    proxy program of the repository's own config for a `git://` address: no word of the command can switch
+    that one off), a credential helper in the repository's own config, and an ssh command in the repository's
+    own config that is more than a program and its key.
+
+  Not closed, as a known limit: a setting of the repository's own that sends the fetch somewhere else or through
+  something else starts no program, but it can make the number wrong or show a password to another machine
+  (`url.<base>.insteadOf`, `http.proxy`, `remote.<name>.proxy`, `http.sslVerify`, `http.sslCAInfo`,
+  `fetch.bundleURI`). The boss's own files outside the repository (`~/.ssh/config`, his global git config with
+  the ssh command it names, the programs on his path) are his and are trusted. And whoever can write files as the
+  boss can do all of this without the fetch. Section 10, The fetch, names the other limits under "Known limits".
 - A command that ends processes by name (`pkill`, `killall`, `taskkill /IM`, `Stop-Process -Name`,
   `kill $(pgrep …)`) → deny: "That ends every process of that name: a colleague's and the boss's too. End your own by
   its pid (keep $! when you start it) or by the port it listens on." By pid or by port passes.
@@ -777,10 +1103,19 @@ path that reaches down into one is refused wherever it starts, in the office or 
 <office>/**/.env`, `rg x ~/crew`); the manager's rules name `work/` and `cards/` as the places to search. For a member
 every path a command names is a search.
 In every turn the manager's model may read the whole office but may not change the office's own files — `crew.json`,
-`crew.bak.json`, everything under `.crew/` and `cards/` — by a file tool, and may not name them in a command at all
-(the Read tool reads them): deny "That file is the office's own; the boss changes the team with /crew." (Otherwise a
-model could give itself `readRepos`, raise a budget, change a member's permission mode or the `claude` path: those are
-the boss's alone, D25.) The same holds for what a session started in the office would load or run: the launcher
+`crew.bak.json`, `harness.json`, everything under `.crew/` and `cards/` — by a file tool, and may not name them in a
+command at all (the Read tool reads them): deny "That file is the office's own; the boss changes the team with
+/crew." A bare word that names one counts as naming it (`jq . crew.json`, `cat harness.json` typed in the office
+folder). (Otherwise a model could give itself `readRepos`, raise a budget, change a member's permission mode or the
+`claude` path: those are the boss's alone, D25.)
+Three places there the manager's model may not read either: `<office>/harness.json`, `<office>/.crew/harness.json`
+(section 15) and the folder `<office>/.crew/harness/` with the lines the boss's hooks left (section 16). A file tool
+pointed at one of them by its own path, reading ones included (Read, Grep and Glob with that path), gets the same
+denial: an instruction is the boss's voice to a seat, and a hook is a command of his that runs around a seat's tool
+calls; neither is a model's to look up or to change, and the lines hold what a command of his wrote. The limit: only a plain path is
+closed. A search that starts in a folder above the file (`Grep path=<office>`, or a command that names no file,
+`grep -r x .`) is judged as it always was and may show a line of it; closing that would refuse the manager a search
+of its own office. A member needs no rule of its own: all three lie in the office, outside its zone. The same holds for what a session started in the office would load or run: the launcher
 (`open-<product>.cmd|command|sh`), `manager/.mcp.json`, and `CLAUDE.md`, `CLAUDE.local.md` and `.claude` at
 `<office>`, `<office>/manager` and `<office>/members`. Nor does it ever write a custom member's Claude settings —
 `.claude/` and `.mcp.json` in a desk (`members/<name>`, or `desks/<name>`) — by a file tool or by a command that is
@@ -801,7 +1136,9 @@ ancestor). A member's guard refuses a call that has a path it cannot resolve (a 
 manager's judges such a path as written. The words of a command are judged as written. A command line is read best
 effort: what the check cannot see is listed at the top of `src/core/guard.ts`.
 Member guards **fail closed**: a guard that throws, or a member session whose `crew.json` cannot be read (it is read
-again at most every 30 s), denies the call. The manager's guard fails open (it is the boss's own terminal) and logs.
+again at most every 30 s), denies the call. The manager's guard fails open (it is the boss's own terminal) and logs,
+with one exception: a tool the boss has put a guard hook on for the manager's seat is denied there too, with the same
+text (section 16, Failing closed by kind).
 
 ## 10. Boss surface
 
@@ -811,14 +1148,19 @@ again at most every 30 s), denies the call. The manager's guard fails open (it i
   `init <product> [folder]` · `open [product|folder]` (section 1) · `hire <path> [name]` ·
   `hire --custom <name> <job…>` · `fire <name>` · `bring <member> [file]` (section 13) ·
   `set <name> model=… effort=… mode=… tools=… mcp=on|off push=on|off user=on|off autocompact=… limit=… compactat=…` ·
+  `set <name> base=<branch>` (below, The command for the base) · `fetch [on|off]` (below, The fetch) ·
+  `sync <name> [later|done|off]` (below, A sync of a member's core) ·
   `pause <name|all>` · `resume <name|all>` · `run <name>` (clear a hold, run now; make a copy that is gone again) ·
   `stop <name>` (end its run and pause it) · `talk <name>` (open the member's own window, section 14) ·
   `compact <name|manager>` · `clear <name>` (section 6) · `budget <work|today> +<n>` · `close <work>` ·
-  `limit <name|manager|all> <usd|none|default>` · `spend [month|last|YYYY-MM|all]` (section 12) · `status`.
+  `limit <name|manager|all> <usd|none|default>` · `spend [month|last|YYYY-MM|all]` (section 12) ·
+  `instruct <all|manager|name[,name]> <text>` · `instructions` · `uninstruct <id>` (section 15) ·
+  `hook <all|manager|name[,name]> <guard|help> <before|after> <tool|*> <command>` · `hooks` · `unhook <id>`
+  (section 16) · `status`.
   Every command answers one short line in the transcript (`hired orders · sonnet·medium`, `orders: paused`,
   `W-3: budget 100`). `/crew` answers the status text where no pane can be placed; a word that is no command answers
   the list of commands. In a session with no crew only `init` and `open` do anything. The text after `hire --custom
-  <name>` and after `bring <member>` is kept as typed, quotes and apostrophes included. `compact` and `clear` typed as
+  <name>`, after `bring <member>`, after `instruct <whom>` and after `hook` is kept as typed, quotes and apostrophes included. `compact`, `clear` and `sync` typed as
   commands do not ask first: typing the name is the confirmation. `set <name> compactat=<n|default>` answers `orders:
   compact at 40%` or `orders: compact at default` (the words `compact` and `autocompact` mean the engine's own flag);
   a value outside 10 to 95: `compactAt is a whole percentage from 10 to 95, or default.` `stop` on a member whose
@@ -833,22 +1175,1257 @@ again at most every 30 s), denies the call. The manager's guard fails open (it i
   To talk to a member he opens its window.
 - **Pane** (`/crew`). It opens by itself, without taking the focus, when an interactive session takes the manager's
   seat or looks on, and when a member's window takes its role; by the engine's rule an unasked pane is placed only
-  where there is room, and `/crew` places it at any width. Three tabs.
+  where there is room, and `/crew` places it at any width. Four tabs: `team`, `work`, `mail`, `harness`. (Not
+  run: the four names and their gaps take 25 cells, 16 before `harness`; what the row of tabs draws in a pane
+  narrower than that was never looked at in a terminal.)
   *Team*: one row per seat — a mark, the name, the phase, a note (what it is doing, whom it waits on, why it needs the
-  boss), and at the right end four figures: `model·effort`, `N pending`, the month's spend (`$0.42`) and the context
-  percentage (`37%`, section 12). When a row is too narrow the figures leave in that order, the model first. A row
-  whose phase is `needs you` keeps its note whole, since the note is why the boss is needed: every figure gives way
-  before one char of `limit reached ($0.01)` is cut (at 46 columns `! orders needs you limit reached ($0.01)    5%`).
+  boss), and at the right end six figures: `model·effort`, `N pending`, the month's spend (`$0.42`), the word `warm`
+  or `cold` (section 12; none for a seat that has no word), a bar and the context percentage (`███░░░░░  45%`,
+  section 12; neither while no window is known). Under the row stands a second line with the branch its folder
+  stands on now, how far that is behind, and the sign of its core (below, The second line); the branch is no figure
+  of the row. When a row
+  is too narrow the figures leave in that order, the model first:
+
+  ```
+  100  …  sonnet·medium  2 pending  $0.42  warm  ███░░░░░  45%
+   80  …  2 pending  $0.42  warm  ███░░░░░  45%
+   64  …  $0.42  warm  ███░░░░░  45%
+   56  …  warm  ██░░░  45%
+   46  …  warm  ██░░░  45%
+   40  …  ██░░░  45%
+   34  …  45%
+  ```
+
+  (a working seat named `orders` with the note `Edit src/checkout.ts`, beside a manager; the number is the width of
+  the pane). The note keeps a quarter of the row, at least 8 and at most 24 chars, before a figure gives way to it,
+  so an idle seat with no note keeps more: its model and its effort down to 64 columns (`◌ idle    idle
+  sonnet·medium  $0.42  warm  ███░░░░░  45%`), and at 46, the docked pane of a 120-column terminal, and at 40 its
+  spend (`◌ idle idle            $0.42  warm  ██░░░  45%`). The model and the effort are also in the pickers of the
+  open row, the month's spend in its `spent` line.
+  **The bar** has 8 cells in a pane of at least 64 columns and 5 in a narrower one. One cell is full for each full
+  share of 100% (`floor(percent × cells / 100)`), at least one from 1%, never more than all: 0% `░░░░░░░░`, 1%
+  `█░░░░░░░`, 50% `████░░░░`, 99% `███████░`, 100% and 140% `████████`. So the bar is full only where the engine
+  would compact. It has no colour and never changes colour. The percentages of all rows are set flush right in one
+  column (`  9%` under ` 45%`), so the bars stand under each other.
+  **The word** is drawn in a colour of its own, in the row and in the open row: `warm` in the theme colour `claude`,
+  `cold` in `#5f87af`. The word is always written, so the colour is never the only sign. (Not run: neither colour was
+  looked at in a terminal, and neither they nor the block characters of the bar were ever drawn on Windows.)
+  A row whose phase is `needs you` keeps its note whole, since the note is why the boss is needed: every figure gives
+  way, in the same order, before one char of `limit reached ($0.01)` is cut (at 46 columns `! orders needs you limit
+  reached ($0.01)    5%`, at 57 `…  cold  █░░░░  5%`).
   The manager's row has no model. Selecting a row opens it. An open member row holds, in this order:
 
   ```
     model: sonnet ▾  effort: medium ▾  compact at: default ▾  limit: none ▾
-    [ open ] [ pause ] [ stop ] [ compact ] [ clear ]
-    owes   #m2 order from manager · W-1 — …
-    waits  #or2 ask → catalog · W-1
+    [ open ] [ pause ] [ stop ] [ compact ] [ clear ] [ sync ]
+    task     W-3 Add discount codes to checkout
+    last     Discount codes are validated in checkout.ts; tests pass
+    branch   crew/orders/W-3 · 3 behind origin/main · fetched 09:50
+    core     2 commits behind origin/main
+    base     main · 3 behind origin/main · pull in C:\code\orders
+    changed  3 files · crew/orders/W-3 · bff67ce
+             src/checkout.ts  src/discount.ts  tests/discount.test.ts
+    context  ███░░░░░  45% of 200k · warm 12m
+    spent    $0.42 this month · $1.10 in all
+    owes     #m2 order from manager · W-1 — …
+    waits    #or2 ask → catalog · W-1
     <the member's folder, dim>
     <the path of its window script, dim>
   ```
+
+  Every label stands in a column of 9 cells. `task`, `last`, `changed` and the names under it are the seat's record
+  (section 12, What a seat last did): `task` and `last` are left out while they are empty, `changed` while git's
+  count is not known (`1 file`, `0 files`; a branch or a commit that git named none of is left out of the line), the
+  names while there are none. Each text is drawn as one line and cut at its end. `branch` is no part of the record:
+  it is where the seat's folder stands at this look (below, The branch a seat stands on), so it can name another
+  branch than `changed` does, and it is left out while nothing is known. Behind the branch's name it says what the
+  branch is compared with and when that was fetched (below, The line `branch` of the open row). `core` and `base` stand
+  directly under `branch`, in that order, each left out while the row has nothing for it: the state of the member's
+  core, and how the boss's local base lies to the branch it follows (below, A sync of a member's core, The screen).
+  `context` holds the bar, the
+  percentage and its base (`of 200k`, `of 1M`; all three left out while no window is known), then the word: `warm
+  12m` for a warm seat at rest (whole minutes since its model last answered, `warm 0m` in the first), `warm` alone
+  while its run is in progress, `cold` with no age, nothing for a seat that has no word. A cold seat that has a price
+  ends the line with it: `· cold · next prompt ~$3.68` (section 12). `spent` is always there: the month's figure and
+  the seat's figure since the hire. A line of figures that is wider than the pane is not cut: its parts (what stands
+  between two `·`) go on in the next line, set in under the first, so that the price is never what is lost:
+
+  ```
+    context  █░░░░  23% of 1M · cold
+             next prompt ~$3.68
+  ```
+
+  A seat that never ran has `spent` alone, and `branch` above it when its folder's branch is known. A custom member
+  has no `changed` line, no `branch` line, no `core` line and no `base` line. A seat the boss cleared keeps its
+  record on screen beside `0%` and no word: the branch and the files are still what its folder holds.
+
+  **The branch a seat stands on.** The member `orders` works in its copy, and its model runs `git switch -c
+  crew/orders/W-3`. Nobody tells the office. At its next look the office reads the file `HEAD` of that copy's git
+  folder, finds `ref: refs/heads/crew/orders/W-3`, and the second line of `orders` shows `…/W-3`; its open row shows
+  `branch   crew/orders/W-3` directly above `changed`. The same happens when the boss switches a branch in that
+  folder by hand. The branch is read only: no picker, no input, the second line is a button that opens the row and
+  does nothing else, and the office never switches a branch because of it. It is in no text a model reads, not in `/crew status` and not in the
+  manager's `status` tool.
+  - *Which seats.* A service: the folder its runs start in (`root`: its copy, or the boss's own folder in an office
+    made before copies; it may lie below the top of its working tree). The manager: the office folder; git's answer
+    decides whether that lies in a repository. A custom member has no repository: it is not asked about and shows
+    nothing.
+  - *What is read.* The first line of the file `HEAD` in the working tree's git folder, at most 512 chars of it.
+    `ref: refs/heads/<branch>` is that branch. A commit's full hex name (40 or 64 hex digits, lower case) is no
+    branch: a detached head, a rebase under way. Everything else counts as **not known**: a file that is not there
+    or cannot be read, an empty one, a first line longer than 512 chars, a ref outside `refs/heads/`, the name
+    `.invalid` (a repository that keeps its refs in the reftable format writes it; the seat's `changed` line still
+    names the branch of its last run, which comes from `git status`), and a name that is not one visible line: one
+    that holds white space, a control character, or a character that shows nothing and hides or reorders what
+    stands beside it (the list of section 15). Such a name is not shown cleaned, because a cleaned name is a name the
+    branch does not have. The file is written by whoever can write the git folder, so its text is a stranger's; a
+    name is only drawn, never used as a path.
+  - *What it costs.* A look starts no process: it reads one small file for each seat. Where a folder's git folder
+    lies is asked from git once for each folder (`git -C <folder> rev-parse --absolute-git-dir`, 5 s at most; the
+    answer counts when it is one line that is an absolute path) and kept in memory. Git is asked about a folder
+    again only when it named no git folder for it, or after the file could not be read at some look, and never
+    within a minute of the last question about the same folder. So a folder git does not know (no repository, no
+    git on the machine) costs one process a minute at most: an office that lies in no repository starts one for as
+    long as it is open, and so does every member's own window. A file that could not be read at one look puts the
+    place in doubt until git has answered for the folder again, also when the file reads again at the next look:
+    the file is shown as it reads meanwhile, and the one question follows when the minute allows. (Git names the
+    git folder of a member's copy `repo`, `repo1`, `repo2`, since every copy's path ends in `repo`, and hands a name
+    that was freed to the next copy it makes: two copies that were removed and made again in the other order have
+    swapped their git folders, and a file that went away may come back as a colleague's.) In that one case a seat
+    can show a colleague's branch for up to a minute. A git that did not run (it is missing, or was ended at its
+    time limit) changes nothing of what was known, a doubt included. A branch that git no longer names a git folder
+    for is taken off the row. What was learnt of a folder that is no longer a seat's is forgotten at the next look.
+  - *Who reads, and how often.* The office at every cycle (section 5: 2 s, 5 s or 15 s apart), also an office that
+    only looks on and one that is halted for another reason than a `crew.json` that is missing or cannot be read;
+    the reading is the first thing after `crew.json` is read. The cycle starts
+    the reading and does not wait for it, so the view of that very look can still hold the branch of the look
+    before; when the reading comes back with something else than was there, it asks for a drawing itself. A reading
+    that is still out at the next look is not started a second time. A member's own window (section 14) reads the
+    branches itself for the view it builds, every 3 s while its pane is placed, with the same code and the same rule
+    for the cost; it shares no memory with the office, and it waits for its reading. After `/crew run` made a copy
+    again that was gone, the branch can come up to a minute late: git said no while the copy was gone.
+  - *Where it is kept.* In memory only. Nothing of it is written to the books, and a look that finds nothing new
+    stores no view and writes no file. An office that starts asks git anew.
+  - *The view.* A row has the key `head: { branch, commit } | null`. `null`: not known, or no repository. On a
+    branch `commit` is `''`. On no branch `branch` is `''` and `commit` is the first 7 chars of the commit's name.
+    The record's own keys (`branch`, `commit`, `files`, `names`) are unchanged beside it. The stored view is tagged
+    `view-12` (before the keys `core` and `coreBase`: `view-11`; before `behind`: `view-10`; before `head`:
+    `view-9`); a view stored under an older tag reads as absent. The pane's own state keeps its tag, `pane-5`.
+  - *The row.* The branch is the first part of the row's second line (below, The second line). On no branch: `no
+    branch`. Not known: no branch in that line.
+  - *The open row.* `branch   crew/orders/W-3`: the whole name, in one line. On no branch `branch   none ·
+    1a2b3c4`. Not known: no line. A name wider than the pane is cut at its start in the same way (at 30 columns
+    `branch   … codes-to-checkout`), and where `none` and the commit do not fit one line the commit goes under it,
+    as the parts of the other lines do. The line `changed` and the block a new conversation is given (section 7) do
+    not change: they say where the seat's last run ended.
+
+  Not run: nothing of the branch was run on a real system, no real office, no real member's window, no terminal;
+  every test uses the fake machine, and the only real git that ran was the one whose answers were recorded for it
+  (git 2.50.1 on a Mac: `rev-parse --absolute-git-dir` in a main working tree, in a folder below its top, in a
+  linked working tree, with a space in the path, outside a repository, and how the git folders of several linked
+  working trees are named). Never on Windows: that git answers `C:/…/.git` for a folder the office spells `C:\…`,
+  that a `HEAD` is then read by that path, a path with a space, and how Git for Windows names the git folders of
+  several copies were played, not watched. Nor was a `HEAD` read in the moment git replaces it (such a look knows
+  nothing and the next one reads again), a git that really takes 5 s, or a `HEAD` that is no plain file. A row
+  counts chars, not cells: a branch name in a script whose chars are two cells wide can make a row wider than the
+  pane, as a member's name or a note can.
+
+  **How far a seat is behind.** One example, with one repository for each session. The session `payments` was
+  hired for the repository `C:\code\payments` while that folder was on the branch `main`, so the base of `payments`
+  is the branch `main`, which follows `origin/main`.
+
+  ```
+  09:00  The office takes its folder and fetches the branch `main` of C:\code\payments from origin.
+  09:00  the second line of payments:   …/W-3 · up to date
+  09:40  A colleague merges a pull request on the remote: 2 commits and a merge commit.
+  09:50  The office fetches again: origin/main has 3 commits that the branch crew/payments/W-3 lacks.
+  09:50  the second line of payments:   …/W-3 · 3 behind
+         its open row:                  branch   crew/payments/W-3 · 3 behind origin/main · fetched 09:50
+  ```
+
+  The office never pulls, merges, rebases or switches a branch, and it changes no file of a working folder: it
+  fetches, counts and shows. The boss's local branch `main` is not moved by the fetch, and by nothing else of the
+  office's: it moves when he pulls in his own folder. What the office does about a seat that is behind is said in
+  words, to the member: a sync of its core, which the boss orders, and one line behind an order whose branch is
+  still to be made (below, A sync of a member's core).
+
+  | Word | What it is |
+  |---|---|
+  | base | The branch a member's work is cut from (`base` in `crew.json`, section 1). A member without a copy and a member hired on no branch have none |
+  | target | What a member is compared with. Where the base follows a branch of a remote (git's upstream, a ref under `refs/remotes/`): that branch as this machine last fetched it, `origin/main`. Where the base follows nothing, or follows another local branch: the base itself, and the screen then says `local` |
+  | behind | How many commits the target has that the commit of the member's folder does not have. Git's own count, merge commits included |
+  | up to date | That number is 0 |
+  | fetched | When a target on a remote was last fetched: by the office with success, or by the boss himself. His own fetch is seen by the time of the file `FETCH_HEAD` in the repository's git folder, when that file is not empty: his `git fetch` and `git pull` write it, one of his that failed leaves it empty, and the office's fetch never writes it. A time that lies more than 5 s ahead of the clock is left out. For a target on a remote a number is shown only while the later of the two times is at most 25 minutes ago; after that its place reads `not fetched`. A local target is never fetched, and its number is always shown |
+
+  *Which seats.* A member of kind `service` that works in a copy and has a base (`behindSeats`). A custom member
+  has no repository and shows nothing of this. The manager has its branch and nothing else. Neither the number nor
+  the branch is in any text a model reads, in `/crew status` or in the manager's `status` tool.
+
+  **The second line.** Under each seat's one-line row, starting under the seat's name (two cells in), dim. It is a
+  button of its own (key `branch:<seat>`) that does what a press on the row does: it opens the row. A button holds
+  text side by side only, so the two lines are two buttons. It reads `<branch> · <number part> · <sign>`:
+
+  ```
+  ● payments working W-12 add refu …  ██░░░  45%      46 columns
+    …/W-12 · 3 behind · core behind
+  ◌ orders idle         $11.05  cold  ███░░  71%
+    release/2.5 · up to date
+  ◌ legacy idle                $0.00  █░░░░   8%
+    …/_home
+  ```
+
+  - *The branch.* A branch that begins with `crew/<this seat's name>/` and has more behind it is written `…/` and
+    the rest: the seat's name stands directly above it. Any other name is written whole. `no branch` on none.
+    Nothing when the branch is not known (above, The branch a seat stands on).
+  - *The number part*, from the row's key `behind`:
+
+    | It reads | When (`behind.state`) |
+    |---|---|
+    | `3 behind` · `up to date` | `number`: the target is on a remote, was fetched at most 25 minutes ago, and the count for the two commits is there |
+    | `3 behind · local` · `up to date · local` | `number` with a local target: the count is there |
+    | `not fetched` | `stale`: the target is on a remote and was not fetched in the last 25 minutes |
+    | `gone on origin` | `gone`: the office's last fetch of the base said that its branch is no longer on the remote (the remote's own name) |
+    | nothing | `wait` (no count is there: not counted yet, it failed, a commit could not be read), `missing` (the base in `crew.json` names no branch of the repository), and no `behind` at all (the office has not yet learnt what the base follows) |
+
+  - *The sign*, from the row's key `core` (below, A sync of a member's core, The states): `core behind`, `core ?`,
+    `sync ordered`, `syncing`, or none. It is the last part of the line. `core behind` and `core ?` stand in the
+    theme's warning colour, which makes the sign a text of its own inside the line's button: the button holds one
+    dim text (the two cells, the branch, the number part and the ` · ` in front of the sign) and behind it the
+    sign, which is never dim; `sync ordered` and `syncing` have no colour. The button itself is drawn dim only
+    where it holds no sign. The words are always written, so the colour is never the only sign.
+  - *Too wide.* The room is the pane's inner width. The branch's name is cut at its start, `… ` and its end, down
+    to 8 chars of the name beside the mark (10 cells): the branch `crew/billing/PAY-1482-refund-partial-captures`
+    of the seat `billing` with `not fetched` behind it reads `… 1482-refund-partial-captures · not fetched` at 46
+    columns and `… partial-captures · not fetched` at 34. A name written `…/` and the rest is cut like any other and
+    then starts with `… `. If that is not enough, the number part leaves (` · local` with it, and `not fetched` and
+    `gone on origin` alike) and the name gets back what fits beside the sign; if that is not enough either, the
+    sign leaves and the name gets the room. The name is never what leaves, and a name of fewer than 10 chars is
+    never cut for another part. For the branch `crew/payments/W-12-add-refund-captures` of the seat `payments`,
+    3 behind, with `core behind`:
+
+    ```
+    80    …/W-12-add-refund-captures · 3 behind · core behind
+    46    … d-refund-captures · 3 behind · core behind
+    40    … nd-captures · 3 behind · core behind
+    34    … -refund-captures · core behind
+    ```
+
+    (the number is the width of the pane; the line starts two cells in.)
+  - *No line* when there is neither a branch, nor a number part, nor a sign. A number part without a known branch
+    stands alone (`3 behind`, `3 behind · core behind`): that is a repository in the reftable format, whose branch
+    is not read. Without a branch the number part and the sign stand together where they fit, else the sign alone,
+    else nothing.
+  - The manager's second line is its branch, written whole, with no number part and no sign. A view-only pane
+    draws the same lines, the sign too.
+  - The figure that the branch was in the first line is gone, and the first line gives its figures up in the order
+    it had before the branch came.
+
+  **The line `branch` of the open row** has up to three parts, set apart by ` · `: the branch's whole name (above),
+  what it is compared with, and when that was fetched. Parts that do not fit one line go under each other, as in
+  the other lines of figures (at 46 columns `branch   crew/payments/W-12`, then `3 behind origin/main`, then
+  `fetched 09:50`, each set in under the first).
+
+  | Part | It reads | When |
+  |---|---|---|
+  | compared with | `3 behind origin/main` · `up to date with origin/main` | `number`, a target on a remote |
+  | | `origin/main` | `stale` or `wait`, a target on a remote |
+  | | `origin/release/2.5 is gone on origin` | `gone`; no third part follows |
+  | | `3 behind main (local)` · `up to date with main (local)` | `number`, a local target; no third part follows |
+  | | `main (local)` | `wait`, a local target; no third part follows |
+  | | `base release/2.5 is not a branch here` | `missing`; no third part follows |
+  | | nothing | no `behind` |
+  | fetched | `fetched 09:50` | a good fetch is known (the office's or his own), and the office's last fetch did not fail after it |
+  | | `fetch failed 10:10` · `last fetched 09:50` | the office's last fetch failed after the last good one |
+  | | `fetch failed 10:10` · `never fetched` | it failed, and no good one is known |
+  | | `never fetched` | nothing is known of a fetch |
+
+  `(shallow clone)` stands behind the part with a number where the file `shallow` lies in the repository's git
+  folder (`3 behind origin/main (shallow clone)`, `3 behind main (local) (shallow clone)`): the count can be too
+  large there. A time of the same calendar day is written as a clock time (`09:50`, the machine's zone), an older
+  one as an age in whole calendar days (`fetched 3 d ago`). "The office's last fetch failed" means it ended as
+  `failed`, `asks`, `time`, `lock` or `old` (below); a fetch that is not made and one that lost a race are no
+  failure. A good fetch older than 25 minutes with no failure after it reads `origin/main · fetched 09:10` here
+  while the second line reads `not fetched`. On no branch the line reads `branch   none · 1a2b3c4 · 3 behind
+  origin/main · fetched 09:50`.
+
+  **The fetch.**
+
+  1. *Who.* Only the office that holds the folder. An office that only looks on and a member's own window never
+     fetch and start no git process for any of this.
+  2. *What.* For each base of each repository (`source`) that follows a branch of a remote: one fetch process for
+     that one branch. Two members that share a repository and a base are one fetch. A base that follows nothing, a
+     local branch, or is no branch is not fetched.
+  3. *When.* A **round** is every base once. The first round starts at the first look in which the office holds
+     the folder and has read `.crew/sync.json`; the next one 10 minutes after the last fetch of the round before
+     ended (also at once when the clock was set back behind that moment), and never while a round is still out.
+     A base that is new to the office between two rounds (a hire, a base written into `crew.json` by hand) is
+     fetched once at the look that finds it, and a base a member is given by command (`/crew set <name>
+     base=<branch>`, below) at once; that is no round, and the 10 minutes go on as they were. Repositories
+     are fetched side by side; the bases of one repository one after the other, so a repository has at most one
+     fetch at a time. Whoever asks for a base whose fetch is under way or queued takes that fetch's result. The
+     cycle never waits for a fetch, and neither does an action of the boss.
+  4. *The commands.* `/crew fetch` starts a round now, also while fetching is off, and answers at once: `fetching 3
+     repositories` (`fetching 1 repository`), counting the repositories that have a base which follows a branch of
+     a remote or of which that is not known yet; `nothing to fetch` when there is none (the bases are asked about
+     all the same). Its fetches may run for 10 minutes; a base whose fetch of a regular round is under way is not
+     fetched a second time. `/crew fetch off` answers `fetching is off`, `/crew fetch on` answers `fetching is on`;
+     any other word `usage: /crew fetch [on|off]`. The switch is the field `fetch` of `.crew/sync.json`. With
+     fetching off the office starts no round by itself; at its start it still asks once what each base follows
+     (one short question for each, no fetch), so that a number can be shown by the boss's own fetches. `fetch on`
+     typed while fetching was off, or while the switch was not known (the file could not be read), starts a
+     regular round at once: 60 s for each fetch, and a base whose fetch was stopped at its time stays left out, as
+     in every regular round. The answer does not wait for that round, and the next round comes 10 minutes after
+     it ended. Typed while fetching is on, `fetch on` starts nothing. A question about a base that is under way
+     (what it follows, asked with fetching off) is no fetch: a fetch that is wanted meanwhile is made behind it.
+  5. *The command, word for word.*
+
+     ```
+     git -C <source>
+         -c credential.interactive=false -c core.askPass= -c protocol.ext.allow=never
+         -c core.alternateRefsCommand= -c core.hooksPath=/dev/null -c core.fsmonitor=false
+         -c http.saveCookies=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30
+         fetch --no-tags --no-write-fetch-head --no-auto-maintenance --no-recurse-submodules --refmap= --porcelain
+         --upload-pack=git-upload-pack <remote> +<remote ref>:<tracking ref>
+     ```
+
+     For the example: `… origin +refs/heads/main:refs/remotes/origin/main`. It is run without a shell, a word an
+     argument. Each word is there because a real git (2.50.1) did something else without it:
+
+     | Word | Why it is there |
+     |---|---|
+     | `-C <source>` | The fetch runs in the boss's own repository, whose git folder every copy shares |
+     | `-c credential.interactive=false`, `-c core.askPass=` | Git asks nobody for a name or a password, by no program |
+     | `-c protocol.ext.allow=never`, `-c core.fsmonitor=false` | Each of these settings can start a program that the repository's shared config names |
+     | `-c core.alternateRefsCommand=` | A repository that borrows objects from another one (its file `objects/info/alternates`) asks that one for its refs with the command this setting names, through a shell: a fetch that moved the ref ran it twice, one that found nothing new once. With the empty value nothing is started. Git then writes `error: cannot run : No such file or directory` to stderr, twice where the ref moved, and goes on to exit code 0; it writes no such line where nothing is new or no objects are borrowed |
+     | `-c core.hooksPath=/dev/null` | A fetch that moves the ref runs the repository's hook `reference-transaction`, twice (with the word `prepared`, then with `committed`), from its `hooks` folder or from the folder its config names; every copy shares both. With this word git finds no hook at all, whatever the config names, so the boss's own hooks do not run for the office's fetch either. (A fetch that finds nothing new runs no hook in any case) |
+     | `-c http.saveCookies=false` | With `http.saveCookies` and `http.cookieFile` in the repository's config, a fetch from a server that set a cookie wrote its cookies over the file that setting names: any file the boss can write, with lines the server chooses in part. With this word the file stays as it is; cookies are still read from it. The office's fetch therefore never saves a cookie, also where the boss's own config asks for it |
+     | `--upload-pack=git-upload-pack` | The command names the program on the other side itself, so `remote.<name>.uploadpack` of the config does not |
+     | `-c http.lowSpeedLimit=1000`, `-c http.lowSpeedTime=30` | A line that stalls (under 1000 bytes a second for 30 seconds) ends by itself |
+     | `--no-tags` | His `tagOpt` would bring every tag |
+     | `--no-write-fetch-head` | His own `git pull` reads the file `FETCH_HEAD`, and its time is how his own fetch is told from the office's |
+     | `--no-auto-maintenance` | No second process of git's housekeeping at every fetch |
+     | `--no-recurse-submodules` | A submodule is another repository with another remote |
+     | `--refmap=` | A second fetch rule of his would move a second ref |
+     | `--porcelain` | One line for a ref that moved (` <old> <new> <ref>`), none when nothing did |
+     | `+<remote ref>:<tracking ref>` | One branch into its one remote-tracking ref, moved also where the branch was rewritten on the remote, as git's own fetch rule does |
+
+     No word of the command is about the proxy program git starts for a `git://` address (`core.gitProxy`): of
+     several values of that setting git keeps the first one it reads that fits the host, and it reads the
+     command's last, so a word switches nothing off. Measured: with `-c core.gitProxy=` in the command, a proxy
+     program of the repository's config ran. The question of point 7 handles it by making no fetch.
+
+     The three names come from one question, asked before every fetch: `git -C <source> for-each-ref
+     --format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream:short)
+     refs/heads/<base>` (5 s at most). Only the line whose first field is exactly `refs/heads/<base>` counts: git
+     also answers for `release/2.5` when it is asked for `release`. No such line: the base is no branch
+     (`missing`). An answer with lines and no NUL is no answer. A fetch is made only where the upstream lies under
+     `refs/remotes/` and the remote is not `.`; a remote, a ref or a short name that is not one plain word (it
+     starts with `-`, holds white space or a control character) makes the base follow nothing, since it would be
+     a switch or a second word of the command. The remote's address is asked with `git -C <source> remote get-url
+     <remote>`, which applies his own rewrites of addresses. No fetch is made for an address that starts a
+     program from the path, and no word of the command can switch that off. Measured with the same git, there
+     are two such forms. `<name>::<rest>` starts `git-remote-<name>` (with no name in front of the `::`, a program
+     named `git-remote-`). `<scheme>://<rest>` starts `git-remote-<scheme>` unless the scheme is one of nine:
+     `ssh`, `git`, `git+ssh`, `ssh+git` and `file`, which git reaches itself, and `http`, `https`, `ftp` and
+     `ftps`, for which it starts a program of its own before it looks at the path. A name or a scheme is a letter
+     or a digit, then letters, digits, `+`, `-`, `.`. The nine count only in lower case, as git compares them: for
+     `SSH://…` and `File://…` it started `git-remote-SSH` and `git-remote-File`, so such an address is not fetched
+     either. Everything else is fetched: a path (`/srv/git/x.git`, `C:\repos\x`, `C:/repos/x`, `../x`) and the
+     form `host:path` (`git@host:org/repo.git`, `[::1]:org/repo`). An address `C://repos/x` is a scheme to git
+     (it started `git-remote-C`) and is not fetched; `rsync://…` and `ext://…`, which git refuses itself under
+     this command, are left out with the rest. A remote with a `vcs` setting is reached by such a program
+     whatever its address reads, and `git remote get-url` shows nothing of it: point 7 asks for it.
+  6. *What it touches.* Git's store of the boss's repository, the one remote-tracking ref and its log. No file in a
+     working folder, no branch of his or of a member, no tag, no `FETCH_HEAD`, no submodule, and none of git's
+     background housekeeping.
+  7. *It asks nobody.* Every fetch, whatever its address reads (an address that reads `https://` can be carried by
+     ssh through a rewrite of his), runs with these variables set over the office's own environment:
+
+     | Variable | Value | Why |
+     |---|---|---|
+     | `GIT_TERMINAL_PROMPT` | `0` | Git asks on no terminal |
+     | `GIT_ASKPASS`, `SSH_ASKPASS` | set and empty | Only that beats an askpass program his own environment names |
+     | `SSH_ASKPASS_REQUIRE` | `never` | ssh starts no askpass program |
+     | `GCM_INTERACTIVE` | `never` | Git Credential Manager opens no window |
+     | `GIT_NO_LAZY_FETCH` | `1` | Nothing is fetched on the side for a clone that lacks objects |
+     | `GIT_SSH_COMMAND` | the ssh command with the office's four options `-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=2`: behind his own command, and directly behind the program of a plain command of the repository's own config | ssh asks nothing and gives up by itself on a line that is dead |
+
+     The ssh command is his `GIT_SSH_COMMAND`, else the `core.sshCommand` of git's settings, else `ssh`. ssh takes
+     the first value of an option (measured with `ssh -G`, which connects nowhere). A command of his own (of his
+     environment or of his own config, below) is kept as it is, with the four options behind it: his key option
+     and his host alias stay in it, and his own value of one of the four wins. A plain command of the
+     repository's own config (below) is written anew from its words: its program, then the four options, then its
+     own options, so that no option of the repository's config wins against the office's. Example: `ssh -i
+     ~/.ssh/id_work -o ConnectTimeout=999` in the repository's config runs as `ssh -o BatchMode=yes -o
+     ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=2 -i ~/.ssh/id_work -o
+     ConnectTimeout=999`. In the written form a backslash is doubled, and a program with a blank or a bracket in
+     its path stands in double quotes, so that the shell reads the same words again (measured: `sh`, `dash`,
+     `bash` and `zsh` as `sh` read each written form as the words of the command it was made from).
+
+     *What the repository's settings may not start.* Four settings start a program, and no word of the command
+     switches them off: a remote's `vcs`, a credential helper, the proxy program of a `git://` address, and the ssh
+     command, which git hands to a shell.
+     Example: `core.sshCommand = ssh -o ProxyCommand=<a program>` in the repository's config, which every copy
+     shares, would start that program at the next fetch. So they are asked in front of every fetch, with one
+     question that also says where each value comes from (5 s at most):
+
+     ```
+     git -C <source> config --show-scope -z --get-regexp
+         ^(core\.sshcommand|core\.gitproxy|ssh\.variant|credential\.(.*\.)?helper|remote\..*\.vcs)$
+     ```
+
+     Git answers one record for each value, in the order it reads them (system, global, local, worktree,
+     command): `<scope>` NUL `<key>` LF `<value>` NUL. A value from a file that the repository's config pulls in
+     with `include.path` has the scope `local`. The key's section and name are in lower case, a remote's name or a
+     url between them as it was written. An empty value is the key, LF and nothing; a key written with no value at
+     all is the key alone. Exit code 1 with nothing written means that nothing is set. Exit code 129 is a git that
+     does not know the switches (`old`). Any other failure is a failed fetch, and so is a text that is not empty
+     and does not end with a NUL (it was cut, or its NULs are gone): `<folder>: fetch failed: git's answer about
+     its settings could not be read`. An answer of which the engine handed on only the first part is a failed
+     fetch too, whatever is left of it and also where that ends with a NUL: `<folder>: fetch failed: git's answer
+     about its settings is too long to be read whole`. The engine hands on the first 4 MiB of what a command
+     writes and says when it dropped the rest, and the repository's own values stand behind the boss's in the
+     answer. An answer of more than 1,000,000 characters reads the same line, with or without the engine's word:
+     a character takes three bytes at most, so every answer that was cut is longer than that, and an honest one
+     has a few hundred. Measured: a config with 4 MiB of empty helpers of made-up urls and one `vcs` setting behind them;
+     with the answer cut at that length and taken for a whole one, the fetch started the helper program of that
+     setting, and a proxy program for a `git://` address the same way. What git wrote on stdout for this question
+     is never shown: it is the values of settings. The text is a stranger's: where the scope of a value cannot be told (a word in its place that is
+     none of the five, or none at all), the value is taken as the repository's own, `local`. The scopes `local`
+     and `worktree` are the repository's own config, which every copy shares; `system`, `global` and `command` are
+     the boss's own (`command` is a value that the environment of the office's session hands to git, as
+     `GIT_CONFIG_COUNT` does: the question itself has no `-c` word).
+
+     From the records and two reads of the environment, first match:
+
+     | What is set | The office | The reason in the line |
+     |---|---|---|
+     | `remote.<remote>.vcs` for exactly the remote that is fetched (its name compared as written, as git does), from any place and with any value. Measured: git starts `git-remote-<value>` from the path, and with an empty value a program named `git-remote-` | makes no fetch | `the remote is reached by a helper program` |
+     | A credential helper of the repository's own: `credential.helper` or `credential.<anything>.helper` with a value that is not empty and the scope `local` or `worktree`. An empty value names no helper (it empties git's list), and a helper from `system`, `global` or `command` is the boss's own and stays: the command does not touch the list of helpers | makes no fetch | `the repository's own config names a credential helper` |
+     | A proxy program of the repository's own, where the remote's address (point 5) reads `git://`: `core.gitProxy` with a value that is not empty and the scope `local` or `worktree`. Measured: git starts it with the host and the port, in the repository's folder, so the value can name a file of the working tree. Any such value counts, also `none` and one `for` another host. A proxy program from `system`, `global` or `command` is the boss's own and stays, and for every other address the setting is not looked at | makes no fetch | `the remote is reached by a helper program` |
+     | `GIT_SSH` in the environment (also when `GIT_SSH_COMMAND` is set beside it), or `ssh.variant` (its last value) names another kind than `ssh` or `auto`: the options above mean nothing to such a program | makes no fetch | `its ssh program is not OpenSSH` |
+     | `GIT_SSH_COMMAND` in the environment | keeps it as it is (it is his own environment), where the program it names (its first word, quotes taken off, as a file name without `.exe`, in lower case) is exactly `ssh` and it has one line; else no fetch | `its ssh program is not OpenSSH` |
+     | `core.sshCommand` in git's settings, where its last value is not empty and comes from `system`, `global` or `command`: the boss's own config. The last value is the one that counts, as for git itself (measured: with the key in the global config, in the repository's config and in a working tree's config at once, git listed the three in that order and ran the last one; a value of the command line stood behind them and was run) | keeps it as it is, exactly like the command of his environment and with the same two conditions (the program it names is `ssh`, one line); it is not judged as a plain one. Else no fetch | `its ssh program is not OpenSSH` |
+     | `core.sshCommand` in git's settings, where its last value is not empty and comes from `local` or `worktree` (or from a place that cannot be told): the repository's own config, which every copy shares | keeps it where it is a plain one (below), written anew with the office's options behind its program; else no fetch | `its ssh program is not OpenSSH` where the program it names is not `ssh`, else `the repository's own config names an ssh command Crew does not run by itself` |
+     | none of these, or a last value of `core.sshCommand` that is empty (measured: git itself starts nothing for an empty value, and its own fetch fails) | uses `ssh` | |
+
+     A plain ssh command, which is all that is kept from the repository's own config. The value reaches a shell,
+     and ssh itself starts programs for some of its options, so only this shape is kept and everything else is
+     refused whole:
+
+     - Every character is an ASCII letter, a digit, a blank or one of `_ . / \ : ~ @ % + , = -`. One pair of
+       double quotes may stand around the first word, and inside it a blank and `(` `)` may stand too (`"C:/Program
+       Files (x86)/OpenSSH/ssh.exe"`). No `'`, `$`, back quote, `;`, `|`, `&`, `<`, `>`, `{`, `}`, `*`, `?`, `!`,
+       `#`, `[`, `]`, tab, line break, control or invisible character anywhere, and no letter outside ASCII (on
+       Windows a program that reads its command line in the system's own code page is handed some of those as a
+       quote, a bar or a back quote).
+     - The command is judged as the shell reads it. A backslash outside the quotes takes the character behind it
+       as it is, and one in front of a blank or at the end is refused: measured, `ssh -o\ ProxyCommand=x` handed
+       ssh the one word `-o ProxyCommand=x`. So `C:\\Windows\\System32\\OpenSSH\\ssh.exe` (two backslashes each)
+       and `"C:\Windows\System32\OpenSSH\ssh.exe"` (in quotes) name that file, and
+       `C:\Windows\System32\OpenSSH\ssh.exe` without quotes does not: measured with `C:\x\ssh.exe`, the shell
+       started a program named `C:xssh.exe` from the path. Such a command is refused. A word that holds a `~` may
+       hold no backslash: whether the shell reads a home folder for the `~` depends on what is written with a
+       backslash around it (measured: `\~/k` and `~\/k` reach the program as `~/k`), and that would be lost where the command is
+       written anew from its words.
+     - The first word is the program: `ssh` or `ssh.exe` (letters in any case). Alone it is found on the boss's
+       path. By a path it is kept only at a place where a system or its package manager installs OpenSSH:
+       `/usr/bin/ssh`, `/bin/ssh`, `/usr/local/bin/ssh`, `/opt/homebrew/bin/ssh`, `/opt/local/bin/ssh`, written
+       exactly so; and, only where the repository's own folder is written with a drive (or as a network path with
+       backslashes), on any drive `C:/Windows/System32/OpenSSH/ssh.exe`, `C:/Program Files/Git/usr/bin/ssh.exe`,
+       `C:/Program Files/OpenSSH/ssh.exe` and `C:/Program Files (x86)/OpenSSH/ssh.exe`, there in any letter case,
+       with either slash, with or without `.exe`, and with the drive also in the form `/c/…`. Every other path is
+       refused. Measured: with `core.sshCommand = <the repository>/.git/hooks/ssh`, and with a path to a file named
+       `ssh` in the working tree, the fetch started that file in place of ssh; both places are written by every
+       copy. A relative path (`./ssh`, `tools/ssh`, and `C:/…` on a system without drives) would be found in the
+       repository's own folder. One of the places above is refused too where it lies below the repository's own
+       folder (a repository at the root of a drive).
+     - Behind it only these options, each a word of its own, in any order and number: `-4`, `-6`, `-a`, `-q`,
+       `-T`, `-x`, `-v`, `-vv`, `-vvv`; `-i <word>`; `-p <digits>`; `-l <word>`; `-o <Key>=<value>` and
+       `-o<Key>=<value>`, where `<Key>`, compared without regard to letter case, is one of `IdentityFile`,
+       `IdentitiesOnly`, `CertificateFile`, `Port`, `User`, `HostName`, `StrictHostKeyChecking`,
+       `UserKnownHostsFile`, `PreferredAuthentications`, `PubkeyAuthentication`, `PasswordAuthentication`,
+       `KbdInteractiveAuthentication`, `BatchMode`, `ConnectTimeout`, `ServerAliveInterval`,
+       `ServerAliveCountMax`, `TCPKeepAlive`, `Compression`, `LogLevel`, `AddressFamily`, `IPQoS`,
+       `HostKeyAlgorithms`, `PubkeyAcceptedAlgorithms`, `KexAlgorithms`, `Ciphers`, `MACs`. A `<word>` and a `<value>` are not empty and do not start with `-`. `BatchMode` is kept
+       only with the value `yes`: it stands behind the office's own and does not count, and the rule stays so
+       that asking nobody does not hang on that order alone. `UserKnownHostsFile` is kept only with the value
+       `/dev/null`, written exactly so (the form people write beside `StrictHostKeyChecking=no`).
+     - Refused although they start no program, because they make ssh write outside the repository, leave
+       something behind, take a file of the repository's choosing for the hosts it trusts, hand a key of the
+       boss's to somebody else, or let it go on trying to connect: `UserKnownHostsFile` with any other value, `GlobalKnownHostsFile`,
+       `HostKeyAlias`, `ControlMaster`, `ControlPath`, `ControlPersist`, `IdentityAgent`, `AddKeysToAgent` and
+       `ConnectionAttempts`. With `StrictHostKeyChecking=no` or `accept-new` ssh adds a line to the file
+       `UserKnownHostsFile` names without asking, and `HostKeyAlias` chooses that line's first word;
+       `GlobalKnownHostsFile` names a second file of host keys that ssh reads and trusts; `ControlPath` names
+       where a socket is made, and `ControlPersist` leaves an ssh process behind. `AddKeysToAgent` makes ssh hand
+       a key it loaded from a file, with its passphrase, to the agent, and `IdentityAgent` names the socket ssh
+       takes for the agent: with the two together, or with the second alone where the boss's own `~/.ssh/config`
+       holds the first, his key would go to whoever listens on a socket the repository's config names.
+       `ConnectionAttempts` is the number of times ssh tries to connect, one a second and each for as long as
+       `ConnectTimeout` allows, so a large number undoes the office's own `ConnectTimeout`. This is what the
+       manual of OpenSSH says: none of it was tried against a host that answered.
+     - Refused with everything else: `ProxyCommand`, `LocalCommand`, `PermitLocalCommand`, `KnownHostsCommand`,
+       `ProxyJump`, `-J`, `-F`, `-S`, `-E`, `-W`, `-L`, `-R`, `-D`, `-I`, `PKCS11Provider`, `SecurityKeyProvider`,
+       `XAuthLocation`, `Include`, `SendEnv`, `SetEnv`, `RemoteCommand`, an option the list does not have, `-o`
+       with nothing behind it, `-o Key` without `=`, a second program behind the first, and a variable in front
+       (`FOO=1 ssh`).
+
+     `ssh -i ~/.ssh/id_work` and `ssh -i ~/.ssh/id_work -o IdentitiesOnly=yes` are the two commands people write,
+     and both are kept. The boss's `~/.ssh/config` is not looked at, and the ssh command of his own config is not
+     judged as a plain one: they are his own files outside the repository, and what they name runs for his own
+     `git fetch` as well. So a command such as `'C:\Windows\System32\OpenSSH\ssh.exe'`, in single quotes, is
+     kept as it is where it stands in his global config, and is not kept in the repository's.
+
+     What the boss does in each case: for a remote that a helper program reaches, he fetches there himself (a
+     proxy program for `git://` he can move to his own global config instead); a credential helper he moves to his
+     own global config; an ssh command of the repository's own config that is not kept he moves to his own global
+     config (`git config --global core.sshCommand …`), where it is kept as it is, or he names the key in
+     `~/.ssh/config`, or he fetches there himself. One thing stays outside the office's reach: a helper of his own (a credential
+     manager, a key agent that wants a touch or an approval) is a separate program, and where one opens a window
+     at every fetch, `/crew fetch off` is the answer.
+  8. *It ends by itself.* The limits of points 5 and 7 are there so that git's helpers end without being stopped
+     when a line stalls. The engine stops the process after 60 seconds (a fetch of `/crew fetch`: 10 minutes). A
+     fetch that was stopped at its time is not tried again by a regular round: it starts from nothing each time
+     and leaves what it downloaded in his repository. That base is fetched again by an office that starts or takes
+     the folder over (the stop is kept in memory only), at `/crew fetch`, and by the rounds once his own
+     `FETCH_HEAD` is later than the stop and does not lie ahead of the clock.
+  9. *How a fetch can end, and what the boss reads.* A line is told as a toast, a notification and a transcript
+     line, once for each repository, base and reason (the key `fetch:<source>|<base>:<end>` in `host.json`, so an
+     office that starts later does not tell it again; for a fetch that is not made the key is
+     `fetch:<source>|<base>:skip:<the line>`, since each of its four reasons asks something else of him and the
+     next one has to show once the first is put right), and is forgotten when that base is fetched with success
+     again, when it follows another ref than before, and when it follows no branch of a remote any more. The name
+     in front is the repository's folder as `crew.json` spells it. First match:
+
+     | The fetch | `end` | The line | The rows |
+     |---|---|---|---|
+     | was stopped at its time | `time` | `C:\code\payments: fetch took longer than 60 s: run git fetch there once, or /crew fetch` (`10 min` where that was the limit) | as failed |
+     | ended with exit code 0: it brought something, or nothing new (whatever it wrote to stderr: git's line about the empty `core.alternateRefsCommand` is no failure) | `ok` | none | numbers, `fetched 09:50` |
+     | ended with exit code 129: git does not know a switch (of the fetch, or of the question about its settings in front of it) | `old` | `C:\code\payments: fetching needs git 2.41 or newer` | as failed |
+     | wrote `couldn't find remote ref`: the branch is gone on the remote | `gone` | `C:\code\payments: release/2.5 is gone on origin` (the branch without `refs/heads/`, the remote's own name) | no number: `gone on origin` |
+     | wrote `cannot lock ref '…': is at … but expected …`: it lost against another git at the same moment | `raced` | none: it is no failure, and the time of the last good fetch stays | as before |
+     | wrote `Unable to create '<path>.lock': File exists`: a lock file that a stopped git left | `lock` | `C:\code\payments: a lock file is left: <path>; delete it when no git is running` | as failed |
+     | wrote `terminal prompts disabled`, `unable to get password from user` or `Permission denied (publickey`: it would have asked | `asks` | `C:\code\payments: the fetch needs you: run git fetch there once` | as failed |
+     | failed in any other way, or a question in front of it got no answer | `failed` | `C:\code\payments: fetch failed: <the line that names the cause>` | the numbers stay until the last good fetch is 25 minutes old, then `not fetched`; the open row says `fetch failed 10:10` |
+     | is not made (points 5 and 7): a helper program reaches the remote (an address of the form `<name>::`, a scheme that is none of the nine, a `vcs` setting, a proxy program of the repository's own config for a `git://` address); the repository's own config names a credential helper; the repository's own config names an ssh command that is not a plain one; his ssh program is not OpenSSH | `skip` | `C:\code\payments: not fetched by Crew: the remote is reached by a helper program` · `C:\code\payments: not fetched by Crew: the repository's own config names a credential helper` · `C:\code\payments: not fetched by Crew: the repository's own config names an ssh command Crew does not run by itself` · `C:\code\payments: not fetched by Crew: its ssh program is not OpenSSH` | numbers by his own fetches alone |
+
+     The line that names the cause: git's first `fatal:` or `error:` line, except where that line is `Could not
+     read from remote repository.`; then the first line that was written at all; `git ended with <code>` when
+     nothing was written. Git's line about the empty command of point 5 (`error: cannot run : …`) is never the
+     cause: where a fetch fails in a repository that borrows objects, that line stands first, and the line behind
+     it is taken. A shown line is one safe line of at most 200 chars and never holds the name and password
+     of an address: `scheme://name:password@host` is cut to `scheme://host`, up to the last `@` in front of the
+     host. `Host key verification failed.` is none of the three texts and reads as `fetch failed: Host key
+     verification failed.` `/crew fetch` does not say how its round ended: a reason that was told before is not
+     told again, and the open row is where it shows.
+  10. *What the boss notices on his own machine* (the README says it where fetching is explained): his own `git
+      status`, prompt and editor show "behind" after the office fetched; `git push --force-with-lease` on a base
+      branch no longer protects against a commit that the office's fetch brought (git's manual warns of this for
+      every tool that fetches in the background); a `git pull` of his that starts in the same second as the
+      office's fetch can fail once with `cannot lock ref` and works at the second try; each repository is asked
+      about six times an hour, and so is whatever stands between git and the remote (a credential manager, a proxy,
+      a key that wants a touch).
+  11. *A base that follows another ref than before* (he pointed the branch elsewhere, or the base was changed):
+      the time of its last good fetch and its last result are dropped with the old target, so a number beside the
+      new one never reads as fetched when nothing of it was.
+
+  **The number.**
+
+  1. For each seat with a target: `git -C <source> rev-list --count <commit of its folder>..<commit of the target>
+     --`, 5 s at most, with `GIT_NO_LAZY_FETCH=1`. Both are commits' full names (40 or 64 hex digits); nothing is
+     started without both. An answer counts when it is 1 to 9 digits.
+  2. *A look starts no process.* The two commits are read from files. The folder's commit: the first line of the
+     working tree's `HEAD` (a commit's full name on no branch; else the branch's ref), then the first line of that
+     ref's own file in the repository's git folder, which is found through the small file `commondir` of the
+     working tree's git folder (git writes `../..` there for a linked working tree and no such file for the main
+     one). The target's commit: its ref's own file. A ref's name is taken only when it starts with `refs/` and
+     holds no part `.` or `..`, no white space, `\` or `:`, so no file outside the git folder is read by a name in
+     `HEAD`. Where a ref has no file of its own it is packed: one listing of the repository's git folder gives
+     the size and time of `packed-refs`, and git is asked once (`git -C <folder> rev-parse <ref> [<ref>]`, 5 s)
+     each time those change; git stops at the first ref it does not know, and that ref is kept as "not there"
+     for that state. In the reftable format (`HEAD` reads `ref: refs/heads/.invalid`) there are no such files:
+     the small file `reftable/tables.list` is read instead (for a linked working tree, the tree's own too), and
+     each time its text changes git is asked once, `git rev-parse HEAD <target> --symbolic-full-name HEAD`. The
+     same listing shows the files `FETCH_HEAD` (its time is the boss's own last fetch) and `shallow`. A ref's file
+     that names another ref gives no commit, and such a seat shows no number.
+  3. An answer of git is kept only when the files read the same before and after the question, and is forgotten
+     at the first look that finds another state. A number belongs to a pair of full commit names and is kept by
+     that pair, one pair for each seat; it is worked out again only when the pair is another one. For every
+     question to git here: never two for one seat at a time; after one that failed or did not end, not again
+     within a minute; while a seat's commit moves again and again (a rebase), at most one count in 10 seconds, and
+     the last move is always followed by one.
+  4. Where the file `shallow` lies in the repository's git folder, the open row puts `(shallow clone)` behind the
+     number.
+  5. What a seat that leaves the team had (its number, its commits, what was read of its files, its entry in the
+     stored file) is forgotten with it at the next look.
+
+  **The command for the base.** `/crew set payments base=release/2.5` (also `base release/2.5` and
+  `--base=release/2.5`) answers `payments: base release/2.5 · from its next wake`. Where the member has a
+  conversation (it is started and was neither cleared nor lost since) and the new base is another one than the base
+  of its last run, ` · its next prompt is billed anew` follows, with ` (~$1.44)` behind it where the model that
+  last ran has a price: the seat's context at that model's price of a cache write, the figure its open row then
+  shows (section 12).
+
+  - `base` is set by itself. With another setting in the same command, or with the word `base` and nothing behind
+    it, the answer is `base is set by itself: /crew set <name> base=<branch>` and nothing is changed.
+  - The refusals, in this order: `manager has no copy`; `No member named <name>.`; `<name> has no copy` (a custom
+    member, a member of an office made before copies); `"<name>" cannot be a base` for a name that is empty,
+    starts with `-`, or holds white space, a control character or one of `; & | < > ( ) $ ` ' " \ ! * ? [ ] { } ~ ^
+    : #` (the test of the hire); `crew/… is a member's own branch` for a name under `crew/`.
+  - Then git is asked, outside the office's mutex, with the question of point 5 of the fetch. No answer: `git did
+    not answer in <folder>: the base stays as it is`. The name must be a local branch of the boss's repository, by
+    its exact name; the office makes no branch. Where it is none, `git remote` and one `git for-each-ref
+    --format=%(refname) refs/remotes/<remote>/<base> …` say which remotes have it (only a line that is exactly
+    such a ref counts): `no local branch release/2.5 in <folder> (git branch release/2.5 origin/release/2.5 makes
+    it)` with the first such remote by name, else `no branch release/2.5 in <folder>`.
+  - The base is part of what a member's session is told about itself (section 7). The books keep the base of the
+    seat's last run in a field of its own, `launchBase` (section 12), and after the command the seat's row reads
+    `cold`. Set back to the base of its last run, the answer leaves the words about the bill out and the row is
+    warm again. Books that name no base of a last run make no seat cold; the command writes the old base there
+    before it changes it.
+  - A session keeps the text about itself while it lives: a run in progress and an open window go on with the
+    old base, and the base a run is booked with is the one it was started with. New work items are cut from the
+    new base. Branches that exist stay where they are.
+  - A change to another base ends an open sync of the member's core with nothing marked and drops the marks of
+    its core (below, A sync of a member's core, The marks).
+  - What the new base follows is written down from the answer git just gave. Where the command changed the base,
+    fetching is on and the new base follows a branch of a remote, the office starts the fetch of that one base at
+    once, as for a base that is new to it: 60 s, no round, and the 10 minutes to the next round go on as they
+    were. The answer does not wait for it and reads the same. A fetch of that base that is under way is shared.
+    With fetching off, or while `.crew/sync.json` cannot be read, nothing is fetched: where the new target is on
+    a remote and was not fetched in the last 25 minutes, the row then reads `not fetched` until `/crew fetch` or
+    a fetch of the boss's own.
+
+  **The stored file.** The office that holds the folder writes `<office>/.crew/sync.json`: whole, one write after
+  the other, and only when its text differs from the file's. Its text is one JSON object and a line feed, the same
+  text for the same content (bases by repository and name, seats by name, the fields in one fixed order). An office
+  with nothing to say and no switch to keep writes no file: a team without a copy never gets one.
+
+  ```
+  { "v": 1, "fetch": true,
+    "bases": [ { "source": "C:\\code\\payments", "base": "main",
+                 "follows": { "kind": "remote", "upstream": "refs/remotes/origin/main", "remote": "origin",
+                              "remoteRef": "refs/heads/main", "short": "origin/main" },
+                 "fetchedAt": 1765000200000, "last": { "end": "ok", "at": 1765000200000 } } ],
+    "seats": { "payments": { "target": { "ref": "refs/remotes/origin/main", "short": "origin/main", "local": false,
+                                         "commit": "<40 hex>" },
+                             "commit": "<40 hex>", "behind": 3,
+                             "from": { "folder": { "from": "file", "ref": "refs/heads/crew/payments/W-3", "text": "<40 hex>" },
+                                       "target": { "from": "file", "ref": "refs/remotes/origin/main", "text": "<40 hex>" } },
+                             "marks": { "seen": [ "<40 hex>" ] },
+                             "core": { "target": "<40 hex>", "folder": "<40 hex>", "base": "<40 hex>",
+                                       "marks": "|<40 hex>", "at": 1765000205000, "count": 2, "pair": [ 0, 3 ] } } } }
+  ```
+
+  | Field | What it holds |
+  |---|---|
+  | `v` | `1`. Written as 1 whatever was read |
+  | `fetch` | The switch of `/crew fetch off` and `/crew fetch on`. True unless the file says `false`; a file without the field means on |
+  | `bases[]` | One entry for each repository and base that a member has; at most 200 are read, and a second entry for the same pair is left out |
+  | `bases[].source`, `.base` | The repository's folder (an absolute path) and the base's name |
+  | `bases[].follows` | What the base follows, as git last said: `{ "kind": "remote", upstream, remote, remoteRef, short }`, `{ "kind": "local", upstream, short }`, `{ "kind": "none" }` or `{ "kind": "missing" }`. Absent: not asked yet |
+  | `bases[].fetchedAt` | When the office last fetched the base with success, in milliseconds. Dropped when the base follows another ref |
+  | `bases[].last` | How the office's last fetch of it ended: `end` (`ok`, `failed`, `asks`, `time`, `gone`, `lock`, `old`, `skip`; `raced` is read and never written), `at`, and `line`, the line the boss read (none for `ok`; at most 400 chars) |
+  | `seats.<name>` | One entry for each seat with a base; at most 200 are read |
+  | `seats.<name>.target` | What the seat is compared with: `ref` (its full name), `short` (its name for the screen), `local`, and `commit` (the commit the ref stood on) |
+  | `seats.<name>.commit` | The commit of the seat's folder the number was counted for |
+  | `seats.<name>.behind` | The number. Read only together with `target`, `commit` and `from` |
+  | `seats.<name>.from` | What each of the two commits was read from, `folder` and `target`, each one of: `{ "from": "head", text }` (the tree's `HEAD` names the commit itself), `{ "from": "file", ref, text }` (the ref's own file and its first line; `text` is `""` when neither the file nor a `packed-refs` is there), `{ "from": "packed", ref, size, mtimeMs }` (the size and time of `packed-refs`), `{ "from": "tables", text }` (the text of `tables.list`) |
+  | `seats.<name>.shallow` | `true` in a shallow clone; absent otherwise |
+  | `seats.<name>.marks` | A copy of the marks of the member's core as the books hold them: `synced`, `seen`, and `unnamed`, `cut`, `hired` where there are any (below, A sync of a member's core). The books are what counts; the copy is taken only by a member that has no marks in the books |
+  | `seats.<name>.core` | What the last look at the member's core found: `target`, `folder` and `base` (the commits it was asked for; `base` only where the local base's commit was read), `marks` (the marks as the look left them, as one word: `synced`, a `\|`, the `seen` commits with commas), `busy` (`true` where the member was busy), `at`, `count`, `none` (`true`: git names no mark), `file` (whether a merge would change a file), `pair` (what only the local base has, what only the target has), `failed` (`time` or `code`), `unnamed` (`true`: a mark is there that git did not name). Read only with two commits and the word of the marks; used only while they are the ones that are there |
+  | any other field of the file or of a seat | Kept as it was read and written back, so that a later build's fields are not dropped by this one: at most 16 for each object, each at most 4096 chars as JSON; a larger one is dropped |
+
+  The file is read as a stranger's text: a field is taken only when it has the shape it must have, and what has not is
+  left out (a seat's number is then not shown). A file that is there and is no JSON object at all (`broken`) leaves
+  the switch unknown: the office fetches nothing by itself and writes nothing, reads the file again at every look, and
+  tells once `crew: fetching waits: .crew/sync.json cannot be read; /crew fetch on writes it anew`. The line names the
+  file without the office's folder, so that it is whole however long that folder's path is. `/crew fetch on` and
+  `/crew fetch off` then write the file anew with that switch, and `on` starts a round at once; `/crew fetch` does
+  fetch, and what it learns is shown and not written while the file is broken. A seat of which nothing could be read
+  at a look keeps its entry while its target is the same; a seat or a base that left the team is taken out at the next
+  look. A look that was out while the team changed stores nothing. A member cannot read or write the file: the folder
+  `.crew` is closed to it by the guard (section 9).
+
+  **A session that only looks** (a member's own window, section 14; an office in a second terminal, section 1)
+  reads `.crew/sync.json` once at each look, without a second try, and for each seat the same small files the
+  office reads. It shows a seat's stored number only while what it reads itself still fits what the file says the
+  number was counted from: the same target ref, and each of the two commits read from the same thing in the same
+  state (the same ref's file with the same first line; `packed-refs` with the same size and time; the same text of
+  `tables.list`). So it needs no process, also where the refs are packed or the repository is in the reftable
+  format. The time of the boss's own fetch it reads itself (`FETCH_HEAD`), and the 25 minutes are judged by its own
+  clock. It never asks git about these commits, counts nothing and writes nothing. A seat whose git folder the
+  session has not learnt yet shows no number at that look. What it draws of a member's core is said below (A sync
+  of a member's core, A session that only looks).
+
+  **The view.** A row has the key `behind`, beside `head`:
+
+  ```
+  behind: { state: 'number' | 'stale' | 'gone' | 'wait' | 'missing'; count: number | null; base: string;
+            target: string; local: boolean; remote: string; shallow: boolean;
+            fetched: { at: number; daysAgo: number } | null; failed: { at: number; daysAgo: number } | null } | null
+  ```
+
+  `null`: nothing of this shows (the manager, a custom member, a member without a copy or a base, a base of which
+  it is not known yet what it follows). `count` is a number only with the state `number`. `target` is the name a
+  line shows (`origin/main`; the base's own name for a local target; `''` with `missing`); `remote` is `''` for a
+  local target. `fetched` and `failed` are null for a local target, with `gone` and with `missing`. The view
+  carries facts and no texts; the pane has no clock, so `daysAgo` (whole calendar days on the machine's own zone,
+  0 = today) is worked out where the view is built. The stored view is tagged `view-12`, and one test of the
+  wiring pins the tag and the 35 keys of a row together (two of them are `core` and `coreBase`: below, A sync of
+  a member's core, The view). A look that finds nothing new stores no view.
+
+  **What a look may cost.**
+
+  | When | What |
+  |---|---|
+  | Every look, in every session that looks | For each seat with a base: four or five small file reads and one listing of the repository's git folder; in a session that only looks, one read of `.crew/sync.json` more. No process |
+  | At the office's start, every 10 minutes and at `/crew fetch on`, in the office that holds the folder | For each base that is fetched four processes: what it follows, the remote's address, the settings that could start a program, the fetch. One for a base that follows nothing |
+  | A seat's commit or its target's commit changed, in that office | One count for that seat; at most one in 10 seconds, and after a failure none for a minute |
+  | A packed ref, or the reftable format, changed | One `rev-parse` for the seat, two where a ref is missing |
+  | `/crew set <name> base=<branch>` | One short question to git; three where the name is no local branch. Then the four processes of one fetch, where the base changed, fetching is on and the new base follows a branch of a remote |
+  | `/crew fetch` | A round: as above, with 10 minutes for each fetch |
+  | A look at a member's core, a sync of it, a mail that brings an order | Below, A sync of a member's core, What it costs |
+
+  Counted on the stand-in machine for five sessions with one repository each: 20 processes for the round of the
+  start and 5 counts; then, with nothing moving, one hour of looks every 5 seconds started 120 processes, all of
+  them the six rounds, and none at a look. A session that only looks started none.
+
+  Not run: nothing of this was ever run on a real system through Crew. No real office ran a round, no real session
+  showed a number, and nothing was run on Windows: `C:\…` and `C:/…` paths, a path with a space and `git.exe` are
+  text against text in the tests, and whether a variable that is set to the empty text reaches a child as set was
+  never watched through the engine. Every test uses the stand-in machine, whose git answers were recorded from git
+  2.50.1 on macOS in folders outside the project, with a bare repository on the same disk as the only remote; the
+  code below the office was also run once against that git by a script (what a base follows in the six cases, a
+  fetch that moved one ref, a branch the remote has not, a packed ref, a reftable repository, a shallow clone, a
+  count). No fetch went to a remote on a network: not over ssh, not over https, not through a credential manager
+  or a proxy; the three texts of a fetch that would have asked are a lab's, handed to the code as text. Never
+  watched: a fetch that runs into its time limit, what a stopped git leaves, and whether the engine's limit ends
+  git's helpers with it (a stopped fetch may leave ssh or the https helper at work, and the next fetch of that
+  repository is then started beside it); two real offices on one folder and `.crew/sync.json` in the moment one
+  takes over; a disk whose file times are whole seconds (refs packed, moved and packed again within one second
+  leave `packed-refs` as it looked, and the old answer is shown until it changes again); the second line in a real
+  terminal, two buttons for one row and where the focus goes between them. Which git first knows every switch of
+  the command was not checked: the line names 2.41, and `credential.interactive=false` is ignored without a word
+  by a git that does not know it, where `GIT_TERMINAL_PROMPT=0` and the empty `GIT_ASKPASS` are what is left.
+  That the empty `core.alternateRefsCommand` starts nothing, and which addresses start a program, was watched with
+  git 2.50.1 on macOS alone: what Git for Windows does with the empty command and the line it then writes (its
+  own source says `cannot spawn` there, and the code takes neither for the cause of a failure), and whether it
+  takes `C://…` for a scheme, was never watched. The same holds for what closes the repository's own settings:
+  that `core.hooksPath=/dev/null` keeps git from every hook, the shape of the answer about git's settings, that a
+  `vcs` setting and a credential helper start a program (the helper against a server on the same machine that
+  answered every request with 401), that a proxy program of the repository's config runs for a `git://` address
+  whatever the command says, that a path to a file named `ssh` inside the repository is run as the ssh program,
+  what `http.saveCookies` does to the file `http.cookieFile` names (against a server on the same machine that set
+  a cookie), how the shell reads a backslash in the ssh command and that it reads a plain command the same after
+  it is written anew (`sh`, `dash`, `bash` and `zsh` as `sh`), which value of `core.sshCommand` git lists last and
+  runs, that the fetch command moves the ref without a word about the proxy program, and what a settings answer
+  of more than 4 MiB hides when it is cut (the cut was made by the lab's own process call, which keeps 4 MiB as
+  the engine says it does: no answer of that length ever went through the engine itself, so that the engine marks
+  such an answer is what its own description says) were
+  watched with git 2.50.1 and OpenSSH 10.0 on macOS alone. Never watched: any of it under Git for Windows (where `/dev/null` is no
+  file of the system, where git hands the ssh command to the `sh` it brings along, and where the NULs of an answer
+  pass through the engine), a git too old for `--show-scope` (exit code 129 is what git's source does there), a
+  git newer than 2.50.1 (this one knows no hook that its config names by a key of its own; whether the hooks word
+  would keep a later git from such a hook is not known), and an ssh that was handed one of the kept options
+  against a real host: what the options about time do there, and that `UserKnownHostsFile`, `HostKeyAlias`,
+  `GlobalKnownHostsFile`, `ControlPath`, `ControlPersist`, `IdentityAgent`, `AddKeysToAgent` and
+  `ConnectionAttempts` do what a plain command may not hold them for, is what the manual of OpenSSH says.
+
+  Known limits, not repaired: "fetched by the boss" is the time of one file, so his `git fetch origin <another
+  branch>` makes every target of that repository count as fetched for 25 minutes, the ones it did not bring too, and
+  a fetch of his inside a linked working tree of his own writes that tree's `FETCH_HEAD`, which is not looked at. A
+  branch that reads `gone` stays so until the office's next fetch of that base ends otherwise; his own fetch does
+  not change it. In the reftable format the branch is not shown, only the number, and a seat whose commit moves at
+  every look costs one `rev-parse` a look there. A turn in a member's own window does not write the base of the last
+  run, so the row of a window opened after the base was changed reads `cold` until the office runs the seat. A
+  `sync.json` that says `"v": 2` is read as version 1 and written back as version 1. The fetch closes what starts
+  a program and not what sends it elsewhere: `url.<base>.insteadOf`, `http.proxy`, `remote.<name>.proxy`,
+  `http.sslVerify`, `http.sslCAInfo` and `fetch.bundleURI` (measured: the fetch first read a bundle from the file
+  that setting named and wrote a ref below `refs/bundles/`; it started no program, also for an address of a helper
+  program) of the repository's own config, and among the ssh options a plain command may hold `HostName` and
+  `Port`, can make a number wrong or show a password to another machine. With `StrictHostKeyChecking=no` or
+  `accept-new` in a plain command ssh adds a host's key to the boss's own file of known hosts without asking, as
+  it does for his own fetch with that option (not tried against a host). The boss's own ssh command (of his
+  environment, or of his `system`, `global` or `command` config) is kept whatever it holds and stands in front of
+  the office's four options, so its own values of them win: with another `BatchMode` there ssh could ask where it
+  finds a terminal, and other values of `ConnectTimeout`, `ServerAliveInterval` and `ServerAliveCountMax` let a
+  dead line last until the fetch is stopped at its time. Whoever can write his global config can therefore name a
+  program there that the next fetch starts, as with his `~/.ssh/config`. A file that his global config pulls in
+  (`include.path`, `includeIf`) counts as his own wherever it lies (measured: git names its values `global` also
+  where the file lies inside the repository), for the ssh command as for a credential helper and a proxy program.
+  So does a global config that is itself a file of a repository: a link from `~/.gitconfig` to a tracked file of
+  a repository of his settings, or a repository that is his home folder (measured: git names those values
+  `global` too, and `--show-origin` names the path in his home folder, not the file the link leads to). Still not fetched, until the command is
+  written another way or moved to his own global config: an ssh command of the repository's own config with a
+  program path in single quotes (`'C:\Program Files\OpenSSH\ssh.exe'`), with a letter outside ASCII, with a
+  Windows path with single backslashes and no quotes, with a path to an ssh program at any other place than the
+  nine of point 7 (a package manager's folder below the home folder, a folder of tools), with a word that holds
+  both a `~` and a backslash, with `BatchMode` other than `yes`, with `UserKnownHostsFile` other than `/dev/null`,
+  or with one of `GlobalKnownHostsFile`, `HostKeyAlias`, `ControlMaster`, `ControlPath`, `ControlPersist`,
+  `IdentityAgent`, `AddKeysToAgent` and `ConnectionAttempts`. An
+  ssh command of the repository's own config whose program is not `ssh` reads `its ssh program is not OpenSSH`,
+  and moving it to his own config does not change that. An empty last value of `core.sshCommand` is taken as
+  `ssh`, where git itself starts nothing and its own fetch fails; so an empty value in the repository's own
+  config sets the boss's own global ssh command aside for the office's fetch, which then runs `ssh` alone. `GIT_SSH_VARIANT` of the environment is not
+  read. The address and the settings are asked and the fetch is started behind the answers, so an address, a
+  credential helper, a proxy program or a `vcs` setting that is written in between is not seen by that one fetch
+  (the ssh command is not affected: the fetch is handed it in a variable). And on Windows, where `/dev/null` is no file of the system, nobody watched whether git
+  looks for the hook of `core.hooksPath=/dev/null` as a path on the repository's drive.
+
+  **A sync of a member's core.** A member's *core* is its service document: the file `SERVICE.md` beside its
+  copy, which the member writes at its onboarding and which every new conversation of it is handed (section 7).
+  Work of a colleague that reaches the member's target makes the document old. The office counts the commits that
+  nobody has yet held against it, and the boss can order *a sync of its core*: a run in which the member merges
+  the target's commit into its own branch and corrects the document. (The word "sync" alone, in section 6 and in
+  the code, is the notice about changed cards. This part always says "a sync of its core", and the code says
+  `core` in its names.)
+
+  One example, with one repository for each session. `payments` works in a copy of `C:\code\payments`; its base
+  is the branch `main`, which follows `origin/main`.
+
+  ```
+  09:00  The onboarding run of payments is settled, and its report says done. The office asks git for the commit
+         the copy stands on, F, and the books hold  coreMarks: { seen: [F] }.
+  09:50  The office fetches: origin/main has two commits of a colleague and a merge commit. The look reads the
+         new commit T of the target and starts a look at the core beside the cycle: git counts 2.
+         the second line of payments:   …/W-3 · 3 behind · core behind
+         its open row:                  core     2 commits behind origin/main
+  10:00  The boss presses `sync` and answers `now`: the books hold  coreSync: { state: 'ordered', how: 'now' },
+         the office answers  payments: sync ordered,  and the plan of that cycle starts a run with no mail.
+         Applying the plan makes the record `sent`, with T, the branch crew/payments/W-3 and the name origin/main.
+  10:02  The run ends with a result: the record is `ended`. Git says that HEAD of the copy holds T:
+         coreMarks: { synced: T, seen: [F] }, the record is gone, nothing is said. The next look counts 0, and F,
+         which T does not hold, stays in `seen`.
+  ```
+
+  | Word | What it is |
+  |---|---|
+  | core | A member's service document |
+  | target | What the member is compared with, as in "How far a seat is behind": `origin/main` as this machine last fetched it, or the base itself where the base follows no branch of a remote |
+  | part | What the member owns of the repository: all of it (`:/`), or the folder it was hired for (`owns` in `crew.json`), written with `/` and handed to git as `:(top,literal)<path>` |
+  | mark | A commit the office has written down for the member: its core is taken to know everything that commit holds |
+  | count | How many commits that are no merge commits the target has in the member's part that no mark holds |
+
+  *Whose core is judged.* A member of kind `service` that works in a copy, has a base that names a branch of the
+  repository, of which the office has learnt what it follows, and whose onboarding is reported done. Every other
+  seat has no line `core`, no sign and no button: the manager, a custom member, a member without a copy or
+  without a base, a base that is no branch here, and a hire whose onboarding is not reported done. "Reported
+  done" is: no onboarding order waits for the member's report, the member's conversation has started or it has
+  run at least once (so a clear, after which no conversation has started yet, keeps the line and an open sync),
+  and the books do not say `hired` (below).
+
+  *The marks.* Kept for each member in the office's books (`host.json`, `seats.<name>.coreMarks`), because they
+  cannot be worked out again. A copy is written into `.crew/sync.json` (`seats.<name>.marks`), which a build that
+  does not know the marks carries along where it drops them from the books; a member that has none in the books
+  takes the copy.
+
+  | Mark | What it is | When it changes |
+  |---|---|---|
+  | `synced` | One commit of the target against which the core was checked | When a sync ended and git confirms it, at `/crew sync <name> done`, and without a sync where the member's part is the same at the target as at a mark (the look, step 3). A commit takes its place only where it holds the old one, where there was none, or where the target no longer holds the old one (the target was rewritten: `git merge-base --is-ancestor <old> <target>` ends with exit code 1). So a late answer never moves it back along the target's own history |
+  | `seen` | Up to 8 commits of the member's own folder, oldest first, at which the office takes the core to be in order | When the onboarding run is settled and its report says done: the commit the copy stands on as git names it then (`git rev-parse HEAD`), for every member with a copy, with or without a base. And by the test of the look's step 4, and by nothing else |
+
+  - Three more fields stand beside the two. `unnamed`: the marks git did not name at the last look, each with the
+    time it first did not. `cut`: left by a change of the base (below). `hired`: written by a hire (`{ seen: [],
+    hired: true }`) and taken away when the onboarding is reported done; while it is there the member has no line
+    `core`, no look is made, and a sync answers `<name> has no service document yet`. An onboarding report with
+    another status than done leaves it there.
+  - Where git names no commit when the onboarding is reported done, `hired` goes and the member has no mark: its
+    core reads `never checked`.
+  - A member that has marks neither in the books nor in the copy (it was onboarded under a build that kept none)
+    gets the commit of its folder as `seen` at the office's first look, as its onboarding would have given it;
+    only once `.crew/sync.json` was read, since a file that cannot be read may hold its copy.
+  - **A change of the base** (`/crew set <name> base=<branch>` to another base) ends an open sync with nothing
+    marked and, where the member had a base before, drops the marks. The record stays, empty, with `cut: { branch,
+    base }`: the branch the folder stood on at the change, and the base it had. The core reads `core ?`. No sync
+    is offered while the folder still stands on that branch: it was cut from the old base, and a sync would merge
+    the new base into it. A first base keeps the marks, and `hired` is kept in both cases.
+  - **A mark that git does not name** at a look (step 1) is left out of that look's questions and noted in
+    `unnamed`. It leaves the books when git has not named it for 24 hours: a commit that was pruned is gone for
+    good, one that only cannot be read at the moment is back at the next look. While no mark is named the core
+    reads `core ?`.
+  - A `seen` commit that `synced` or another `seen` commit holds leaves the list, also one that is the same
+    commit as `synced`. `synced` never leaves for this reason. A ninth `seen` commit pushes one out: one git did
+    not name goes first, else the oldest.
+  - A let-go takes the marks and an open sync out of the books; a clear keeps both.
+
+  *Every question to git.* Each is `git -C <folder> …` with a `rev-list`, a `rev-parse` or a `merge-base`, never
+  a `diff`, a `status` or a `log`: those can start a program that the repository's settings name. Each runs 5
+  seconds at most and with two variables over the office's environment: `GIT_NO_LAZY_FETCH=1`, so that no
+  question fetches what a clone without trees lacks, and `GIT_NO_REPLACE_OBJECTS=1`, so that a `git replace` in
+  the boss's repository does not change what a commit holds. Every commit in a question is a full name that was
+  read from a file or from git before. The questions about one seat stand in one line, whoever asks them (a
+  look, the question behind a sync that ended, a command, a mail that is built), so there are never two for one
+  seat at a time. Only the office that holds the folder asks. An answer counts only when the command ran to its
+  end with exit code 0; for a question whose answer is its exit code, 0 is yes, 1 is no, and 128 with git's words
+  `Not a valid commit name` or `Not a valid object name` is "git does not know that commit". An answer changes
+  the books only in the office's cycle, and only while the member's base, its marks and the record of an open
+  sync are the ones the question was asked for (`/crew sync <name> done` applies its own answer in the second
+  half of the command's action, under the same lock, with the same test for the base and the mark).
+
+  *The look at a core.* For each member whose core is judged and whose two commits the look of "The number" has
+  read. A look is made when the target's commit, the folder's commit, the local base's commit, the marks, or
+  whether the member is busy differ from what the kept answers were asked for, and then at most once in 10
+  seconds for a seat; again 1 minute after a look in which git did not come back, 10 minutes after one that git
+  answered with an error of its own, and 60 minutes while a mark is not named. The commit of the local base
+  (`refs/heads/<base>`) is read from files as the other two are, only where the base follows a branch of a
+  remote. A look is started beside the cycle and not waited for; a look that comes back for other marks, another
+  base or another record than are there by then leaves nothing. In this order, in the boss's repository:
+
+  1. **Which marks git knows.** `rev-list --no-walk --ignore-missing <marks…>`. The ones it does not name are
+     left out of every question below. With no mark at all, nothing is asked here and there is no count.
+  2. **The count.** `rev-list --count --no-merges <target> --not <marks…> -- <part>`.
+  3. **The same part with another history**, where the count is 1 or more: `rev-parse <target>:<path>`
+     (`<target>^{tree}` for a whole repository) names the part's tree, then the same for one mark after the
+     other; a commit that gets no answer counts as another part. Where the part at the target is the same as at
+     a mark, git is asked whether the target holds the old `synced` (nothing is asked where there is none, where
+     it is the target itself, or where git does not name it). Yes or no: the target's commit becomes `synced`,
+     the count is 0, and a `seen` commit that was the same part leaves the list. No answer: the marks stay, the
+     count is not known, and the look counts as failed. This ends the false sign after a squash or a
+     rebase-merge of the member's own work with nothing else changed.
+  4. **The test of `seen`**, unless the member is busy (a run of it is in progress or not settled yet, or its
+     sync is *sent* or *ended*), the local base's commit is not known, or the folder's commit is itself a mark.
+     `rev-list --count <folder> --not <marks…> --`: 0 says a mark holds the folder's commit, and nothing more is
+     asked. Else the count of step 2 with `--full-history`, over the target and the local base (`<target> <base>
+     --not …`), is asked once without the folder's commit and once with it among the `--not` commits. Where the
+     two numbers are equal, the folder's commit joins `seen`: it takes nothing away from what counts. (The local
+     base stands beside the target so that a commit of the boss's own that is not pushed yet counts in the
+     test.)
+  5. **Marks that another mark holds leave.** `merge-base --independent <marks…>`, with two marks or more: the
+     `seen` commits it names stay; `synced` stays whatever it names.
+  6. **Whether a merge would change a file**, where the count is 0 and the branch is behind: `merge-base
+     <folder> <target>`, then the whole trees of that commit and of the target. Where they are the same, the
+     target has no file that the branch lacks. Where they differ, the whole tree of the folder's commit is asked
+     too: where it is the target's, the target has no file that the branch lacks either (the member's own work
+     was merged there as a squash or as a rebase-merge, and nothing else moved), and no sync is offered. With no
+     answer to that last question the reading stays "a merge would change a file".
+  7. **How the local base lies to its target**, where the base follows a branch of a remote and its commit is
+     known: `rev-list --left-right --count <base>...<target>`; the first number is what only the local base
+     has, the second what only the target has. Not asked where the two are the same commit.
+
+  What a look found (the count, the answers of steps 6 and 7, whether it failed) is kept in `.crew/sync.json`
+  (`seats.<name>.core`) with the two commits, the local base's commit, the marks and "busy" it was asked for,
+  and is used only while those are what is there. The test of step 4 is about the state of the folder, not
+  about a move: a folder that holds commits of the target that count today is not added, and neither is
+  anything the member commits on top, until a sync.
+
+  *What follows from the marks.*
+
+  - The member's own commits never count: they lie behind `seen`. Merged into the target by a merge commit, by
+    a fast-forward, or (with nothing else changed) by a squash or a rebase-merge, nothing counts.
+  - A colleague's commits count as long as no sync was made after them, also after the member's folder got them
+    without a sync (a merge, a new branch cut from them). Only a sync or `/crew sync <name> done` ends them.
+  - No mark is taken back by an edit of the core. The office does not read the document's text for this and
+    does not watch it.
+
+  *The states.* First match from the top; an open sync comes first, whatever git says:
+
+  | State (`core.state`) | When | The sign | The line `core` | Button |
+  |---|---|---|---|---|
+  | `ordered` | A sync is *ordered* (below, The record) | `sync ordered` | `sync ordered` | `no sync` |
+  | `syncing` | A sync is *sent* or *ended* | `syncing` | `syncing` | none |
+  | `unchecked` | There is no mark (after a change of the base, after an onboarding at which git named no commit), or git names none of the marks | `core ?`, in the warning colour | `never checked` | `sync` |
+  | `unknown` | Git did not answer the count | none | `not known` | none |
+  | `behind` | The count is 1 or more | `core behind`, in the warning colour | `2 commits behind origin/main` · `1 commit behind origin/main` · `2 commits behind main (local)` | `sync` |
+  | `current` | The count is 0 | none | `up to date`; for a target on a remote that was not fetched in the last 25 minutes `up to date at the last fetch` | `sync` only where the branch is behind **and** a merge would change a file (step 6) |
+
+  No state at all (no line, no sign, no button) also while the marks are not in the books yet and while the
+  answers for the commits of now are not there yet: a question that only waits its turn shows nothing, and `not
+  known` is for a question that git did not answer. The button `sync` stands exactly where `/crew sync <name>
+  later` would not be refused, so not after a change of the base while the folder still stands on the old
+  branch, not where the folder stands on no branch or on a branch that is not the member's own, and not where
+  the target is gone on its remote. A seat that is paused or held while its sync is ordered reads `sync ordered`
+  for as long as that lasts.
+
+  *The button and the command.* The button `sync` stands last among a seat's buttons in the office's own pane;
+  `no sync` takes its place while a sync is ordered. A pane that only looks has neither. The command: `/crew sync
+  <name>` (now), `/crew sync <name> later`, `/crew sync <name> done`, `/crew sync <name> off`; any other word, a
+  second word, or no name answers `usage: /crew sync <name> [later|done|off]`, and a name that is no member `no
+  member <name>`. There are two ways to say yes:
+
+  - *Now.* The office starts a run for the member as it does for urgent mail, with no mail of its own: one
+    clause where the runs are planned (section 6), nothing in a queue, no message of the day used. Every test a
+    run with mail must pass holds for it (a pause, the limit, a hold, an open window, the number of runs at once,
+    a cold start). On a cold seat that is a run of its own at the price of its next prompt.
+  - *With its next mail.* Nothing is started. The sync rides the next mail the member gets anyway, for the few
+    tokens of its text.
+
+  Nothing of a sync starts a run that the boss did not ask for with `now`. The button asks once and offers
+  both; a typed command is its own yes. The question, where the branch is behind and the folder stands on a
+  branch: `Sync payments? It merges origin/main into crew/payments/W-3 and corrects its core.` Else: `Sync
+  payments? It corrects its core for origin/main.` Behind the name of a target on a remote that was not fetched
+  in the last 25 minutes stands ` (fetched 09:10)`, ` (fetched 3 d ago)` or ` (never fetched)`. The answers:
+  `now` (as `now · from ~$3.68` where the row knows a price for the seat's next prompt), `with its next mail`,
+  `no`. Where no run of the member can start now, the answer `now` is left out and the question ends with the
+  reason and `: the sync rides its next mail.`, as in `Sync payments? It merges origin/main into
+  crew/payments/W-3 and corrects its core. It is paused: the sync rides its next mail.`; the reasons, first
+  match: `It is paused`, `It is at its spend limit`, `It is in error`, `Its window is open`, `It is open in
+  another terminal`. The question and its answers are those of the row as the pane drew it; what the office
+  answers is decided when it is called. Only the label `now` as it was offered orders a sync for now, and only
+  `with its next mail` orders one for the next mail; `no`, a text of the boss's own and a closed dialog order
+  nothing and say nothing; a question that could not be asked is a toast, `<name>: not synced: <reason>`. The
+  office's answer to a press is a toast, and a transcript line too where it names a command (it holds `/crew
+  `). The office answers an order with `payments: sync ordered` (with ` · from ~$3.68` where the row knows a
+  price), `payments: syncs when its run ends` for a member that is working, or `payments: sync ordered for its
+  next mail`.
+
+  Refused before anything is ordered, each with its reason, first match:
+
+  | When | The answer |
+  |---|---|
+  | a custom member / no copy / no base | `payments has no core` · `payments has no copy` · `payments has no base: /crew set payments base=<branch>` |
+  | the base is no branch here / the target is gone | `payments: base release/2.5 is not a branch here` · `payments: release/2.5 is gone on origin` |
+  | the onboarding is not reported done | `payments has no service document yet` |
+  | the office has not learnt what the base follows, or where the folder stands | `payments: git does not answer about its core` |
+  | the folder is not on a branch of the member's own (`crew/<name>/…`) | `payments stands on no branch` · `payments stands on main, not on a branch of its own` |
+  | after a change of the base, the folder still on the branch it stood on then | `payments: its branch was cut from release/2.5; its next order starts from release/2.6` |
+  | a sync is open | `payments: a sync is already ordered · /crew sync payments off takes it back` · while it is *sent* or *ended* `payments is syncing now` |
+  | git did not answer the count, or the answer is not there yet | `payments: git does not answer about its core` |
+  | nothing to do | `payments: nothing to sync · origin/main fetched 09:50` (`fetched 3 d ago`, `never fetched`) · for a local target `payments: nothing to sync` · where the branch is behind and a merge would change no file `payments: nothing to sync · origin/main has no file its branch lacks` (and `git does not answer about its core` while step 6 has no answer) |
+  | *now* only: the member cannot run (paused, at its limit, held after failures) | `payments is paused` · `payments: limit reached ($5.00). Raise it: /crew limit payments <usd>` · `payments cannot run: <the hold's first line>`, each followed by ` · /crew sync payments later rides its next mail` |
+  | *now* only: its window, or its session in a terminal, is open | `payments: its window is open: close it, then sync. Or tell it there, then /crew sync payments done` |
+
+  A member that is working is not refused, and neither is a target that was not fetched lately: the question
+  names the time, and the boss decides.
+
+  *The record.* An open sync stands in the books beside the marks (`seats.<name>.coreSync`), with when it was
+  ordered and how (`now` or `mail`). Its states:
+
+  - *ordered*: nothing was sent;
+  - *sent*, with the target's commit that the text names, the branch the folder stands on then, and the
+    target's name as the text writes it. A record is *sent* only while a run of the member is in flight or waits
+    to be settled;
+  - *ended*, with those three and the last line the run wrote that is not empty, 120 chars at most (nothing
+    where the run's final text is one of the mod's own, section 7).
+
+  A record read from the books that is *sent* or *ended* and names no commit, branch or target is an order
+  again. One that does not say `now` in so many letters is an order for the next mail: a record that cannot be
+  read starts no run.
+
+  *What is sent, and when.* In the step that puts a run of the member in flight (whatever made the run due, mail
+  or the sync itself), a record that is *ordered* becomes *sent*, with the target's commit as the office reads
+  it then, if the text can be written: the commit is known, the target is not gone on its remote, the folder
+  stands on a branch of the member's own, and no change of the base holds the sync back. Otherwise it stays
+  *ordered*, and a run that was planned for the sync alone is not started. When the office builds that run's
+  mail it writes the text from the record, as a part of its own in front of the messages (section 7), every
+  line at column zero, and tells the settlement whether it did.
+
+  Where the mail brings no order whose branch is still to be made:
+
+  ```
+  [crew] The boss asks for a sync. Do this first.
+  origin/main, which your work is cut from, is at commit 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432. Merge it into the branch you are on: git merge 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432. Do not rebase and do not fetch: the commit is already here. If the merge cannot be done, take it back (git merge --abort) and say why in the last line you write.
+  Then correct your service document (C:\crew\shop\members\payments\SERVICE.md) where it no longer holds. It was last checked against commit 1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d.
+  ```
+
+  Where it brings such an order, and the office can say that the branch will hold the commit (the target is
+  the base itself; or the target still stands on the record's commit and either the local base holds it or
+  every such order is followed by the line of "New work starts from the newest commit"):
+
+  ```
+  [crew] The boss asks for a sync. Do this when you have made the branch of your order.
+  That branch holds commit 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432 of origin/main, which your work is cut from. Correct your service document (C:\crew\shop\members\payments\SERVICE.md) where it no longer holds. It was last checked against commit 1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d.
+  ```
+
+  Where it brings such an order and the office cannot say it, or git did not say whether an order's branch
+  exists, no text is written, and the settlement makes the record *ordered* again. The last sentence of each
+  text names `synced`, or without it the newest `seen`; with no mark it is left out. A local target is named as
+  the branch is (`main`). A run whose mail would be the sync alone and whose text cannot be written is not
+  started; it settles as a run that failed.
+
+  *When it is done.*
+
+  - The run that carried the text is settled with a result (it ended well, was not cut at the spend limit, and
+    its session was not open elsewhere): the record becomes *ended*. Beside the cycle the office asks git, in
+    the member's copy, whether `HEAD` holds the named commit (`merge-base --is-ancestor <commit> HEAD`) and, if
+    not, whether the branch the folder stood on holds it. One yes is a yes. Two answers that are no yes (a
+    commit git does not know counts as no): the marks stay, the record goes, and the boss reads, as a toast and
+    a transcript line, `payments: sync not done: its branch lacks origin/main (9f8e7d6) · it said: <the line the
+    record kept>` (without ` · it said: …` where the record kept none).
+  - With a yes, `synced` becomes the named commit by the rule of the marks: where that commit holds the old
+    `synced`, or there was none, or git does not know the old one. Where it does not hold the old one, the
+    office takes the target's commit as the last look read it: is that the sync's own commit, the target was
+    rewritten and the mark moves; is it the mark itself, the mark stays; otherwise git is asked whether the
+    target of now holds the old `synced`: no moves the mark, yes leaves it (the core is already checked against
+    a newer commit; the record goes and nothing is said). Whether the folder's commit joins `seen` is left to
+    the look.
+  - No answer in time to any of these questions: the record stays *ended*, the row reads `syncing`, and the
+    question is asked again a minute later and at once by an office that starts; `off` ends it.
+  - Every other settlement of that run (it failed, it was cut at the spend limit, the boss stopped it, it never
+    started, its conversation was lost, its mail was built without the text), and any cycle that finds the
+    record *sent* with no run of the member in flight or waiting to be settled: the record is *ordered* again,
+    and the next mail gets the text anew.
+  - One answer `now` buys one run. Where the run carried the text and the member's model answered in it, and the
+    run then ended without a result, the record is ordered again as one that rides the next mail: no second run
+    is started for the sync. The same holds for a record that a cycle finds *sent* with no run (an office that
+    was closed during the run): nobody knows how far that run came. A run that ended before the model answered
+    (it could not be started, the session was open in another terminal, the mail was built without the text)
+    leaves the order for now as it was, and it is started again when the seat may run, as a run with mail is.
+  - A settlement and an answer of git change a record only while it is still the one they belong to (*sent*,
+    or *ended* with that commit; a yes also only while `synced` is the one the question was asked with, else it
+    is asked again). A sync that was taken back or ended by a change of the base during the run is not born
+    again, and a settlement that is applied twice changes the record once.
+
+  A run whose mail was a sync alone is not written down as work on an order in what the seat last did (section
+  12). The manager is not woken by any of this.
+
+  *Taking it back, and `done`.* A let-go and a change of the base end a sync with nothing marked. A clear does
+  not: the new conversation gets the text. For the two commands:
+
+  | The record | `/crew sync <name> off` (and the button `no sync`) | `/crew sync <name> done` |
+  |---|---|---|
+  | none | `payments: no sync is ordered` | asks git |
+  | *ordered* | the record goes: `payments: sync taken back` | asks git. Yes: the ordered sync goes too. No: it stays |
+  | *sent* | `payments is syncing now: stop its run first` | `payments is syncing now` |
+  | *ended* | the record goes: `payments: sync taken back` | the record goes, then asks git |
+
+  `/crew sync <name> done` costs no run. It is for a sync the boss told the member himself (in its window, or
+  after a conflict). The office asks git, in the member's copy, whether `HEAD` holds the target's commit as
+  the last look read it. Yes: `synced` becomes that commit, also where the target no longer holds the old
+  `synced`, and the boss reads `payments: core checked against origin/main (9f8e7d6), on your word`. No:
+  `payments: its branch lacks origin/main (9f8e7d6)`. No answer, or a base or a mark that changed while git was
+  asked: `payments: git does not answer about its core`, and nothing changes. Refused where the first six rows
+  of the table of refusals refuse, and for a member that is working (a run or a compaction in progress, or a
+  run that is not settled yet): `payments is working: say done when its run has ended`.
+
+  *New work starts from the newest commit.* A new work item is cut from the boss's local base, which only his
+  own `git pull` in his own folder moves. The office does not move his branch: where the base is checked out in
+  his folder, moving it forward is a checkout in his folder, which changes files he has open and fails or mixes
+  with changes he has not committed. Instead the order says where to cut. When the office builds a mail, for
+  each message of kind `order` in it that has a work id other than the onboarding's (one of letters, digits, `.`,
+  `_` and `-` that starts with a letter or a digit), it asks git in the member's copy whether the order's branch
+  exists (`rev-parse --verify --quiet refs/heads/crew/<name>/<work>`: exit code
+  0 yes, 1 no, any other end "not known"). Where one does not, the base follows a branch of a remote and that
+  branch is not gone there, it reads the commits of the local base and of the target from their files and
+  takes git's answer for that pair (the one the last look kept for these two commits, else `rev-list
+  --left-right --count <base>...<target>`, asked then and used for this mail alone). Where the target has
+  commits the local base lacks, one line of the office is the last line of that order, at column zero, behind
+  the files and cards the order brings:
+
+  - the local base has nothing of its own (the first number is 0):
+
+    ```
+    [crew] If crew/payments/W-7 does not exist yet, make it from this commit and not from main: git switch -c crew/payments/W-7 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432
+    ```
+
+  - the local base has commits of its own (a member's work that the boss merged and has not pushed):
+
+    ```
+    [crew] If crew/payments/W-7 does not exist yet, make it from main and then merge this commit into it: git switch -c crew/payments/W-7 main, then git merge 9f8e7d6c5b4a39281706f5e4d3c2b1a098765432
+    ```
+
+  No line where git gives no answer in time, for a local target, for a target that is gone on its remote, for
+  the onboarding order, and for what the boss asks a member himself in its own window (that turn is no mail of
+  the office). All of it is asked before the office checks which sessions are open, which stays the last thing
+  before a start. The member's standing text (section 7) is not changed by any of this: a change of it would be
+  paid by every seat once.
+
+  *The screen.* The sign ends the second line (above, The second line). In the open row, directly under
+  `branch`:
+
+  - `core`, the text of the table of states, as one line and with no colour (`core     2 commits behind
+    origin/main`);
+  - `base`, only where the core is judged, the target is on a remote, and the local base and its target differ
+    by the answer of step 7: `base     main · 3 behind origin/main · pull in C:\code\payments`, `main · 2 ahead of
+    origin/main`, `main · 3 behind, 2 ahead of origin/main`. The step `pull in <his folder>` stands only where
+    the local base is behind and his folder has that very branch checked out (the file `HEAD` in the folder
+    `.git` of his repository says so; no process). The line has up to three parts (the base's name, the numbers,
+    the step), and a part that does not fit goes under the one before, as in the other lines of figures; a
+    folder longer than the line is cut at its start, never below 8 chars. The line is the answer on the boss's
+    screen to why a sync does not pull his repository: his folder is his, and the line says when it is old.
+
+  The buttons `sync` and `no sync` have the keys `sync:<seat>` and `nosync:<seat>`. A view-only pane (a member's
+  own window, an office in a second terminal) draws the sign and both lines and no button, and `/crew sync` in
+  a second terminal answers `the office is not ready…`.
+
+  *A session that only looks* reads the member's marks and the record of an open sync from the books, and from
+  `.crew/sync.json` what the office's last look at the core found. It draws those answers only while it reads,
+  from the same small files, the two commits the file names for the seat and the answers are of those two
+  commits and of the marks the books hold; how the local base lies to its target, and the step `pull in`, only
+  while it also reads the commit of the local base that the answers name. Otherwise the seat has no line
+  `core` there until the office has looked again. It asks git nothing and writes nothing.
+
+  *The view.* A row has two more keys:
+
+  ```
+  core: { state: 'behind' | 'current' | 'unchecked' | 'ordered' | 'syncing' | 'unknown'; count: number | null;
+          target: string; local: boolean; sign: '' | 'core behind' | 'core ?' | 'sync ordered' | 'syncing';
+          warn: boolean; line: string; offer: 'sync' | 'no sync' | null;
+          ask: { question: string; now: string | null; later: string; no: string } | null } | null
+  coreBase: { base: string; target: string; behind: number; ahead: number; pull: string; line: string } | null
+  ```
+
+  `core` is null where there is no line, no sign and no button. `count` is a number only with `behind`. `warn`
+  says that the sign stands in the warning colour. `offer` is what the office's own pane offers; it is worked
+  out in every session that builds the view, and a pane that only looks draws no button whatever it says. `ask`
+  is there exactly where `offer` is `sync`; its `now` is null where no run of the member can start now.
+  `coreBase` is null where there is no line `base`; `behind` is what only the target has, `ahead` what only the
+  local base has, `pull` his folder or `''`. Unlike `behind`, these two keys carry texts (`sign`, `line`, the
+  question and its answers): the office words them, and the pane decides nothing. The stored view is tagged
+  `view-12`, and a row has 35 keys.
+
+  *What it costs.*
+
+  | When | What |
+  |---|---|
+  | Every look, in the office that holds the folder | For each member whose base follows a branch of a remote: the file of its local base's ref and the file `HEAD` of the boss's folder more. No process |
+  | The onboarding of a member is reported done | One process (`rev-parse HEAD` in its copy) |
+  | A member's commits, its local base's commit, its marks or "busy" changed | One look at its core: from 2 processes to about 20, one after the other; at most one look in 10 seconds for a seat |
+  | A sync's run ended with a result | 1 to 4 processes; again after a minute while git gives no answer |
+  | `/crew sync <name> done` | 1 or 2 processes |
+  | A mail that brings an order of a work item | One process for each such order, and at most one more where a branch is missing |
+  | A mail with no such order and no sync; `/crew sync <name>`, `later`, `off`; a session that only looks | No process |
+
+  *Known, and not repaired.*
+
+  - **Numbers that can be too large**, each ended by one sync or by `done`: the member's work squashed or
+    rebase-merged together with a colleague's change (one more for each commit of the member); a squash of a
+    state that is no mark any more (the member committed on after the pull request was opened); commits the
+    member made while no office looked and that are on the target when one looks again; what the member commits
+    on top of commits of the target that were never synced, once that is on the target; a ninth `seen` commit.
+  - **A number that can be too small:** a branch of somebody else that the member merged into its own before
+    that branch reached the target counts as known.
+  - **What "git confirms" means:** the member's branch names the commit as an ancestor. A `git merge -s ours`
+    satisfies it with nothing read, and nobody checks that the document was corrected.
+  - A hire is still made from the commit of the boss's own folder, so a session hired into a repository that is
+    behind reads old code at its onboarding, and its row reads `core behind` at once.
+  - Nothing is written for a turn in the member's own window: no line about the newest commit, and no sync's
+    text. A sync that is ordered waits for the member's next mail, and `now` is not offered while the window is
+    open.
+  - Whether an order's branch exists is asked for every mail that brings the order, not once. The pair that is
+    asked while a mail is built is used for that mail and not written down. A typed `done` asks git when it is
+    typed, without the minute's wait after a question that failed.
+  - The answer about the target of now, in the settlement of a sync, is not held against a target that is
+    rewritten once more between the question and the cycle that takes the answer.
+  - The step `pull in` is left out where the folder `.git` of the boss's repository is no folder (his folder is
+    itself a linked working tree), and the test of step 4 is not made while the local base's commit cannot be
+    read; an open window of the member does not count as "busy" for that test.
+  - A run for a sync alone that cannot be started counts as a failed run of the seat, with the wait and the
+    hold that follow from failures (section 6).
+
+  Not run: nothing of this was ever run through the office with a real git or a real session. Every test uses
+  the stand-in machine, whose git answers what a test declares. What a real git answers to each of the
+  questions was recorded once, with git 2.50.1 on macOS in a folder outside the project, a bare repository on
+  the same disk as the only remote: each question with the two variables set, in the owner's repository and in
+  a linked working tree whose path holds a blank. In such a folder the look itself and the questions behind a
+  sync that ended, behind `done` and behind a mail (the code of `src/core/coresync.ts` and `src/io/coresync.ts`,
+  called by a small program that plays the office's part by hand) were run against that git too: the member's
+  work merged by a merge commit, by a fast-forward, as a squash and as a rebase, each with and without a
+  colleague's commit in the member's part, for a whole repository and for a folder of one; a target that was
+  pushed over; marks that git had pruned; refs that were packed; a boss's folder that is itself a linked
+  working tree; a repository whose settings, hooks and attributes name a program in every place, one with a
+  `git replace`, and three partial clones that lack a commit. No question started one of those programs or
+  reached the remote (a plain `git status` and a `git diff` in the same repository did), and the replaced
+  object changed no answer. Never watched: the office itself with a real git (its cycle, its settlement of a
+  run, the mail it builds); a model that reads a sync's text (whether it merges, takes a failed merge back,
+  writes its reason in its last line, corrects its document) or the line behind an order (whether it makes the
+  branch from the commit named); a shallow clone; a repository with more than one working tree on the same
+  branch; anything on Windows (the member's part as
+  `:(top,literal)<path>` with `/`, the two variables through the engine, a copy on another drive); the sign, its
+  colour, the lines `core` and `base`, the two buttons and the question in a real terminal, and whether a
+  button that is drawn dim also dims a text inside it that has a colour of its own (which is why the button is
+  not dim where it holds a sign).
 
   `compact at` offers `default`, `20%`, `40%`, `60%`, `80%`; `limit` offers `default`, `none`, `$1`, `$2`, `$5`,
   `$10`, `$20`, `$50`, `$100`; each also shows a value set by hand. The limit shown is the one in force (a member
@@ -856,16 +2433,69 @@ again at most every 30 s), denies the call. The manager's guard fails open (it i
   working, not at its limit and has no window. The second button reads the seat's state: `retry` when it is held or
   waits out a retry, else `resume` when it is paused, else nothing when it is at its limit (the `limit` picker beside
   it is the way out), else `pause`; `retry` and `resume` do what `/crew run` does. An open manager row holds `compact
-  at`, `limit`, `[ compact ]` and its `owes` and `waits` lines, or `nothing open`. A field at the end of the tab hires
+  at`, `limit`, `[ compact ]`, a `branch` line above `context` when the office folder lies in a repository, its
+  `context` and `spent` lines (it has no record), and its `owes` and `waits` lines, or `nothing open`. A field at the end of the tab hires
   a path. The buttons `compact` and `clear` ask first: `Compact orders? Its chat history is replaced by a summary.`
   with `Compact` and `Cancel`, and `Clear orders? It forgets its chat history. Its notes, its card and its open orders
   stay.` with `Clear` and `Cancel`. Only the first label goes on; `Cancel`, any other answer and a closed dialog do
   nothing and say nothing; a question that could not be asked is a toast, `<name>: not compacted: <reason>` or
-  `<name>: not cleared: <reason>`. Every other press shows the office's answer as a toast.
+  `<name>: not cleared: <reason>`. A member's row can end its buttons with `sync`, which asks a question with up
+  to three answers, or with `no sync`, which asks nothing (below, A sync of a member's core, The button and the
+  command). Every other press shows the office's answer as a toast.
   *Work*: per work item orders, reported, blocked, messages of budget, spend; raise the budget (`+20`), close.
   *Mail*: the latest envelopes, newest first, one line each; times are local time.
-  **View only.** A session that does not run the team draws the pane without pickers, buttons and the hire field;
-  tabs and rows still open. That is a member's window (section 14) and a second terminal whose office looks on
+  *Harness*: one row for each instruction of the office's copy (section 15), in its order: the id, whom it is for,
+  and the first line of the text, cut at the row's end. A name that is no seat reads `ghost (no such seat)`. From 48
+  columns the ids are set flush right and the whom column is padded, so the texts stand under each other. Whom takes
+  at most 40% of the row (at least 8 cells) and is cut with ` …` beyond that. Selecting a row opens it: whom, whole
+  and dim, only when the row had to cut it; then the whole text, wrapped by words to the pane's width (its own line
+  breaks kept; a word longer than a line is broken inside); then `[ drop ]`, which does what `uninstruct <id>` does,
+  does not ask first, and shows the answer as a toast.
+
+  ```
+  team  work  mail  harness
+   1  all                           Never change a file under migrations/.
+   3  orders, payments              Answer the boss in Turkish.
+  12  orders, ghost (no such seat)  Run the tests before every report and say wh …
+    Run the tests before every report and say which ones failed.
+    Never skip a failing test.
+    [ drop ]
+  ```
+
+  (80 columns, instruction 12 open.) At 46 columns the same row reads `12  orders, ghost (n …  Run the tests before
+  …`, and its open row begins with `orders, ghost (no such seat)`: there the mark is readable in the open row alone.
+  No instruction: the one line `no instructions`. A `harness.json` that is not valid is not shown
+  in the tab; the rows are those of the copy still in force.
+  Under the instructions, when the copy holds a hook (section 16): one dim line `hooks`, then one row for each hook
+  in the copy's order: the id, whom it is for, then `<kind> <when> <tool>`, two spaces and the command as one line
+  (a word that holds white space in double quotes), cut at the row's end. Instructions and hooks are numbered apart,
+  so the same id can stand in both lists; the ids and the whom column are padded over both lists together. Selecting
+  a hook's row opens it: whom, whole and dim, only when the row had to cut it; `<kind> <when> <tool> · <n>s`, dim,
+  with the seconds in force (30 where the entry sets none); `match <text>`, dim, when the hook has one; the whole
+  command, wrapped by words; then `[ drop ]`, which does what `unhook <id>` does, does not ask first, and shows the
+  answer as a toast. One row of the tab is open at a time: opening a hook closes an open instruction, and the other
+  way round.
+
+  ```
+  team  work  mail  harness
+   1  all                           Never change a file under migrations/.
+   3  orders, payments              Answer the boss in Turkish.
+  hooks
+   2  orders, payments              guard before Bash  node C:\tools\check-commi …
+    guard before Bash · 30s
+    match git commit
+    node C:\tools\check-commit.js
+    [ drop ]
+   3  all                           help after *  "C:\Program Files\nodejs\node. …
+  12  orders, ghost (no such seat)  help before Edit  ./fmt.sh
+  ```
+
+  (80 columns, hook 2 open.) With hooks and no instruction the tab reads `no instructions`, then `hooks` and the
+  rows. With no hook there is no line `hooks`. A copy whose hooks cannot be read has no hook rows (`hooks` answers
+  `hooks cannot be read`).
+  **View only.** A session that does not run the team draws the pane without pickers, buttons (the `drop` of an
+  instruction and of a hook too) and the hire field;
+  tabs and rows still open, and an open row holds the same lines from `task` on, `core` and `base` among them. That is a member's window (section 14) and a second terminal whose office looks on
   (section 1); the reason the office is not working there (`the office is running in another terminal`, `office
   closed`) is the pane's first line, the rows stand under it, and who is working is what the books name (`inflight`,
   `compacting`), with no activity note. An office halted for any other reason draws the reason alone.
@@ -888,13 +2518,15 @@ again at most every 30 s), denies the call. The manager's guard fails open (it i
 | Bounded context | Compaction after finished orders (growth-based, or at the member's `compactAt`); compact now and clear; `--autocompact` |
 | Bounded chatter | Budgets count every wake; orders per member per work capped; work items open only in a turn the boss started |
 | Visible spend | The month's spend and the context percentage on every row; cost per work; `/crew spend` from a log, with no model call |
+| A price seen before it is paid | `warm` or `cold` on every row, and beside `cold` in the open row what the next prompt costs; both from the books, with no model call and no process (the record of what a seat last did costs two short git commands per run) |
 | Bounded spend | A limit per seat and month; a turn that reaches it is cut between two steps, the overshoot is one step at most |
 | One cache for runs and windows | A member's window starts with the flag list of its runs (`--no-chrome`, no memory section): its first turn reads the cache its runs wrote |
 
 ## 12. The books: context, spend, limits
 
-"The books" are what the office keeps in `host.json` about each seat, and the spend log beside it. Three figures are
-read off them: how full a conversation is, what a seat spent this month, and whether it may spend more.
+"The books" are what the office keeps in `host.json` about each seat, and the spend log beside it. Read off them
+are: how full a conversation is, whether its next request finds it in the provider's cache and what that request
+costs when it does not, what the seat last did, what it spent this month, and whether it may spend more.
 
 **The context percentage.** `round(contextTokens / base * 100)`, shown on a seat's row. For a member the base is the
 smaller of two numbers: the context window of the model its last run ran on, and its `autocompact` setting when that
@@ -914,6 +2546,163 @@ conversation weighs. A seat the books have no baseline of (cleared, or compacted
 engine's count. The baseline is then set to 0, so the next run's first request sets it anew. The manager's figure
 after a compaction is the engine's own (`tokensAfter` of `$.session.compact()`); the reading at its next turn
 replaces it.
+
+**The stamp.** For every seat the books keep four fields about the last request of its present conversation
+(`host.json`, in the seat's stats): `lastRequestAt` (when its model last answered, as far as the office knows; 0 =
+never), `model` (the id of the model that answered, as the engine names it; `''` = not known), `cacheShort` (its
+last run wrote cache entries that live five minutes and none that live an hour) and `launchKey` (the settings its
+last run was started with; `''` = none). They are set from four places:
+- *A mail run.* `lastRequestAt` is the moment the last answer of the run's own model arrived in its stream, by the
+  machine's clock, and not the moment the run was settled: a run that hangs in a command is ended by its time limit
+  up to 45 minutes after its model last spoke. A subagent's answer does not count, nor a step the mod answered
+  itself. A failed run whose model answered at least once is stamped too; a run that never reached its model (it
+  could not start, the seat is open elsewhere, no conversation was found) leaves every field as it was. `model` is
+  the one `system/init` names. `launchKey` is of the settings as they were when the run was started, so a setting
+  the boss changes while it runs does not count as that run's. `cacheShort` follows what the result says the run's
+  own conversation wrote to the cache (`usage.cache_creation`): true when it names five-minute tokens and no
+  one-hour ones, false when it names one-hour ones, unchanged when it names neither.
+- *A compaction the office ran* stamps `lastRequestAt` with the moment it is settled, when it ended well, and
+  `model` and `launchKey` as a run does; one that failed stamps nothing. It never changes `cacheShort` (its result
+  names no such figures).
+- *A turn in the member's own window* (section 14): the time of its line, when that is later than what the books
+  hold; the model the line names; and the key of the member's settings as they are when the office books the line
+  (the line does not say what its window was started with). Only a line of the member's own conversation stamps.
+  `cacheShort` is not touched.
+- *The manager.* Every reading of its session (a turn's start, a turn's end, after a compaction) sets
+  `lastRequestAt` to the time it is booked, and `model` when the reading names one. A reading that finds nothing
+  else new does not write the books for the stamp alone: it is in memory, where the pane reads it, and reaches the
+  disk with the next save (a turn's end always saves). The manager has no settings in `crew.json`, so its
+  `launchKey` stays `''`, and nothing says how long its cache entries live, so its `cacheShort` stays false.
+
+The **launch key** is the five settings that decide the start every request of a member has in common, joined by
+`|`: the model, the effort, the tool list, `mcp` or nothing, `user` or nothing
+(`sonnet|medium|Bash,PowerShell,Read,Edit,Write,Glob,Grep||`).
+It is plain text, readable in `host.json`. Two runs with the same key send the same system prompt and tools to the
+same model. (Not run: that these five are all the cached start depends on. An update of Claude Code between two
+runs changes that start too, and the key does not see it.)
+
+All four fields go back to nothing whenever the seat's conversation becomes another one: a clear (`/crew clear`,
+the pane's button, a `/clear` typed in its window that the office follows), a transcript that was lost (the failed
+run that says so), and for the manager a reading of another conversation than the one before. `lastRunAt` (when a
+run of the seat was last settled well) is unchanged in meaning and is still what the team's cold start is judged by
+(section 6). Books written before v5 are read with 0, `''`, false and `''`.
+
+Beside the four the books keep `launchBase`: the base the seat's last run was started with (`''` for a member in a
+copy that has none; the field is absent for a seat that never ran, for one that last ran under a build that did
+not keep it, and for a member without a copy). A member's session is told its base (section 7), so the base
+belongs to the start its requests have in common, like the settings of the launch key. It is set where a mail run
+or a compaction is settled, from the base the member had when that run was started, so a base the boss sets while
+a run goes on is not that run's. A turn in the member's own window does not set it: an open window goes on with
+the base it was started with. It goes back to nothing with the four. `/crew set <name> base=<branch>` writes the
+base the member had until then into books that name none, before it changes the base (section 10, The command for
+the base).
+
+Two more fields of a member's entry belong to its core (section 10, A sync of a member's core): `coreMarks`, the
+commits its service document is taken to know (`{ synced?, seen, unnamed?, cut?, hired? }`), and `coreSync`, the
+record of a sync that is open (`{ state, how, at, commit?, branch?, target?, said? }`). Both are read as a
+stranger's text: a commit is 40 or 64 hex digits, `seen` keeps its last 8, and a record that is `sent` or `ended`
+and names no commit, branch or target is an order again. A let-go takes both out; a clear keeps both.
+
+**Warm and cold.** A request that finds its conversation in the provider's cache reads it there; one that does not
+writes it again, at many times the price. From the stamp, each seat has one of two words, or none:
+- **no word** while `lastRequestAt` is 0: the seat has made no request in its present conversation (never ran,
+  cleared, lost);
+- **warm** while a run of it is in progress (the manager: a turn; a compaction is a run), and after that while its
+  last request is younger than 55 minutes, or younger than 4 minutes when `cacheShort` is true;
+- **cold** from then on, and at once, whatever the clock says, when the member's `launchKey` is not the key of the
+  settings it has now: the boss changed its model, effort, tools, `mcp` or `user`, and its next request cannot read
+  what the old ones cached. (The manager has no key; only the clock makes it cold.) The same holds, for a member
+  that works in a copy, when the books name a `launchBase` and it is not the base the member has now: the boss
+  gave it another base. Books that name none make no seat cold by the base.
+
+55 minutes is the figure the office already holds the team's shared start to (section 6): an entry lives one hour
+and each read renews it, and five minutes are margin. Where the word is shown: section 10. The age and the turn
+from warm to cold are drawn at the office's next look, so up to 15 s late in an idle office (in a member's window:
+3 s with the pane placed, 30 s without).
+
+In a member's own window, that member's own row takes its word from the session itself and not from the books:
+warm while a turn of it runs, and after that by the time its own last turn ended in the conversation it holds now,
+when that is later than what the books hold. It is not held against the launch key (a window runs with what it was
+started with), and a `/clear` typed there forgets the turn. A window that has had no turn yet shows the books' word.
+
+What the word cannot know:
+- Requests the office does not see keep a conversation warm without the books knowing: a subagent that goes on
+  after its turn, a compaction typed by hand, the small requests the engine makes between turns. The word then says
+  `cold` too early, never `warm` too long for this reason.
+- A seat that was just compacted reads `warm`, and its next prompt still writes the whole summary anew.
+- Not run: none of this was checked against a real cache. The hour was measured for a member's run on a
+  subscription. The lifetime in the manager's terminal and in a member's window, an account whose conversations
+  get five-minute entries (none was ever run here; the 4 minutes and the reading of the result's five-minute field
+  rest on the engine's field names alone), and a conversation right after a compaction were never measured.
+
+**The price of the next prompt.** For a cold seat the open row names what its next prompt costs:
+`contextTokens × cacheWrite / 1,000,000` in US dollars, with the cache-write price of the model that last ran for
+the seat, shown as `next prompt ~$3.68` (230,000 tokens at $16.00). It is an estimate and not a figure of the books:
+a member reads part of its start from the cache the team shares, the prompt adds its own text, and the prices are
+list prices. There is no price, and the line then ends with `cold`, when
+- the seat is not cold;
+- its model has no price;
+- its settings changed since its last run (the id of the model that will answer is not known before it ran);
+- `cacheShort` is true (the price kept is the one-hour rate; the five-minute rate is not kept);
+- the books hold no size of its conversation.
+
+The mod knows the prices of the models that were measured with it, in US dollars for a million tokens, each solved
+from the per-model usage and cost of a recorded run (2026-11-21, list price):
+
+| Key | input | cacheWrite (one hour) | cacheRead | output |
+|---|---|---|---|---|
+| `claude-fable-5-2` | 8.00 | 16.00 | 0.20 | 40.00 |
+| `claude-haiku-5-5` | 0.10 | 0.20 | 0.01 | 0.50 |
+
+A model is priced by the longest key its id starts with, letter case aside (`claude-haiku-5-5-20261001` by
+`claude-haiku-5-5`). `crew.json` may hold `prices`, a map of the same shape, always in US dollars: `{ "<key>": {
+"input": n, "cacheWrite": n, "cacheRead": n, "output": n } }`. An entry of it wins over the table's for the same
+key, and a key the table lacks adds a model. An entry counts only whole: four numbers, none below zero; one that
+lacks a figure is left out, never filled in with 0. The office reads the map with the file and writes it back
+unchanged. Every seat on a model that is in neither has no price: that is `sonnet` and `opus`, and a hire gets
+`sonnet` by default. An amount below half a cent reads `~$0.00`. (Not run: a price for a conversation above 200,000
+tokens, where another rate may hold, and for a seat the engine summarized by itself after an idle hour, whose
+prompt pays for a summary and not for the whole conversation.)
+
+When mail arrives the office wakes a cold seat without asking: the price is then paid with no moment to act. The
+controls that stand beside the figures (compact, clear, `compact at`, the limit) are what the boss has in advance.
+
+**What a seat last did.** After every settled mail run the office writes a record into the seat's stats
+(`record`), with no model call: `{ at, task, last, branch, commit, files, names }`.
+- `task`: the work id and the first line of the order the run worked on, at most 80 chars of it (`W-3 Add discount
+  codes to checkout`). The order is the one the run's last report answers; without a report, the newest order in
+  the run's batch; without that, the newest open order the seat has read (a run woken by a colleague's reply works
+  on the order it already had). `''` when there is none. The onboarding run's task is `onboard` alone: that order's
+  text is the office's own.
+- `last`: the first line of the last report the seat sent in that run, at most 120 chars. A report counts when the
+  member itself sent it after the run began, also when the office takes it in only with the run's last lines; one
+  the office wrote in a member's name does not. When the run sent none: the first line of the run's final text,
+  unless that text is one of the mod's own, which say nothing of the work: the closing word (`done`, also written
+  `Done.` or `done!`), the line of a turn cut at the limit, the line of a nested session. The text of a failed run
+  is the engine's error and is never `last`.
+- Git's words about the folder the member works in (its copy; for a service hired before copies, the boss's own
+  tree), from two commands of at most 5 s each: `git --no-optional-locks status --porcelain -z --branch` and `git
+  log -1 --format=%h`. `branch` is `''` on a commit that is no branch's; `commit` is `''` in a repository without
+  one; `files` counts every entry of the status, what git does not track too (a file a run made is a change), and
+  the second name of a rename is no entry; `names` are the first three, below the top of the working tree. A name
+  is kept as one line of at most 120 chars, of a longer one the end. Without the optional locks, because a plain
+  status writes the index back, and the folder may be the boss's own tree.
+- A custom member has no repository: git is not asked, `files` is `null` and the open row has no `changed` line.
+  The same when git does not answer for the folder.
+
+The record is written for a run that ended well, and for a failed one whose model answered at least once (cut at
+the limit included: its record names the order it was cut on). A run that never reached its model leaves the record
+as it was. A compaction writes none. It is written in two moves: `task` and `last` in the cycle that settles the
+run, behind that cycle's ingest; git's words a moment later, since git is asked outside the office's mutex, and
+only when the record is still that run's (a later run's record is never overwritten by an earlier answer).
+
+A turn in the member's own window writes the same record from its line: no task, `last` from the member's answer,
+and the branch, the commit and the count the line carries when the turn changed something (no names: the line
+carries the count alone). A turn that changed nothing keeps git's words as the record had them.
+
+The record stays through a clear: it says what the seat's folder holds, whichever conversation works there next.
+The manager's seat has no record. One limit to know: a service hired before copies whose path is a folder inside a
+bigger repository gets the count and the names of the whole repository.
 
 **What a run reports.** A run's own cost is the sum of the per-model costs the `result` event names for this wake
 (`model_usage_since_last_result`); `total_cost_usd` is the conversation's *running total*, every wake so far. A failed
@@ -998,7 +2787,9 @@ A seat's figure counts every line of it; its count is of its `run` lines (the ma
 2026-11 · nothing recorded`. `all` is headed `spend all · $…`. A word that is no period: `usage: /crew spend
 [month|last|YYYY-MM|all]`; a log file that cannot be read: `<file> cannot be read`. In a session that is not the
 manager's the tool answers `Only the manager sees the spend.` `/crew status` and the `status` tool show the month's
-figure beside each seat.
+figure beside each seat, and end a seat's line with its context percentage and its word (`orders · idle ·
+sonnet·medium · $0.42 · 45% · cold`, `manager · idle · 9% · warm`; each part left out while there is none), so the
+manager's model can answer which seats are cold and how full each is.
 
 **The limit.** A seat may have a spend limit: US dollars per calendar month. A member's `limit` is a setting like the
 others (its own value, else the default of its kind; `none` is a value of its own, and the default); the manager's is
@@ -1094,7 +2885,8 @@ identity text and the head of a lost conversation name it by its full path.
 - `crew/<name>/_home`: where the copy is parked (no work id starts with `_`);
 - `crew/<name>/<work>`: an order's work, made in one step from the branch the hired folder was on, `git switch -c
   crew/<name>/<work> <base>` (with no base: from `crew/<name>/_home`). The member never checks out `<base>` itself:
-  that branch is checked out in the boss's own folder;
+  that branch is checked out in the boss's own folder. `/crew set <name> base=<branch>` gives the member another
+  base, and the pane shows how far its branch is behind that base (section 10, How far a seat is behind);
 - `crew/<name>/direct`: what the boss asks the member himself in its window, unless it belongs to an open order.
 The member's identity text says this with its own names (section 7); the shared rules only say "Commit locally, only
 on your branches." A member of an office made before copies keeps `crew/<work>`. Merging is the boss's: `git merge
@@ -1198,9 +2990,12 @@ of a member that somebody starts by hand is no window: no beat, no pane, no line
 
 **In the window.** The member mod runs as in a run: the rules, the guard, `send` and `card`, the spend limit, no
 memory section, peer messages consumed. In addition:
-- the pane opens by itself, view only (section 10). The session builds its view from `crew.json`, `host.json` and the
-  beats, every 3 s while the pane is placed and with every beat; its own row shows its context as the engine reads it
-  now. When the office's own beat is older than 45 s the first line reads `office closed` and nobody is drawn as
+- the pane opens by itself, view only (section 10). The session builds its view from `crew.json`, `host.json`, the
+  beats, the `HEAD` file of every seat's folder (section 10, The branch a seat stands on) and, for how far each
+  seat is behind, the office's `.crew/sync.json` with a few small files of each seat's git folder (section 10, A
+  session that only looks; no process is started for it), every 3 s while the
+  pane is placed and with every beat; its own row shows its context as the engine reads it
+  now, and its word from its own last turn (section 12, Warm and cold). When the office's own beat is older than 45 s the first line reads `office closed` and nobody is drawn as
   working;
 - the status line reads `crew: 2 waiting · close to deliver` while mail waits for its seat;
 - a prompt typed while the office is using the seat is dropped (section 1);
@@ -1211,14 +3006,72 @@ memory section, peer messages consumed. In addition:
   reading commands only (the guard's list, section 9; a command that cannot be read counts as a change). Git is asked
   only for such a turn, and only for words: the `branch`, the short `commit`, and `files`, the number of entries `git
   status --porcelain` lists. `text` is the first 600 chars of the member's answer. Each rewrite drops the lines the
-  office has booked, so the file stays small.
+  office has booked, so the file stays small. Two fields are there only when they say something: `harness`
+  (section 15) and `arrival: true` (the turn's prompt was the first of a new conversation; below).
+
+**The first prompt of a new conversation.** When the boss types the first prompt of a member's new conversation in
+its window and no mail came first, the member's own session attaches what the first frame of that conversation
+would have carried (section 7, What a new conversation is given) as one block of context beside the prompt. The
+prompt itself passes as typed.
+
+```
+[crew] left by your last conversation (2026-11-26)
+  task     W-3 Add discount codes to checkout
+  last     Discount codes are validated in checkout.ts; tests pass
+  changed  3 files · crew/orders/W-3 · bff67ce
+
+[crew] your conversation is new. Your service document:
+--- your service document
+  # orders
+  Takes orders.
+```
+
+- The block is the first part, an empty line, and the document's section under the head `[crew] your conversation
+  is new. Your service document:` (always this one of the three heads: the window lists no open orders). With one
+  of the two it is that one alone; with neither nothing is attached. The boss's instructions (section 15), when
+  due at the same prompt, are a block of their own and stand before it: they are remembered by a digest and come
+  again when they change, these two come once.
+- **The conversation this session holds is new** when one of three holds: the books mark it (`arrival` names its
+  id); the boss typed `/clear` in this window and `crew.json` still names the conversation before it (the office
+  has not followed yet); it is a new hire's first (the member is not `started`, its seat is not `cleared` and has
+  no mark, and no line of this conversation stands above the office's cursor).
+- **What the one before left:** the `left` of the mark; without a mark the seat's record; then every line above
+  the office's cursor that is of another conversation is added the way the office adds a window's turn to the
+  record. A new hire has nothing left.
+- **The document** is read by the same rule as in a frame, from the member's own session. Two bounds a mail does
+  not have: it is cut at the smaller of `policy.maxAttachChars` and 90,000 characters, and the section it makes,
+  the two spaces before every line counted, is at most 98,000 characters (a document of many short lines is cut
+  further, in the middle still, until its section fits). The engine reads one entry of context whole up to 100,000
+  characters and a head and a path of a longer one.
+- **Told once.** When the prompt entered (not for one that was dropped), the session remembers the conversation
+  for as long as it lives, and the line of the next turn that ends carries `arrival: true`; a line that cannot be
+  written leaves it for the next. Nothing is attached when a prompt of this session has told the conversation, or
+  a line above the office's cursor says `arrival` for it. So a seat is told once with the office closed too, also
+  across two windows opened one after the other. A new conversation with nothing to hand over still gets the
+  mark on its line: without it, a document the member writes in its first turn would be handed to it at its second
+  prompt.
+- When `crew.json`, the books or the window's lines cannot be read, nothing is attached and the next prompt asks
+  again.
+- Never in a run the office started (the office heads the mail), and only in a session a person sits at: one
+  started by hand with `-p` attaches nothing. Nothing after a compaction.
+- What the window does not give: the open orders and unanswered asks. They come with the member's next mail run,
+  whose head then reads `…; re-read <document>` although the window handed the document over; the frame does not
+  know what the window did.
+
+Not run: no real window ever got the two texts this way, and no entry of context near 100,000 characters was ever
+put beside a prompt; the 100,000 is the figure the engine's documentation gives.
 
 **What the office does with the lines.** It takes the lines above its cursor (`host.json` `windows[<seat>]`) in
 order: the cursor moves and the turn's spend is booked as `window` (section 12). A line of the seat's own
 conversation also sets the seat's context figures, and the member counts as started (a turn ended there, so the
 conversation exists). A line of another conversation (the one before, or after, a `/clear` typed there) is booked
-for its cost alone, without its total: its context says nothing of the conversation the row shows. Turns that
-changed something make one notice from the office to the manager:
+for its cost alone, without its total: its context says nothing of the conversation the row shows. A line with
+`arrival` says that its conversation was given what a new one is given: when the seat holds that conversation
+after the lines were taken, its mark leaves the books (section 7), so the office's next mail does not carry the
+two parts again. The office also remembers such a conversation in memory, for a `/clear` it follows only afterwards
+(below). A new hire's first turn on a line without `arrival` sets the mark: the seat stops being a new hire there,
+and its document has not been handed over. Turns that changed something make one notice from the office to the
+manager:
 
 ```
 orders worked with the boss directly (3 turns): <text> · branch crew/orders/direct, commit 1a2b3c4
@@ -1234,7 +3087,11 @@ one replaces a note that has not been handed over, and counts its turns too.
 that id. The office, on a fresh beat whose `sessionId` is not the member's (and is a UUID that no other seat holds),
 gives the seat that conversation as a clear does (section 6) and tells the boss `<name>: cleared in its window`. The
 books keep no session total for it: a turn may have ended there already, so the first total they see is the one they
-go on from. Not while a run of the seat has yet to be settled.
+go on from. Not while a run of the seat has yet to be settled. The conversation it follows into is marked as new
+(section 7), unless a line the office took earlier said that the window had already given it the two parts. That
+memory is the office's own and is not saved: an office that was started in between marks the conversation, and it
+is given the two parts once more. An id leaves that memory when the conversation under it ends: one that starts
+again under the same id, after a lost transcript, has read nothing.
 
 A `/clear` typed while no office looked (the manager's terminal was closed, or the window was closed again before
 the office's next look) leaves no fresh beat. It is followed from what the window left: when the last of the lines
@@ -1250,3 +3107,523 @@ not followed: the member goes on in the conversation it had.
 **While a window is open** the member's mail waits; it is delivered by the office's next run once the window is
 closed. Questions of colleagues are answered in the member's name after `askPatienceMs`, as for every seat that cannot
 answer; of an order that waits, the boss alone is told (section 6 Undeliverable).
+
+## 15. The boss's harness: instructions
+
+The harness is what the boss himself adds to his seats: instructions and hooks, each with the seats it is for. This
+section is the file, the office's copy and the instructions; the hooks are section 16. The office never calls a model
+for any of it.
+
+**The file.** `<office>/harness.json`, the boss's own:
+
+```
+{ "v": 1,
+  "instructions": [ { "id": 1, "for": "all", "text": "Never change a file under migrations/." },
+                    { "id": 3, "for": ["orders", "payments"], "text": "Answer the boss in Turkish." } ],
+  "hooks": [ … ] }
+```
+
+- Its keys are `v`, `instructions` and `hooks`, each optional. Any other key is an error, so that a misspelled key
+  changes nothing: read as "no instructions", `"instuctions"` would take every instruction back from every seat
+  without a word. (So the boss cannot keep a note of his own in the file.) `v`, when there, is 1.
+- An entry of `instructions` holds `id`, `for` and `text`; nothing else of an entry is kept.
+- `for` is `"all"` (every seat, the manager too), `"manager"`, one seat name, or a list of names. Names are trimmed
+  and lower-cased and must have the shape of a seat name (section 1); `all` anywhere in a list means all; the manager
+  alone is the word `manager`, and it may also stand in a list beside members. A name that is no seat is kept (the
+  seat may be hired tomorrow) and is shown as `<name> (no such seat)`; an instruction for a member that was let go
+  stays the same way.
+- `text` is stored as plain text: every kind of line end becomes `\n`, a tab a space; control characters and the
+  characters that show nothing and hide or reorder what stands beside them (zero-width space, word joiner, byte-order
+  mark, the direction marks, overrides and isolates) are removed, and so are the tag characters (U+E0000 to U+E007F),
+  in which a whole text can be written that no person sees; a flag that is written with tag characters is left as the
+  plain black flag. Half of a two-unit character that stands alone is removed first, so that two halves can never
+  close up into a character that was not in the text. Each line is trimmed and empty lines are dropped.
+  A text that is then empty is an error.
+- **Limits:** at most 20 instructions, each at most 600 characters as stored. They hold for the file and for the
+  command.
+- **`hooks`** is the list of his hooks: its entries, their checks and their limits are section 16. It is checked
+  with the rest of the file, so an entry of it that is wrong makes the whole file invalid.
+
+**Ids.** An id is a whole number from 1, given by the office from a counter (`nextInstruction`) that lives in the
+copy, not in the boss's file: an id that was dropped is never given again, so `uninstruct 3` can only ever mean one
+text. An entry the boss wrote without an id gets the next one, and the office then writes his file again with the
+ids in it (else the next read would give the entry another). An id he wrote himself is kept and moves the counter
+above it (a hand-written 40 makes the next one 41). The same id twice is an error. Hooks are numbered by the same
+rules from a counter of their own (`nextHook`), so an instruction and a hook may have the same number.
+
+**The office's copy.** `<office>/.crew/harness.json` = `{ v: 1, nextInstruction, instructions, nextHook?, hooks? }`,
+written by the office alone, on one line (`nextHook` only once a hook got an id, `hooks` only when his file has the
+key). It holds what the office last found valid, and it is what every session goes by:
+
+| Who | Reads |
+|---|---|
+| The office that holds the folder | The boss's file: when the office takes the folder, then whenever the file's size or modification time changed (looked at in every cycle), and before `instruct`, `uninstruct`, `hook` and `unhook`. The copy: once, when it takes the folder, for the counter and for what was last valid |
+| An office that looks on (section 1) | The copy alone, at each of its looks, for the pane's tab. It writes neither file. A copy it cannot read leaves what it last showed |
+| A member's own window | The copy alone, at each prompt and for its pane. Never the boss's file |
+| A run the office started | For its instructions neither: the office puts the list into the run's mail |
+| Every session that holds a seat (the manager's terminal, a member's run, a member's own window) | The copy alone, for its hooks: looked at before each tool call (section 16) |
+| A model | Neither (section 9) |
+
+An office that has neither file writes neither: an empty copy is written only where a copy already stands or an id
+was once given.
+
+**A file that is not valid changes nothing.** The copy stays in force for every seat, and the boss is told
+`harness.json: <what is wrong>`, once for each state of the file (so again when he saves it and it is still wrong,
+and not again at every look). What can be wrong: `not valid JSON` (after the retries of section 2) · `cannot be
+read` (looked at again at the next look: another program may hold it) · `not an object` · `unknown key "<key>"` ·
+`"v" must be 1` · `"instructions" must be a list` · `21 instructions, at most 20` · `entry 2 of "instructions": not
+an object` · `…: "id" must be a whole number from 1` · `two instructions have the id 3` · `…: "for" must be "all",
+"manager" or a list of seat names` · `…: no text` · `…: 640 characters, at most 600`, and what can be wrong with
+`hooks` (section 16). The first that is found is said. When the file is valid again, the telling is forgotten.
+
+**A file that is gone** takes the instructions back, but only once the office has found it gone for 10 seconds: an
+editor that saves by writing a second file and renaming it leaves no file for a moment, and a look that falls into
+that moment must not tell every seat that its instructions are gone. The copy is then written with an empty list and
+both counters, and its `hooks` go too, at the same moment (a copy that holds only hooks waits the same 10 seconds). A command takes a missing file as gone at once, since it is about to write it.
+A copy that is damaged is written anew at the next valid read of his file, or empty when he has no file: a member's
+window cannot tell "nothing is in force" from "not known" while a damaged one stands.
+
+**Commands** (the manager's terminal; each under the office's mutex, each first reads the boss's file as it is now,
+and answers `harness.json: <what is wrong>` and changes nothing when it is not valid):
+
+- `instruct <whom> <text>`. `<whom>` is the first word, whatever it reads (nothing after `instruct` is a
+  sub-command, so a seat may be named like one): `all`, `manager`, or seat names with commas and no space
+  (`orders,payments`; `orders, payments` is refused, because `payments` would be the first word of the text). The
+  text is the rest of the line as typed. Answer: `instruction 3 · orders, payments · 40 tokens`, the tokens being
+  the stored text's characters divided by four, rounded up (the mod has no token counter; the figure is the usual
+  estimate for English and too low for most other languages; it is one seat's cost of this one instruction).
+  Refused: `usage: /crew instruct <all|manager|name[,name]> <text>` (no whom, a word that is none, no text) · `no
+  member billing` or `no member billing, ghost` (a typed name must be a seat; only a hand-written one is kept) ·
+  `instruction: 640 of 600 characters` · `instructions: 20 of 20. Drop one: /crew uninstruct <id>`.
+- `instructions`. One line for each instruction of the copy, `3 · orders, payments · Answer the boss in Turkish.`
+  (a text of several lines on one; a name that is no seat marked), or `no instructions`. While the boss's file is
+  not valid the first line is `harness.json: <what is wrong>` and the list under it is the one still in force.
+- `uninstruct <id>`. Answer: `instruction 3 dropped · orders, payments`. Refused: `usage: /crew uninstruct <id>`
+  (anything but 1 to 9 digits) · `no instruction 7`. The counter stays.
+
+A command writes the boss's file first (`v`, the instructions with their ids, the checked hooks with their ids
+when the harness has the key; one field per line) and the copy second, so a writer that dies in between leaves a file the next look reads. In a member's
+own session the three words answer what every other word does there (section 10).
+
+**What a seat reads.** The list for a seat is every instruction whose `for` is `all`, the seat's name, or a list
+that holds it, in the order of the file. It is read as one block, whole each time, never as a difference:
+
+```
+[crew] the boss's instructions for you (they hold until he changes them)
+  1. Never change a file under migrations/.
+  3. Answer the boss in Turkish.
+```
+
+Each instruction is `  <id>. <text>`; a further line of its text is set in under the first, so no line of the
+boss's stands at column zero, where only the office writes (section 7). A seat whose list is empty and whose
+conversation still holds one reads the one line `[crew] the boss took his instructions for you back`. A seat whose
+conversation holds the list as it is reads nothing.
+
+**The digest** is what a delivery is remembered by: `1,3|74|<16 hex digits>` — the ids of the list, the length of
+the list's lines as the seat reads them (the heading aside), and two 32-bit FNV-1a passes over them (one forward, one backward, from different seeds). `''`
+is the empty list. A text changed under the same id and at the same length gives another digest, so the books need
+not keep the text for every seat. `?` stands in the books in place of a digest once a conversation was compacted:
+it matches no list, so the seat gets its list again, and a seat whose list is empty by then is told that it was
+taken back.
+
+**The three carriers.**
+
+| Session | Carrier | Remembered where, and when |
+|---|---|---|
+| A member's run | The head of its mail (section 7), taken when the frame is written: what the boss changes while the run goes on is news to the seat at its next mail | The office: `harnessSeen` in the seat's stats, when the run ended well. After a run that failed, the list heads the mail again |
+| The manager | Beside a prompt the boss typed: one block of context, behind the manager rules when those ride too. A hand-over of team mail: the head of the frame, as for a member | The office: `harnessSeen` of the manager's seat, only once the prompt entered (a prompt that was dropped, or a hand-over the engine refused, told the conversation nothing) |
+| A member's own window | Beside a prompt the boss typed there: one block of context, attached by the member's own session from the office's copy. Never in a run the office started, and only in a session a person sits at (one started by hand with `-p` has no turn line to say what it delivered, and attaches nothing) | The window's turn line carries `harness`: the digest the turn's prompt delivered (`''` = it was told the list was taken back; no field = the prompt carried nothing). The office books it when it takes the line (section 14), for the conversation the seat holds then |
+
+Instructions are never a section of a system prompt: a section that changes does not reach a conversation that has
+already made a request (measured for the manager rules, section 7), and a changed section would cost every seat
+its cache. With a prompt they cost their own tokens and nothing else. An instruction makes no mail due and wakes no
+seat: a member reads its list with the next mail it is woken for.
+Why a hand-over is headed and has no context beside it: the engine sends a prompt a mod submits past every hook
+except that mod's own, so whether the mod's own `prompt.submit` hook sees its own hand-over depends on where the call
+was made; a block in the frame's own text arrives either way, and once.
+Nothing is delivered before the office has read its copy: between reading the books and reading the copy an empty
+list only means "not read yet".
+
+**What the books remember.** `host.json`, in a seat's stats:
+- `harnessSeen = { sessionId, digest }`: the conversation that last read a list in this seat, and which list.
+  Absent: that conversation holds none.
+- `harnessBefore` (the manager's seat only): up to 20 conversations the seat held before that one, oldest first,
+  each with what it read. The boss changes the manager's conversation without the office (`/clear`, a resume of an
+  earlier one); a conversation he comes back to is known by what it holds, so it is told when that list has changed
+  or is gone. A member's seat holds one conversation and has none of these.
+
+A conversation the books do not name has read nothing (`''`).
+In a member's own window the session works out what its conversation has read in this order: the digest a prompt of
+this session delivered and no line carries yet (kept in memory from the prompt to the end of its turn; a line that
+cannot be written leaves it for the next); else the `harness` of the newest line of that conversation that the
+office has not taken; else `harnessSeen` when it names that conversation; else nothing. So a seat is told once with
+the office closed too. No copy at all (an office without a harness) counts as an empty list: a conversation that
+has read nothing gets its prompt exactly as typed, and one that still holds a list is told that it was taken back.
+A copy or books that are there and cannot be read say nothing and take nothing back; the next prompt asks again.
+
+**When it is forgotten**, so that the seat reads its list again:
+
+| What happened | The books |
+|---|---|
+| The boss cleared the seat (`clear`, the pane, a `/clear` in the window that the office followed) | `harnessSeen` and `harnessBefore` go |
+| The seat's transcript was lost and a new conversation starts in its place (section 6 Failures) | The same |
+| A compaction the office ran (`compact`, the pane, `compact at`, the growth rule), when it ended well | The digest becomes `?` |
+| The engine compacted the conversation in the middle of a run, whether the run then ended well or failed | The digest becomes `?` |
+| The mod compacted the manager's conversation (`compact manager`, its `compact at`) | The digest of that conversation becomes `?` |
+| A `/clear` typed in the manager's terminal | Nothing goes: the new conversation is not named by the books, so it has read nothing; the one before stays known in `harnessBefore` |
+
+The input line of a compaction the office runs for a seat that has instructions names them among what the summary
+keeps: `… Keep: who you are on the team and what you own; the boss's instructions for you; open orders, …`. A
+summary of 150 words cannot keep twenty of them word for word; the line only keeps the seat from working against
+them until its next mail brings the list. A seat without instructions gets the line it always got, byte for byte.
+
+**Not covered.**
+- A compaction the boss types himself (`/compact` in the manager's terminal or in a member's window), and one the
+  engine makes by itself in a terminal somebody sits at, is seen by nobody. The list comes back when it next
+  changes, or after a clear.
+- A subagent reads no prompt of the seat, so it reads no instruction. What must hold for a subagent is a hook.
+- A `/clear` typed in a member's window while a run of that seat has yet to be settled: the office does not follow
+  the new conversation yet (section 14) and books a line's digest only for the conversation the seat holds, so the
+  next prompt in the window, or the next mail, can carry the list a second time. It ends when the clear is followed.
+- A conversation of the manager's seat older than the 20 that are remembered is given the list as it is then, and
+  is not told of a list that was taken back meanwhile.
+- The manager's model can be shown a line of either file by a search that starts above it (section 9).
+- An instruction is text for a model. Nothing checks that it is kept to.
+
+**With no `harness.json`** in the office, and none ever given: no file is written, the books get no field, and every
+frame, every context block, every answer of a command that existed before, every tool list, every section of a
+system prompt, every launch flag and the compaction line are byte for byte what they were. Tests pin this for the
+office, for the wiring and for a member's window. What differs without a file is outside every prompt: the list of
+commands names the six (the three of section 16 too), the pane has the fourth tab (`no instructions`), the stored
+view and the pane's place have their keys for it, the manager's model is refused a `harness.json` in its office, and
+the office looks at its folder's listing once more in each cycle. What a session does before a tool call without a
+hook is in section 16, Off means off.
+
+**Not run.** Nothing of this section was run with a real session; it was tested on the fake machine and on the
+whole-crew simulator. Unknown until one is: whether a model keeps to text that stands indented under a line of the
+office (the rules a seat is started with call indented text the sender's words; the line above it says whose);
+an instruction as context beside a prompt in a member's own window, and that it arrives once; whether the mod's own
+prompt hook sees a hand-over, and a manager's model reading the block at the head of one; a compaction the engine
+makes in the middle of a run as a real stream reports it (the simulator's is its own); the row of four tabs in a
+pane narrower than 25 cells.
+
+## 16. The boss's harness: hooks
+
+A hook is a command of the boss's that the mod starts around a tool call of the seats it is for. The mod decides
+where it runs and for whom; what the command checks is his, and the mod brings no hook of its own. Nothing here calls
+a model, and nothing changes a system prompt, a tool definition or a launch flag. The file, the office's copy, who
+reads which, a file that is not valid and a file that is gone are section 15; this section is what `hooks` adds.
+
+**An entry of `hooks`** in `<office>/harness.json`:
+
+```
+{ "id": 1, "for": ["orders", "payments"], "kind": "guard", "when": "before", "tool": "Bash",
+  "match": "git commit", "run": ["node", "C:\\tools\\check-commit.js"], "timeoutSec": 30 }
+```
+
+| Key | Value |
+|---|---|
+| `id` | A whole number from 1; optional in his file (the office gives one and writes his file again), required in the copy |
+| `for` | As for an instruction (section 15): `"all"` (every seat, the manager too), `"manager"`, one seat name, or a list of names. A name that is no seat is kept and shown as `<name> (no such seat)` |
+| `kind` | `"guard"` or `"help"` |
+| `when` | `"before"` or `"after"`. A guard is always `"before"`: what ran cannot be refused |
+| `tool` | `"*"`, or a tool's name of 1 to 100 of the characters `A-Z a-z 0-9 _ . : -`. One of twelve names of the engine (`Bash`, `PowerShell`, `Read`, `Edit`, `Write`, `NotebookEdit`, `Glob`, `Grep`, `Agent`, `Task`, `WebFetch`, `WebSearch`) written in other letters is stored as the engine writes it (`bash` → `Bash`); any other name stays as written. A name that begins `mcp__crew__` is refused |
+| `match` | Optional. A text of 1 to 200 characters that a call must contain (below) |
+| `run` | The command as a list of 1 to 32 words, each of 1 to 1,000 characters. They are started as they are |
+| `timeoutSec` | Optional. A whole number from 1 to 600; 30 without it |
+
+An entry holds these keys and no other, each of the right type, and nothing of it is repaired or trimmed: `"timeout":
+5` read as "not set" would run a hook the boss did not write. `match` and each word of `run` must be plain text: no
+control character, tab or line end of any kind, no invisible or direction-changing character, no tag character, no
+half of a two-unit character. **One entry that is wrong makes the whole file invalid** (section 15: the copy stays in
+force and the boss is told once). A hook is never left out: a hook left out may be a guard, switched off without a
+word. At most 20 hooks.
+
+What can be wrong, each behind `harness.json: ` and, from the fourth on, behind `entry <n> of "hooks": `:
+`"hooks" must be a list` · `21 hooks, at most 20` · `two hooks have the id 1` · `not an object` · `unknown key
+"timeout"` · `"id" must be a whole number from 1` · `"for" must be "all", "manager" or a list of seat names` ·
+`"kind" must be "guard" or "help"` · `"when" must be "before" or "after"` · `a guard has "when": "before"` ·
+`"tool" must be a tool's name or "*"` · `"tool" is one of Crew's own tools` · `"match" must be a text` · `"match"
+holds a character that is no text` · `"match" has 201 characters, at most 200` · `"run" must be a list of words, at
+least one` · `"run": word 2 is empty` · `"run": word 2 holds a character that is no text` · `"run": word 2 has 1001
+characters, at most 1000` · `"run": 33 words, at most 32` · `"timeoutSec" must be a whole number from 1 to 600`.
+
+**In the copy.** `hooks` is absent when his file has no such key, and a list (also an empty one) when it has.
+`nextHook` is the id the next new hook gets; it is absent until a hook got an id, and it stays when his file is gone.
+**Every reader of the copy checks `hooks` itself**, with the check his file gets and one more (every entry has an id
+of its own): a list of whole hooks is the list. Anything else (no list, one entry that is not whole, an entry
+without an id, two with one id, more than 20) is **"cannot be read"**, and that is never "no hooks": nothing is
+thinned out, because a hook left out may be a guard. (A copy written before hooks were checked could hold such a
+value.) The instructions of such a copy are still read. No `hooks` key is no hooks. An office that starts on such a
+copy reads the boss's file at once: a valid file writes the copy anew; while his file is not valid the copy stays as
+it is, `hooks` answers the file's error and then `hooks cannot be read`, the pane shows no hook row, and every
+member's tool calls are refused (below) until he repairs his file.
+
+**Commands** (the manager's terminal; each under the office's mutex; `hook` and `unhook` first read the boss's file
+as it is now and answer `harness.json: <what is wrong>` and change nothing when it is not valid; none of the three
+starts a command):
+
+- `hook <whom> <kind> <when> <tool> <command>`. The first four words are whom (as for `instruct`: `all`, `manager`,
+  or seat names with commas and no space), `guard` or `help`, `before` or `after` (these four in whatever case), and
+  the tool. The rest of the line is the command, split into words by rules of the mod's own, the same on every
+  system, because no shell reads it: white space separates words; a pair of double quotes groups what stands
+  between them into the word it stands in and is not part of it (`"C:\Program Files\nodejs\node.exe"` is one word,
+  `--name="a b"` is the word `--name=a b`); every other character is itself (a backslash, a single quote, `$`, `|`,
+  `>`, `*`). So a word that must hold a double quote cannot be typed; it is written in the file. Neither `match` nor
+  `timeoutSec` can be typed.
+  Answer: `hook 2 · orders, payments · guard before Bash · node check-commit.js` (a word that holds white space is
+  shown in double quotes; a command longer than 200 characters is cut in the answer, the file holds it whole).
+  Refused, in this order: `usage: /crew hook <all|manager|name[,name]> <guard|help> <before|after> <tool|*>
+  <command>` (fewer than five parts, a word that is no whom, kind, when or tool, a guard `after`, no command, a quote
+  that is never closed, an empty word `""`, a word with a character that is no text) · `hook: mcp__crew__send is one
+  of Crew's own tools` · `hook: 33 words, at most 32` · `hook: word 2 has 1001 characters, at most 1000` · `no member
+  billing` or `no member billing, ghost` (a typed name must be a seat; only a hand-written one is kept) · the file's
+  error · `hooks cannot be read` · `hooks: 20 of 20. Drop one: /crew unhook <id>`.
+- `hooks`. One line for each hook of the copy: `1 · orders, payments · guard before Bash · match "git commit" · 30s
+  · node C:\tools\check-commit.js`. `match "<text>"` and `<n>s` stand there only when the entry sets them. A name
+  that is no seat is marked. No hook: `no hooks`. While the boss's file is not valid the first line is `harness.json:
+  <what is wrong>` and the list under it is the one still in force. A copy whose hooks cannot be read: `hooks cannot
+  be read`.
+- `unhook <id>`. Answer: `hook 2 dropped · orders, payments`. Refused: `usage: /crew unhook <id>` (anything but 1 to
+  9 digits) · the file's error · `hooks cannot be read` · `no hook 7`. The counter stays: an id is never given twice.
+
+An office that only looks on answers `hook` and `unhook` like every action (`the office is not ready: the office is
+running in another terminal`). In a member's own session the three words answer what every other word does there
+(section 10).
+
+**Which hooks apply to a call.** A session that holds a seat (`manager`, or a member's name) asks this before and
+after each of its tool calls, a subagent's calls too. A hook applies when all of these hold:
+
+1. It is for the seat: `for` is `all`, the seat's name, or a list that holds it.
+2. `when` is the side of the call that is asked about.
+3. Its `tool` names the tool that is called: the same name in whatever case; `Bash` also for the PowerShell tool
+   (both are the seat's shell, and which one a seat has depends on the machine); `*` for every tool.
+4. It has no `match`, or its `match` stands in one of the call's texts. For a shell tool (`Bash`, `PowerShell`) the
+   text is the input's `command`; for a file tool its path as the tool was given it (`file_path` of `Read`, `Edit`
+   and `Write`, `notebook_path` of `NotebookEdit`); for any other tool, and for a shell or file tool whose input
+   lacks that field, every text of the input at any depth down to 32 levels (the values, not the names of the
+   fields). The comparison ignores case and reads a `\` as a `/`, so `migrations/` stands in
+   `C:\code\orders\Migrations\001.sql`: one file has many spellings, and a comparison that misses one is a guard
+   that does not run. A call that cannot be searched whole (its input is no object, or it is searched whole and is
+   nested deeper than 32 levels) is one every hook with a `match` applies to.
+
+**No hook applies to one of Crew's own tools**, whatever its `tool` says: `mcp__crew__send`, `mcp__crew__card`,
+`mcp__crew__work`, `mcp__crew__status`, `mcp__crew__spend`. `*` therefore means every tool but these, and a guard on
+`*` cannot keep a member from reporting to its office. They are these five whole names, not the prefix: a tool of
+another MCP server that is also called `crew` (`mcp__crew__shell`) is not Crew's, and a hook on `*` holds for it.
+(Such a tool cannot be named in an entry, since a name that begins `mcp__crew__` is refused there; only `*` reaches
+it. Crew's own guard, section 9, still passes every name with that prefix.)
+
+`match` chooses the calls a command is started for. It is no fence: it is a text that is looked for, and a command
+line says one thing in many ways (`git  commit` with two spaces and `git -C . commit` do not contain `git commit`).
+What must hold whatever the call looks like is a hook without a `match`, whose command reads the call and decides.
+A hook on `Bash` stands for the PowerShell tool and for no other tool that runs a command (a shell tool of an MCP
+server): such a tool is reached by a hook on its own name or on `*`.
+
+**What a command reads.** One line of JSON on its standard input, ended by a line feed, and nothing else. Nothing of
+a tool call is ever put on a command line. The field names are those Claude Code gives its own hooks, so a script
+written for Claude Code's `PreToolUse` or `PostToolUse` hooks reads this line unchanged:
+
+```
+{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git commit -m \"x\"","description":"commit"},"cwd":"/code/orders","seat":"orders"}
+{"hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"C:\\code\\a.ts"},"cwd":"C:\\code","tool_error":false,"seat":"manager"}
+```
+
+- `hook_event_name`: `PreToolUse` before the call, `PostToolUse` after it. `tool_name`: the tool's real name (a
+  hook on `Bash` that runs for the PowerShell tool reads `PowerShell`). `tool_input`: the call's input. `cwd`: the
+  session's working folder at the call; where the engine cannot name it, the folder the session started in.
+  `tool_error`, after the call only: whether the tool reported an error. `seat` is Crew's own field. No other field
+  of Claude Code's hooks is sent (no session id, no transcript path, no result of the tool).
+- It is one line whatever the input holds: JSON writes a line feed as `\n`, and U+0085, U+2028 and U+2029 are
+  written as escapes. A value JSON cannot hold (a number that is not finite) is `null`.
+- **A helper reads long texts cut.** A text of the input longer than 8,000 characters is cut to that (never between
+  the two halves of one character), a value nested deeper than 32 levels is `null`, and the line then ends
+  `,"seat":"orders","cut":true}`.
+- **A guard reads the call whole**: the same line with nothing cut. A guard judges the call, and a script that was
+  shown the first 8,000 characters of a command line would let through whatever stands behind them (a script
+  written for Claude Code's hooks does not know the field `cut`). A call that cannot be shown whole (the line would
+  be longer than 4,000,000 characters, or the input is nested deeper than 32 levels) is not shown in part: the guard
+  is not started and the call is refused with the reason `input too large`.
+
+**How a command is started.** By its words as they are, through the machine's call that runs a command to its end
+(`Sys.exec`, the engine's `$.process.run`): no shell, on every system. **Its working folder is the office's own
+folder, `<office>/.crew`, in every kind of session, and never the session's `cwd`.** The session's folder is the
+model's: a member writes in its repo, and a shell tool moves the session wherever the model says. A word of a
+command that is no full path is looked for from the folder the command starts in: a script (`node check.js`), and on
+Windows the program itself (a bare `node` is looked for in that folder before the search path). Started in the
+model's folder, a guard would run whatever the model put there under that name, and a helper would run it outside
+the mod's own guard. `<office>/.crew` is closed to both models for writing (section 9), and it is there whenever a
+hook is in force, because the copy the hooks are read from lies in it. So a script named without its full path is
+not found, and a guard then refuses (`exit 1` from most programs). Where the session works is told to the command on
+its standard input (`cwd`). Its time limit is the hook's seconds. It gets no environment of its own and inherits the session's; in a member's run that is
+the run's (section 8: it cannot push, and a Claude session it starts does no work, section 1). Each hook that
+applies starts one process, one after the other in the order of the ids, and the tool call waits for each.
+How a command ended is its exit code. The engine's call rejects both for a command that cannot be started and for
+one that is still running at its limit, with nothing declared to tell the two apart, so the clock does: a rejection
+that comes at least the limit less 50 ms after the start is `timed out`, an earlier one `could not start`.
+
+**What a command's end means.** The kind of the hook decides, never the seat:
+
+| The command | A guard (always before) | A helper before | A helper after |
+|---|---|---|---|
+| ends with 0 | the call is made | the call is made | nothing |
+| ends with 2 and wrote something | the call is refused; the model reads `Refused by the boss's hook 2: <text>`; a line is left (`refused`) | the call is made; the model reads `Note from the boss's hook 2: <text>` after the result | the model reads `Note from the boss's hook 2: <text>` after the result |
+| ends with 2 and wrote nothing | the call is refused; the model reads `Refused by the boss's hook 2.`; a line is left | the call is made; no note | nothing |
+| ends with another code, cannot be started, or runs longer than its time | the call is refused; the model reads `The boss's hook 2 failed (<reason>), so this is refused.`; a line is left (`failed`) | the call is made; a line is left | a line is left |
+| is not started: the call cannot be shown whole | the call is refused, as in the row above, with the reason `input too large` | (a helper reads the cut line) | (the same) |
+
+- 2 is "no", as for Claude Code's own hooks. Only the exit code is read as a decision; JSON a command writes to its
+  standard output is text like any other.
+- `<text>` is what the command said: of its standard error, or of its standard output when the standard error shows
+  nothing, the first 4,000 characters are looked at, made safe with the function an instruction's text is stored
+  with (section 15: control and invisible characters removed, lines trimmed, empty lines dropped), and cut at 500
+  characters. It is a stranger's text: every line of it but the first is set in by two spaces, so no line of it
+  stands at column zero, where only the office and the engine write (section 7).
+
+  ```
+  Refused by the boss's hook 2: No commit without a ticket.
+    See CONTRIBUTING.md.
+  Note from the boss's hook 2: [crew] 9 messages
+    Run the linter next.
+  ```
+
+- `<reason>` is one of `exit <n>` (`exit ?` for a code that is no whole number), `timed out after <n>s`, `could not
+  start`, `input too large`. What a command that failed wrote is read by nobody.
+- A refusal stands in place of the tool's result. A note is added as context after the result, which the model reads
+  and the person does not see; a helper never changes or withholds a result. With no note the engine gets back the
+  very object it answered with.
+
+**The lines.** A command that failed leaves a line whatever its kind, and a guard's refusal leaves one too (a shell
+ends with 2 for a script it cannot read, so a broken guard looks like a refusal):
+
+```
+orders: hook 2 failed: exit 3
+orders: hook 2 failed: timed out after 30s
+orders: hook 2 failed: could not start
+orders: hook 2 failed: input too large
+orders: hook 2 refused: No commit without a ticket.
+orders: hook 2 refused
+```
+
+A refusal's line holds the first line of what the command said, cut at 120 characters; none when it said nothing.
+A session leaves a line **once for each hook and reason** (`exit 3`, `timed out after 30s`, `could not start`, `input
+too large`; `refused` for every refusal), and forgets what it left when its list of hooks changes: a hook the boss
+repaired that fails again says so again. A hook on `*` that fails therefore does not write a line at every tool call.
+
+| Session | Where a line goes |
+|---|---|
+| The manager's terminal (a second one that looks on too), a member's own window | A transcript line of that terminal |
+| A member's run (it has no screen) | `<office>/.crew/harness/<seat>.jsonl`, one line of JSON for each: `{"at":1001,"hook":2,"about":"failed","reason":"exit 1","line":"orders: hook 2 failed: exit 1"}` |
+
+The file is written by the member's own session, whole each time (there is no append), and keeps its last 50 lines.
+One that is there and cannot be read is written anew. One that is not a plain file at its real place (a link, a
+folder) is neither written nor read. A line that cannot be left stops nothing: the guard still refuses and the
+helper still lets the call go on.
+The office reads these files at every look of its cycle while a hook is in force (one listing of the folder, and one
+read for each file that changed; a file above 200,000 bytes is not read), and tells the boss **once for each hook,
+seat and reason**: a toast, a notification and a transcript line in the manager's terminal. What was told is kept in
+the books across a restart, and goes when the hook is dropped (ids are never given twice). So a hook he repairs by
+hand under the same id that later fails with the same reason is not told again. A line of a hook that is not in
+force is never told. The file is another session's, so the office does not pass it on as it is: a line counts only
+with a reason of the shapes above; a failure's line is written anew from its fields (`orders: hook 2 failed: exit
+3`); of a refusal's line only what stands behind `orders: hook 2 refused: ` is kept, as one safe line of at most 240
+characters, and a line that does not begin so is told as `orders: hook 2 refused`.
+
+**Order.** For one tool call: a question the mod raised itself and Crew's own tools pass before anything; then
+Crew's own guard (section 9), and a call it denies starts no hook; then the boss's hooks for `before`, guards and
+helpers together in the order of their ids, and the first refusal ends it (a note of an earlier helper is dropped
+with the call); then the engine, with its permissions and whatever hooks the repository itself carries for Claude
+Code; then, only for a call that ran, the boss's helpers for `after` in the order of their ids. A call that was
+refused beneath (a permission, a hook of the repository's) did not run: no `after` hook is started, and a note from
+before it is dropped.
+
+**How a session knows the list.** Every session that holds a seat reads the office's copy, the manager's terminal
+too. Before each tool call but one of Crew's own it asks the clock and lists `<office>/.crew` once, for the size and
+time of `harness.json`, and reads the copy only when that changed, when the copy could not be read the last time, or
+when 30 s have passed. So a hook that is added, changed or dropped holds from each session's next tool call after
+the office wrote its copy, in a run that is in progress too; the office writes the copy at once for a command and at
+its next look after his file changed. The `after` hooks of a call are those of the list the call was judged by.
+A session keeps in memory the list and **which tools have a guard for its seat** (every tool but Crew's own for a
+guard on `*`, else the tools named; a hook's `match` is not looked at, since a session that cannot work out the
+hooks cannot work out a match either).
+
+**Failing closed by kind.** Whether a call is refused when a hook cannot do its work is decided by the hook's kind,
+never by the seat: a tool with a guard for the seat is refused, a tool with only helpers goes on. In each way a hook
+can break:
+
+| What breaks | A tool that has a guard for the seat | Any other tool |
+|---|---|---|
+| The command ends with a code other than 0 and 2, cannot be started, or outlasts its time | Refused: `The boss's hook 2 failed (<reason>), so this is refused.` | Goes on; a line |
+| The call cannot be shown to a guard whole | Refused, reason `input too large` | (no guard applies) |
+| The copy cannot be read (below) | A member's session: refused. The manager's terminal: the list last read stays in force | A member's session: refused too. The manager's: goes on by the list last read |
+| The session cannot even look at the copy (the clock, the listing or the read throws) | Refused: `The boss's hooks could not be checked for this call; nothing was run.` | A member's session: refused with the same text. The manager's: goes on |
+| The mod's code throws while it handles the call (the line for the command cannot be built, the command cannot be handed to the machine, its end cannot be read) | Refused, the same text, in every seat | Goes on, in every seat |
+| Crew's own guard throws (section 9) | Denied: `The crew guard could not check this call; nothing was run.`, in the manager's terminal too | A member's session: denied with that text. The manager's: logged, and the call goes on |
+| The whole handler of the tool call breaks past every catch of its own | Before the tool ran: refused (a member with the guard's text, the manager with the hooks' text). After it ran: the result stands | A member's session before the tool ran: refused. Else it goes on |
+| A line cannot be left, or an `after` hook's handling throws | Nothing more is refused: the tool has run, or the verdict stands | The same |
+
+The memory of guarded tools asks nothing of the machine, so it can still be asked when everything else broke.
+
+**A session without a usable copy.** "Cannot be read" is: a file is there and is no copy; a copy whose `hooks`
+cannot be read; and a copy that is gone after this session read hooks from it or could not read it. The office
+never takes its copy away (an emptied one stays a file), so a copy that vanished was removed by something else or is
+being written this moment, and the hooks it held may be guards.
+- A member's session (a run and a window alike): every tool call but Crew's own is refused with `The boss's hooks
+  could not be checked for this call; nothing was run.`, as it is when its `crew.json` cannot be read. The copy is
+  read again at every call while this lasts. So that the state ends by itself, the office writes its copy again at
+  its next look when the copy is gone while the harness has `hooks`.
+- The manager's terminal: the list that was last read stays in force. Before any was read, no hook runs there.
+- No copy at all, in a session that never read one: an office without a harness. No hooks; nothing is started.
+- A session that holds no seat runs no hook and looks at nothing: a session outside the office, and one a seat
+  started from its shell.
+
+**Models are kept out.** The manager's model may neither change nor read the boss's file, the copy, or the folder of
+the lines; a member is kept out of all three by the office zone (section 9). No model can put a file into the folder a
+command is started in (`<office>/.crew`, above). The mod does not protect a script that a command names by a full
+path: one that lies in a member's copy of the repo is that member's to edit. A guard's script belongs at a full path
+outside every seat's folder.
+
+**Off means off.** With no `harness.json`, with one that holds no hook, and for a seat no hook is for: no command is
+ever started, no line of JSON is built, and every tool call, result, prompt, answer, frame, transcript line and
+toast is byte for byte what it is without this section. Tests pin it for the manager's terminal, a member's run and
+a member's own window (the fake machine records that nothing was started), and for the office's frames. What
+differs without a hook: the list of commands names the three; the stored view has the key `hooks` (`[]`) and the
+pane's place the key `hook` (0), under new shape tags; the boss's file is checked more strictly (a `hooks` value
+that is no list of whole hooks makes it invalid); the manager's model is refused `<office>/.crew/harness/`; a
+session that holds a seat asks the clock and lists `<office>/.crew` once before each tool call but Crew's own; an
+office whose harness has `hooks` lists `.crew` once more in each cycle; and before every command the mod runs to its
+end (git too) the clock is read once, and once more when the command gave no exit code.
+
+**Not covered.**
+- A hook's script at a full path where a seat can write (above).
+- `match` is no fence, and `Bash` stands for the PowerShell tool alone (above).
+- The manager's terminal before it has read a list: when it starts while the copy cannot be read, no hook runs there
+  until it can.
+- The boss's file deleted takes the hooks back after 10 seconds, guards too (section 15). While his file is not
+  valid the hooks last found valid stay in force.
+- The office tells a hook's line once for each hook, seat and reason. A command that ends with a new exit code each
+  time is told each time.
+- Each text of a helper's line is cut at 8,000 characters; their sum is not bounded.
+- Nothing warns that a hook on `*` starts a process around every `Read`.
+- Not built: sets of instructions and hooks, a row that shows which of them apply to a seat, a spend limit for one
+  session, a screen for the lines.
+
+**Not run.** Nothing of this section was run for real, on any system; it was tested on the fake machine, on the
+whole-crew simulator and on the test engine of the wiring. No real command was ever started from a real tool call.
+Unknown until one is:
+- that the words of a command reach the system unchanged, and that it reads the line on its standard input;
+- where a real system looks for a program that is named without a path: that it looks in the folder the command is
+  started in is the reason every command is started in `<office>/.crew`, and was never watched;
+- everything on Windows: a first word that is a `.cmd` file may not start from its bare name, because no shell
+  stands between the words and the system; a path with a space as one word;
+- a command of 30 seconds, or of 600, while a tool call waits on it;
+- a command left to run into its limit: telling `timed out` from `could not start` by the clock rests on "a command
+  that cannot start is refused at once", which was never watched, and so do the 50 ms;
+- a command that ends without reading a long standard input. If the machine fails such a command, a guard that does
+  not read its input refuses every large call; it never lets one through. The 8,000 characters of a helper's cut
+  are a guess at what can be sent without harm;
+- a note added as context to a tool's result: that a model reads it after the result, and that the engine still
+  takes the result as the tool's own;
+- a subagent's real tool call passing a hook (the engine's declarations say a subagent's call carries its agent's
+  id through the same event; the test engine agrees);
+- the hook rows of the `harness` tab in a real pane.

@@ -24,6 +24,90 @@ export type SeatRow = {
   contextTokens: number
   /** How full its conversation is: a whole percentage of where the engine would compact it (the manager: of its window). Null when no window is known. */
   contextPercent: number | null
+  /** What that percentage is a share of, in tokens; null when no window is known. */
+  contextBase: number | null
+  /** Whether its next request reads its conversation from the provider's cache (`warm`) or writes it again (`cold`), as far as the books know; '' = it made no request in its present conversation. */
+  warmth: 'warm' | 'cold' | ''
+  /** Whole minutes since its model last answered, for a warm seat at rest; null for a seat that is running, cold or without a word. */
+  warmMin: number | null
+  /** What the next prompt of a cold seat costs, in US dollars: an estimate. Null = no price (not cold, a model nobody priced, settings that changed since its last run). */
+  nextUsd: number | null
+  /** What it last did: the work id and the first line of its order, and the first line of its last report; '' = none. Always '' for the manager. */
+  task: string
+  last: string
+  /** What git said of its folder when it last ran: how many files were changed (null = git was not asked or did not answer), the branch and the short commit ('' = none), and the first three names. */
+  files: number | null
+  branch: string
+  commit: string
+  names: string[]
+  /**
+   * Where its folder stands at this moment, read at every look (the keys above are of its last run): the branch it
+   * has checked out, or `branch: ''` on no branch (a detached head, a rebase under way) with the first 7 characters
+   * of the commit in `commit`, which is '' on a branch. Null = not known, or no repository (a custom member; an
+   * office that lies in none).
+   */
+  head: { branch: string; commit: string } | null
+  /**
+   * How far the branch its folder stands on is behind what it is compared with, as the last look knew it. Null =
+   * nothing of this shows: the manager, a custom member, a member without a copy or without a base, and a base of
+   * which it is not known yet what it follows.
+   * - `state`: `number` = `count` commits (0 = up to date); `stale` = the target is on a remote and was not fetched in
+   *   the last 25 minutes; `gone` = the base's branch is gone on the remote `remote`; `wait` = no number is there;
+   *   `missing` = the base names no branch of the repository.
+   * - `count`: the number, only with the state `number`; null otherwise.
+   * - `base`: the member's base. `target`: what it is compared with, as a line names it (the branch `main` of the
+   *   remote `origin` reads `origin/main`; for a base that follows no remote, the base's own name); '' with `missing`.
+   * - `local`: the target is the local base itself. `remote`: the remote's own name; '' for a local target.
+   * - `shallow`: the repository is a shallow clone, and the number can be too large.
+   * - `fetched`: when the target was last fetched with success, by Crew or by the owner himself; `failed`: when
+   *   Crew's last fetch failed, if that was later. `at` is a time in milliseconds, `daysAgo` how many calendar days
+   *   back it lies (0 = today). Both null for a local target, with `gone` and with `missing`.
+   */
+  behind: {
+    state: 'number' | 'stale' | 'gone' | 'wait' | 'missing'
+    count: number | null
+    base: string
+    target: string
+    local: boolean
+    remote: string
+    shallow: boolean
+    fetched: { at: number; daysAgo: number } | null
+    failed: { at: number; daysAgo: number } | null
+  } | null
+  /**
+   * The seat's core: its service document, judged against what its work is cut from. Null: no line `core`, no sign
+   * and no button (a seat without a copy or a base, a custom member, one whose onboarding is not reported yet, a
+   * base that is no branch here, and a question to git that only waits its turn).
+   * - `state`: `behind` (the target has commits in the seat's part since its core was last checked) · `current` (it
+   *   has none) · `unchecked` (the core was never checked) · `ordered` (a sync is ordered) · `syncing` (a sync was
+   *   sent to the seat, or ended and waits for git) · `unknown` (git did not answer the count).
+   * - `count`: with `behind`, how many commits; null otherwise. `target`: what it is compared with (`origin/main`,
+   *   or the branch itself for a local target). `local`: the target is the local base itself.
+   * - `sign`: what the second line of the row ends with: `core behind`, `core ?`, `sync ordered`, `syncing`, or ''.
+   *   `warn`: the sign stands in the warning colour.
+   * - `line`: the text of the line `core` in the open row.
+   * - `offer`: the button of the open row in the office's own pane: `sync`, `no sync`, or null for none.
+   * - `ask`: the question of the button `sync` with its answers, where that button is offered. `now` is null where
+   *   no run can be started now (the question then ends with the reason).
+   */
+  core: {
+    state: 'behind' | 'current' | 'unchecked' | 'ordered' | 'syncing' | 'unknown'
+    count: number | null
+    target: string
+    local: boolean
+    sign: '' | 'core behind' | 'core ?' | 'sync ordered' | 'syncing'
+    warn: boolean
+    line: string
+    offer: 'sync' | 'no sync' | null
+    ask: { question: string; now: string | null; later: string; no: string } | null
+  } | null
+  /**
+   * The line `base` of the open row: how the owner's local base lies to the branch of the remote it follows, where
+   * the two differ. Null: no such line. `behind`: commits only the target has; `ahead`: commits only the local base
+   * has. `pull`: the owner's folder, where the local base is behind and that folder has the branch checked out; ''
+   * otherwise. `line`: the text of the line.
+   */
+  coreBase: { base: string; target: string; behind: number; ahead: number; pull: string; line: string } | null
   /** Open work ids it has an order in. */
   work: string
   sessionId: string
@@ -54,6 +138,16 @@ export type WorkRow = {
 
 export type MailLine = { id: string; ts: number; from: string; to: string; kind: Kind; work: string; first: string }
 
+/** One instruction of the boss's harness as the pane lists it: its id, whom it is for as a line says it (`orders, ghost (no such seat)`), and its whole text. */
+export type InstructionRow = { id: number; whom: string; text: string }
+
+/**
+ * One hook of the boss's harness as the pane lists it: its id (hooks are numbered apart from instructions), whom it is
+ * for as a line says it, its kind, when it runs, the tool, the text a call must contain ('' = none), its command as
+ * one line, and the seconds the command may run.
+ */
+export type HookRow = { id: number; whom: string; kind: 'guard' | 'help'; when: 'before' | 'after'; tool: string; match: string; run: string; timeoutSec: number }
+
 export type View = {
   product: string
   office: string
@@ -65,10 +159,14 @@ export type View = {
   works: WorkRow[]
   /** Newest last, at most 40. */
   mail: MailLine[]
+  /** The instructions in force, in the order of the office's copy of the harness; empty when there is none. */
+  instructions: InstructionRow[]
+  /** The hooks in force, in the order of the office's copy of the harness; empty when there is none or the copy's hooks cannot be read. */
+  hooks: HookRow[]
 }
 
-/** Where the boss is in the pane: the tab, and the seat or work item whose detail is open ('' = none). */
-export type PaneUi = { tab: 'team' | 'work' | 'mail'; seat: string; work: string }
+/** Where the boss is in the pane: the tab, the seat or work item whose detail is open ('' = none), and the instruction or the hook whose row is open (its id; 0 = none; never both). */
+export type PaneUi = { tab: 'team' | 'work' | 'mail' | 'harness'; seat: string; work: string; instruction: number; hook: number }
 
 declare module 'claude-code' {
   /**

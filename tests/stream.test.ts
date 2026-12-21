@@ -101,7 +101,7 @@ function activities(lines: readonly string[]): string[] {
 }
 
 /** The values a field of the state went through, each once, in order. */
-function steps(lines: readonly string[], field: 'contextTokens' | 'firstContext'): number[] {
+function steps(lines: readonly string[], field: 'contextTokens' | 'firstContext' | 'answers'): number[] {
   return [...new Set(trace(lines).map(state => state[field]))]
 }
 
@@ -165,6 +165,7 @@ const failed = (error?: string): RunOutcome => ({
   sessionUsd: 0,
   model: '',
   contextWindow: 0,
+  cacheWrite: { short: 0, long: 0 },
 })
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -231,7 +232,7 @@ describe('lineReader', () => {
 
 describe('reduceRun on recorded runs', () => {
   test('a new run state', () => {
-    expect(newRunState()).toEqual({ sawInit: false, modLoaded: false, activity: 'thinking', toolResults: 0, answered: false, contextTokens: 0, firstContext: 0, model: '' })
+    expect(newRunState()).toEqual({ sawInit: false, modLoaded: false, activity: 'thinking', toolResults: 0, answered: false, contextTokens: 0, firstContext: 0, answers: 0, model: '' })
     expect(newRunState()).not.toBe(newRunState())
   })
 
@@ -259,6 +260,7 @@ describe('reduceRun on recorded runs', () => {
       sessionUsd: 0.00244633,
       model: 'claude-haiku-5-5',
       contextWindow: 1_000_000,
+      cacheWrite: { short: 0, long: 8592 },
     })
     expect(state.outcome !== undefined && 'error' in state.outcome).toBe(false)
   })
@@ -346,6 +348,7 @@ describe('reduceRun on recorded runs', () => {
       sessionUsd: 0.00096063,
       model: 'claude-haiku-5-5',
       contextWindow: 1_000_000,
+      cacheWrite: { short: 0, long: 4095 },
     })
     expect(state.firstContext).toBe(18_041)
     expect(run(withSend(SAFE_MODE_RUN, SAFE_MODE_MOD), SAFE_MODE_MOD).modLoaded).toBe(true)
@@ -389,6 +392,7 @@ describe('reduceRun on recorded runs', () => {
       sessionUsd: 0.00302471,
       model: 'claude-haiku-5-5',
       contextWindow: 1_000_000,
+      cacheWrite: { short: 0, long: 0 },
     })
   })
 
@@ -421,6 +425,7 @@ describe('reduceRun on recorded runs', () => {
       sessionUsd: 0.0058975,
       model: 'claude-haiku-5-5',
       contextWindow: 1_000_000,
+      cacheWrite: { short: 0, long: 18_366 },
     })
   })
 
@@ -459,6 +464,7 @@ describe('reduceRun on recorded runs', () => {
       sessionUsd: 0.005576750000000001,
       model: '',
       contextWindow: 0,
+      cacheWrite: { short: 0, long: 0 },
     })
   })
 
@@ -479,6 +485,7 @@ describe('reduceRun on recorded runs', () => {
       sessionUsd: 0,
       model: '',
       contextWindow: 0,
+      cacheWrite: { short: 0, long: 0 },
     })
   })
 
@@ -554,7 +561,7 @@ describe('reduceRun on recorded runs', () => {
     expect(state.contextTokens).toBe(0)
     expect(state.firstContext).toBe(0)
     expect(state.cwd).toBeUndefined()
-    expect(state.outcome).toEqual({ ok: false, text: '', error: 'failed', costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, denials: [], modLoaded: false, sessionUsd: 0, model: '', contextWindow: 0 })
+    expect(state.outcome).toEqual({ ok: false, text: '', error: 'failed', costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, denials: [], modLoaded: false, sessionUsd: 0, model: '', contextWindow: 0, cacheWrite: { short: 0, long: 0 } })
     expect(state.compacted).toEqual({ pre: 0, post: 0 })
   })
 })
@@ -708,6 +715,66 @@ describe('context size', () => {
     expect(run([INIT, TEXT_MESSAGE, sub]).contextTokens).toBe(16_315)
     expect(run([INIT, TEXT_MESSAGE, sub]).activity).toBe('Bash echo crew-stream-fixture')
     expect(run([INIT, TEXT_MESSAGE, noParentField]).contextTokens).toBe(FIRST_CONTEXT)
+  })
+})
+
+describe('the run’s own answers and what they wrote to the cache (G1)', () => {
+  test('answers counts the lines of the run’s own model as they arrive; the count grows with each one', () => {
+    expect(newRunState().answers).toBe(0)
+    expect(run(TOOLS_RUN).answers).toBe(5)
+    expect(steps(TOOLS_RUN, 'answers')).toEqual([0, 1, 2, 3, 4, 5])
+    // Before the model has answered, nothing counts: the init, a thinking estimate, a tool result.
+    expect(run([INIT, THINKING_TOKENS, TOOL_RESULT]).answers).toBe(0)
+    expect(run([INIT, TEXT_MESSAGE, RESULT]).answers).toBe(1)
+  })
+
+  test('a subagent’s lines are not the run’s own answers', () => {
+    const sub = edited(BASH_CALL, event => void (event.parent_tool_use_id = 'toolu_01AAAAAAAAAAAAAAAAAAAA04'))
+
+    expect(run([INIT, TEXT_MESSAGE, sub, sub]).answers).toBe(1)
+    // As recorded: three lines of the run's own model, two of its subagent.
+    expect(run(SUBAGENT_RUN).answers).toBe(3)
+  })
+
+  test('a line with no usage is the mod’s or the engine’s own, not an answer of the model: a step the mod answered itself, an error notice', () => {
+    const none = edited(TEXT_MESSAGE, event => void delete (event.message as Json).usage)
+    const empty = edited(TEXT_MESSAGE, event => {
+      ;(event.message as Json).usage = { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 }
+    })
+
+    expect(run([INIT, none, empty]).answers).toBe(0)
+    expect(run([INIT, TEXT_MESSAGE, none, empty]).answers).toBe(1)
+  })
+
+  test('a compaction wake shows no answer of the model in its stream', () => {
+    expect(run(COMPACT_RUN).answers).toBe(0)
+  })
+
+  test('cacheWrite: what the run’s own conversation wrote, by the lifetime of the entry, as the result’s usage splits it', () => {
+    // Recorded on a subscription: every entry of a member's run lives an hour.
+    expect(outcomeOf(TOOLS_RUN).cacheWrite).toEqual({ short: 0, long: 8592 })
+    // A subagent's entries live five minutes (12,208 and 1,344 tokens in the recording); they are not the conversation's own.
+    expect(outcomeOf(SUBAGENT_RUN).cacheWrite).toEqual({ short: 0, long: 18_366 })
+    // A compaction's own request writes a five-minute entry, and its result names nothing of the conversation's.
+    expect(outcomeOf(COMPACT_RUN).cacheWrite).toEqual({ short: 0, long: 0 })
+  })
+
+  // Not recorded: no account of that kind was run. The first event is the recorded result with its figures moved to
+  // the five-minute field, which is where the engine's own result names that lifetime.
+  test('cacheWrite: an account whose entries live five minutes shows in the same place; a result that does not split them says nothing', () => {
+    const short = result(event => void ((event.usage as Json).cache_creation = { ephemeral_5m_input_tokens: 8592, ephemeral_1h_input_tokens: 0 }))
+    const none = result(event => void delete (event.usage as Json).cache_creation)
+    const odd = result(event => void ((event.usage as Json).cache_creation = { ephemeral_5m_input_tokens: '9', ephemeral_1h_input_tokens: -4 }))
+    const bare = result(event => void delete event.usage)
+
+    expect(outcomeOf([INIT, short]).cacheWrite).toEqual({ short: 8592, long: 0 })
+    expect(outcomeOf([INIT, none]).cacheWrite).toEqual({ short: 0, long: 0 })
+    expect(outcomeOf([INIT, odd]).cacheWrite).toEqual({ short: 0, long: 0 })
+    expect(outcomeOf([INIT, bare]).cacheWrite).toEqual({ short: 0, long: 0 })
+  })
+
+  test('cacheWrite: a run that ended without a result names none', () => {
+    expect(finishRun(run([INIT, TEXT_MESSAGE]), { code: null, stderr: '', reason: 'timeout' }).cacheWrite).toEqual({ short: 0, long: 0 })
   })
 })
 
@@ -1120,6 +1187,7 @@ describe('finishRun', () => {
       sessionUsd: 0,
       model: '',
       contextWindow: 0,
+      cacheWrite: { short: 0, long: 0 },
     })
     expect(failureMove(outcome)).toBe('resume')
   })
@@ -1152,7 +1220,7 @@ describe('finishRun', () => {
   test('PROTOCOL 6 Failures: claude cannot start — exit code -1 from Sys.spawn', () => {
     const enoent = finishRun(newRunState(), { code: -1, stderr: 'spawn claude ENOENT\n' })
 
-    expect(enoent).toEqual({ ok: false, text: '', error: 'cannot start: spawn claude ENOENT', costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, denials: [], modLoaded: false, sessionUsd: 0, model: '', contextWindow: 0 })
+    expect(enoent).toEqual({ ok: false, text: '', error: 'cannot start: spawn claude ENOENT', costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, denials: [], modLoaded: false, sessionUsd: 0, model: '', contextWindow: 0, cacheWrite: { short: 0, long: 0 } })
     expect(failureMove(enoent)).toBe('hold')
     expect(finishRun(newRunState(), { code: -1, stderr: '' }).error).toBe('cannot start')
     expect(finishRun(newRunState(), { code: -1, stderr: ' \r\n' }).error).toBe('cannot start')
@@ -1184,7 +1252,7 @@ describe('finishRun', () => {
     const state = run([INIT, BASH_CALL])
     const outcome = finishRun(state, { code: null, stderr: '', reason: 'timeout' })
 
-    expect(outcome).toEqual({ ok: false, text: '', error: 'timeout', costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: FIRST_CONTEXT, denials: [], modLoaded: true, sessionUsd: 0, model: 'claude-haiku-5-5', contextWindow: 0 })
+    expect(outcome).toEqual({ ok: false, text: '', error: 'timeout', costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: FIRST_CONTEXT, denials: [], modLoaded: true, sessionUsd: 0, model: 'claude-haiku-5-5', contextWindow: 0, cacheWrite: { short: 0, long: 0 } })
   })
 
   test('PROTOCOL 6 Failures: the mod is not in system/init.plugins → failed with `no mod`', () => {
@@ -1210,7 +1278,7 @@ describe('finishRun', () => {
     const outcome = finishRun(safe, { code: 0, stderr: '' })
 
     expect(safe.outcome?.ok).toBe(true)
-    expect(outcome).toEqual({ ok: false, text: 'hi', error: 'no mod', costUsd: 0.00096063, tokensIn: 18_040, tokensOut: 4, contextTokens: 18_041, denials: [], modLoaded: false, sessionUsd: 0.00096063, model: 'claude-haiku-5-5', contextWindow: 1_000_000 })
+    expect(outcome).toEqual({ ok: false, text: 'hi', error: 'no mod', costUsd: 0.00096063, tokensIn: 18_040, tokensOut: 4, contextTokens: 18_041, denials: [], modLoaded: false, sessionUsd: 0.00096063, model: 'claude-haiku-5-5', contextWindow: 1_000_000, cacheWrite: { short: 0, long: 4095 } })
     expect(failureMove(outcome)).toBe('hold')
 
     // The probe mod's runs as recorded: its `ping` tool is not a send tool.

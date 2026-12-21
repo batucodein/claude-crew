@@ -339,6 +339,28 @@ describe('crew.json (PROTOCOL 2: written twice, the file then its .bak)', () => 
     expect(sys.logs).toEqual([])
   })
 
+  test('the boss’s own prices (`prices`, typed into crew.json by hand) survive a read and a save of the file', async () => {
+    const sys = fakeSys()
+    const prices = { 'claude-sonnet-5': { input: 3, cacheWrite: 6, cacheRead: 0.3, output: 15 } }
+
+    // As he typed it: the file the office wrote, with one more field.
+    await saveCrew(sys, OFFICE, crewOf(OFFICE))
+    sys.files.set(CREW, JSON.stringify({ ...(JSON.parse(sys.files.get(CREW) ?? '{}') as Record<string, unknown>), prices }))
+
+    const read = await loadCrew(sys, OFFICE)
+
+    if (read.state !== 'ok') throw new Error('crew.json was not read')
+
+    expect(read.crew.prices).toEqual(prices)
+
+    // The office changes something else and writes the file back: his prices are still in it, and in its second copy.
+    await saveCrew(sys, OFFICE, { ...read.crew, nextWork: 7 })
+
+    expect((JSON.parse(sys.files.get(CREW) ?? '{}') as { prices?: unknown }).prices).toEqual(prices)
+    expect(sys.files.get(CREW_BAK)).toBe(sys.files.get(CREW))
+    expect(await loadCrew(sys, OFFICE)).toEqual({ state: 'ok', crew: { ...read.crew, nextWork: 7 } })
+  })
+
   test('round trip on a Windows office, read under another spelling', async () => {
     const sys = fakeSys()
     const crew = crewOf(WIN_OFFICE)
@@ -602,8 +624,13 @@ function fullHost(): HostFile {
         compactedFor: 'm7',
         contextWindow: 1_000_000,
         sessionUsd: 0.3125,
+        lastRequestAt: NOON - 90_000,
+        model: 'claude-haiku-5-5',
+        cacheShort: true,
+        launchKey: 'haiku|medium|Bash,Read|mcp|',
+        record: { at: NOON, task: 'W-1 add refunds', last: 'Refunds are in; tests pass', branch: 'crew/orders/W-1', commit: 'bff67ce', files: 2, names: ['src/refund.ts', 'tests/refund.test.ts'] },
       },
-      manager: { runs: 7, costUsd: 0.27, tokensIn: 0, tokensOut: 0, contextTokens: 88_000, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, contextWindow: 200_000, sessionUsd: 4.5, sessionId: 'mmmmmmmm-0000-4000-8000-000000000000' },
+      manager: { runs: 7, costUsd: 0.27, tokensIn: 0, tokensOut: 0, contextTokens: 88_000, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, contextWindow: 200_000, sessionUsd: 4.5, sessionId: 'mmmmmmmm-0000-4000-8000-000000000000', lastRequestAt: NOON, model: 'claude-fable-5-2', cacheShort: false, launchKey: '' },
     },
     works: { 'W-1': { costUsd: 0.4 } },
     spend: { month: '2026-11', seats: { manager: 0.27, orders: 0.0211 } },
@@ -819,7 +846,7 @@ describe('host.json and ledger.json (PROTOCOL 2: host.json written twice; ledger
           },
           outgoing: { orders: [{ id: 'or1', n: 1, ts: 2, from: 'orders', to: 'payments', kind: 'tell', text: 'hi' }, null], manager: 3 },
           inflight: { orders: ['m1', 7, ''], payments: 'm2' },
-          seats: { orders: { runs: 2, costUsd: -1, hold: '', lastError: 7, doneOrder: 'm1', contextWindow: '1M', sessionUsd: '0.5', sessionId: 7 }, payments: null },
+          seats: { orders: { runs: 2, costUsd: -1, hold: '', lastError: 7, doneOrder: 'm1', contextWindow: '1M', sessionUsd: '0.5', sessionId: 7, lastRequestAt: 'noon', model: 7, cacheShort: 'yes', launchKey: null, record: 'none' }, payments: null },
           works: { 'W-1': { costUsd: 0.5 }, 'W-2': 3 },
           spend: { month: 'November', seats: { orders: 0.5, payments: '2', inventory: -1 } },
           onboardPending: ['orders', 7, ''],
@@ -851,7 +878,7 @@ describe('host.json and ledger.json (PROTOCOL 2: host.json written twice; ledger
         pending: { orders: [{ id: 'm1', n: 1, ts: 1, from: 'manager', to: 'orders', kind: 'order', text: 'go', work: 'W-1' }] },
         outgoing: { orders: [{ id: 'or1', n: 1, ts: 2, from: 'orders', to: 'payments', kind: 'tell', text: 'hi' }] },
         inflight: { orders: ['m1'] },
-        seats: { orders: { runs: 2, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, doneOrder: 'm1' } },
+        seats: { orders: { runs: 2, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, doneOrder: 'm1', lastRequestAt: 0, model: '', cacheShort: false, launchKey: '' } },
         works: { 'W-1': { costUsd: 0.5 } },
         // A month that is not one reads as no month (the office then sums the current one from its log).
         spend: { month: '', seats: { orders: 0.5, inventory: 0 } },
@@ -887,7 +914,7 @@ describe('host.json and ledger.json (PROTOCOL 2: host.json written twice; ledger
 
     expect(got.host.spend).toEqual({ month: '', seats: {} })
     // Its conversation has a past the books never counted: a total of 0 here would book all of it as unseen.
-    expect(got.host.seats.orders).toEqual({ runs: 4, costUsd: 1.5, tokensIn: 10, tokensOut: 2, contextTokens: 31_000, baseline: 9400, lastRunAt: NOON, attempts: 0, directorySeen: 1 })
+    expect(got.host.seats.orders).toEqual({ runs: 4, costUsd: 1.5, tokensIn: 10, tokensOut: 2, contextTokens: 31_000, baseline: 9400, lastRunAt: NOON, attempts: 0, directorySeen: 1, lastRequestAt: 0, model: '', cacheShort: false, launchKey: '' })
     expect(got.host.seats.orders !== undefined && 'sessionUsd' in got.host.seats.orders).toBe(false)
     expect(got.host.seats.orders !== undefined && 'contextWindow' in got.host.seats.orders).toBe(false)
   })
@@ -895,8 +922,8 @@ describe('host.json and ledger.json (PROTOCOL 2: host.json written twice; ledger
   test('a seat’s window, its conversation’s total and whose conversation that is: kept through a load, a total of zero too', async () => {
     const seats = {
       // A member that was just hired: its conversation has cost nothing, and the books know that.
-      orders: { runs: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, sessionUsd: 0 },
-      manager: { runs: 3, costUsd: 0.4, tokensIn: 0, tokensOut: 0, contextTokens: 90_000, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, contextWindow: 200_000, sessionUsd: 2.25, sessionId: 'aaaaaaaa-0000-4000-8000-000000000001' },
+      orders: { runs: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, sessionUsd: 0, lastRequestAt: 0, model: '', cacheShort: false, launchKey: '' },
+      manager: { runs: 3, costUsd: 0.4, tokensIn: 0, tokensOut: 0, contextTokens: 90_000, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, contextWindow: 200_000, sessionUsd: 2.25, sessionId: 'aaaaaaaa-0000-4000-8000-000000000001', lastRequestAt: 0, model: '', cacheShort: false, launchKey: '' },
     }
     const sys = fakeSys()
 
@@ -909,7 +936,7 @@ describe('host.json and ledger.json (PROTOCOL 2: host.json written twice; ledger
     // What is no figure is left out: a window of nothing, a total below zero, an id that is no text.
     const odd = fakeSys({ files: { [HOST]: JSON.stringify({ v: 1, ledger: { v: 1 }, seats: { orders: { contextWindow: 0, sessionUsd: -3, sessionId: '' }, payments: { contextWindow: -200_000, sessionUsd: null, sessionId: ['x'] } } }) } })
     const read = await loadHost(odd, OFFICE)
-    const zero = { runs: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0 }
+    const zero = { runs: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, lastRequestAt: 0, model: '', cacheShort: false, launchKey: '' }
 
     expect(read.state === 'ok' && read.host.seats).toEqual({ orders: zero, payments: zero })
   })

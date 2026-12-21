@@ -5,8 +5,10 @@
 // What the pane draws is stored in `$.state`, whose contract (types/index.d.ts) must be self-contained: those shapes
 // live there and are passed on here.
 import type { Kind, MailLine } from '../../types'
+import type { BehindFacts } from './behind'
+import type { CoreMarks, CoreSync } from './coresync'
 
-export type { Kind, MailLine, PaneUi, Phase, SeatRow, View, WorkRow } from '../../types'
+export type { HookRow, InstructionRow, Kind, MailLine, PaneUi, Phase, SeatRow, View, WorkRow } from '../../types'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Seats and settings
@@ -139,7 +141,18 @@ export type CrewFile = {
   nextWork: number
   /** Added to the budget of every `day:` scope (`/crew budget today +n`); absent = 0. */
   dayExtra?: number
+  /**
+   * The boss's own prices by model id, in US dollars whatever else is shown: an entry wins over the one the mod knows
+   * for the same key (src/core/prices.ts), and a key the mod does not know adds a model. Absent = the mod's table alone.
+   */
+  prices?: Record<string, Price>
 }
+
+/**
+ * What a model costs, in US dollars for a million tokens. `cacheWrite` is the rate of an entry that lives one hour;
+ * the lower rate of a five-minute entry is not kept.
+ */
+export type Price = { input: number; cacheWrite: number; cacheRead: number; output: number }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Mail
@@ -286,6 +299,75 @@ export type SeatStats = {
   sessionId?: string
   /** Its last run (the manager: its last turn) was stopped at the spend limit, between two steps. It leaves at the next run that is not, or at the manager's next turn. */
   cut?: 'limit'
+  /**
+   * When the seat's model last answered in its present conversation, as far as the office knows; 0 = never. A run: the
+   * arrival of the last answer of its own in the stream (a run can end 45 minutes after it). A turn in the member's
+   * window: the turn's own time. A compaction: when it was settled. The manager: each reading of its session. What
+   * the office does not see (a subagent that goes on, a compaction typed by hand) is later than this.
+   */
+  lastRequestAt: number
+  /** The id of the model that last ran for the seat, as the engine names it; '' = not known. */
+  model: string
+  /** Its last run wrote cache entries that live five minutes and none that live an hour: the conversation is warm for minutes, not for an hour. */
+  cacheShort: boolean
+  /** `launchKey` of the settings its last run was started with; '' = none (never ran, and the manager, which has no settings here). A seat whose settings no longer give this key reads nothing of what that run cached. */
+  launchKey: string
+  /**
+   * The base the seat's last run was started with (a member's session is told its base, so a run with another base
+   * reads nothing of what the last one cached). Absent = not known: the seat never ran, or last ran under a build
+   * that did not keep it, and then the base alone makes no seat cold.
+   */
+  launchBase?: string
+  /**
+   * What the seat's core was checked against (step 7, part B; `CoreMarks` in src/core/coresync.ts). Absent: a seat
+   * that was onboarded before there were marks; its first look gives it the commit its folder stands on.
+   */
+  coreMarks?: CoreMarks
+  /** A sync of the seat's core that the owner ordered and that is not over yet (`CoreSync`). */
+  coreSync?: CoreSync
+  /** What the seat last did: written when a run is settled and when a turn of its window is booked, with no model call. It stays through a clear: the next conversation is told of it. Absent until then. */
+  record?: SeatRecord
+  /**
+   * What the seat's conversation has read of the boss's instructions (G7): the conversation's id and the digest of the
+   * list it was last given (`harnessDigest` in src/core/harness.ts; `HARNESS_UNKNOWN` once that conversation was
+   * compacted). Set where the prompt that carried the list was read: a run that ended well, a prompt of the manager
+   * that entered, a turn in the member's own window. Absent: that conversation holds no instructions. The last
+   * conversation that read a list in this seat.
+   */
+  harnessSeen?: { sessionId: string; digest: string }
+  /**
+   * The manager's seat only (G7): conversations it held before the one `harnessSeen` names, each with what it read,
+   * oldest first, at most 20. The boss changes the manager's conversation without the office (`/clear`, a resume of
+   * an earlier one): a conversation he comes back to is known by what it holds, so it is told when that list is gone.
+   * A member's seat holds one conversation, and has none of these.
+   */
+  harnessBefore?: { sessionId: string; digest: string }[]
+  /**
+   * A member's seat (G9, G10): its conversation is a new one and has not yet read what a new one is given, its
+   * service document and what the conversation before it left. `sessionId`: that new conversation. `left`: the seat's
+   * record as the conversation before left it; absent when there was none (a new hire). Set where a conversation
+   * ends: a clear, a clear typed in the member's own window, a lost transcript. Taken away once the first prompt of
+   * the new conversation was read: a run that ended well, or a turn in the member's own window whose line says so.
+   * Absent for every conversation that is not new, so a compaction gives nothing.
+   */
+  arrival?: { sessionId: string; left?: SeatRecord }
+}
+
+/** What a seat last did, as its open row and the head of its next conversation say it. */
+export type SeatRecord = {
+  /** When it was written: the settlement of the run, or the window turn's own time. */
+  at: number
+  /** The work id and the first line of the order the run worked on (`W-3 Add discount codes`); '' when there was none, and for a turn in its window. */
+  task: string
+  /** The first line of the last report the run sent; without one, of the run's final text, unless that is one of the mod's own (`ownWords` in src/core/frames.ts). A window turn: of the member's answer. '' when there is none. */
+  last: string
+  /** Git's words about the folder it works in: the branch ('' on none) and the short commit ('' when git names none). */
+  branch: string
+  commit: string
+  /** How many entries `git status --porcelain` lists there; null when git was not asked (a custom member has no repository) or did not answer. */
+  files: number | null
+  /** The first three of those entries, as git names them (paths below the top of the working tree); none for a window turn, whose line carries the count alone. */
+  names: string[]
 }
 
 /** What one seat spent in one calendar month of the machine's own clock, in US dollars. */
@@ -384,6 +466,17 @@ export type Runtime = {
   opening: Record<string, number>
   /** Seats the boss asked to compact now: compacted before anything else is run for them. Memory only: a restart forgets it. */
   compactAsked: Record<string, true>
+  /**
+   * The branch each seat's folder stands on now (G11), as the last look read it; a seat that is not named has no
+   * repository, or nothing is known of it. Memory only, never in the books. Absent = nobody has looked.
+   */
+  heads?: Record<string, { branch: string; commit: string }>
+  /**
+   * What the last look knew of how far each seat with a base is behind (`BehindFacts` in src/core/behind.ts); a seat
+   * that is not named is compared with nothing. Memory only: the office that holds the folder writes what a session
+   * that only looks needs to `.crew/sync.json`. Absent = nobody has looked.
+   */
+  behind?: Record<string, BehindFacts>
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -419,6 +512,18 @@ export type WindowLine = {
   commit: string
   /** The count of `git status --porcelain`; null when git was not asked or did not answer. */
   files: number | null
+  /**
+   * The turn's prompt gave the conversation the boss's instructions (G7): the digest of the list it read, '' when it
+   * was told that he took them back. Absent when the prompt carried nothing of them. The office books it as what the
+   * conversation has read.
+   */
+  harness?: string
+  /**
+   * The turn's prompt was the first of a new conversation (G9, G10), and the window gave it what a new one is given
+   * (the member's service document and what the conversation before left, as far as there was either). The office
+   * then gives that conversation neither again. Absent on every other line.
+   */
+  arrival?: true
 }
 
 /** Where a member's window script runs. `wsl`: Linux under Windows, where no terminal can be started. */
@@ -486,6 +591,12 @@ export type RunOutcome = {
   model: string
   /** That model's context window in tokens, as the result reports it; 0 when unknown. */
   contextWindow: number
+  /**
+   * What the run's own conversation wrote to the provider's cache, in tokens, by how long the entry lives: five minutes
+   * (`short`) and one hour (`long`). A subagent's writes are not in it. Both 0 when the result does not say: a
+   * compaction, a run that ended without a result.
+   */
+  cacheWrite: { short: number; long: number }
 }
 
 /** What to do about a failed run (PROTOCOL 6, Failures). */
@@ -502,6 +613,21 @@ export type Chunk = { stream: 'stdout' | 'stderr'; text: string }
 /** A started child. `chunks` ends when the child does; `stop()` ends the child. */
 export type Child = { chunks: AsyncIterable<Chunk>; exit: Promise<{ code: number | null }>; stop: () => void }
 
+/**
+ * How a command is run: its working folder (absent, the session's), its time limit, what it reads on its standard
+ * input, and variables set over this process's own environment for the command alone (`env`; a variable set to the
+ * empty text is set, and empty).
+ */
+export type ExecOpts = { cwd?: string; timeoutMs?: number; stdin?: string; env?: Record<string, string> }
+
+/**
+ * How a command ended. `failed` is there exactly when it gave no exit code of its own: it could not be started
+ * (`start`), or it was stopped at its time limit (`time`). `cut` is there exactly when `stdout` is only the first
+ * part of what the command wrote: the engine hands on 4 MiB of a stream and drops the rest. A caller that would
+ * decide something from what is missing must not take a cut answer for a whole one.
+ */
+export type ExecEnd = { code: number; stdout: string; stderr: string; failed?: 'start' | 'time'; cut?: true }
+
 export type Sys = {
   now: () => Promise<number>
   /** Text of a file with BOM stripped and line endings as `\n`; undefined when it is missing or cannot be read. */
@@ -512,8 +638,12 @@ export type Sys = {
   list: (path: string) => Promise<DirEntry[]>
   /** What a path is, with links resolved: its real path and kind; undefined when nothing is there. */
   real: (path: string) => Promise<{ path: string; kind: 'file' | 'dir' | 'other' } | undefined>
-  /** Runs a command to its end. Never rejects: a command that cannot start answers code -1 and the reason in `stderr`. */
-  exec: (argv: string[], opts?: { cwd?: string; timeoutMs?: number }) => Promise<{ code: number; stdout: string; stderr: string }>
+  /**
+   * Runs a command to its end, by its words as they are (no shell). Never rejects: a command that cannot start, or
+   * that ran longer than its time and was stopped, answers code -1 and the reason in `stderr`; `failed` then says
+   * which of the two it was. `stdin`: a text the command reads on its standard input, which is then closed.
+   */
+  exec: (argv: string[], opts?: ExecOpts) => Promise<ExecEnd>
   spawn: (req: { argv: string[]; cwd: string; env: Record<string, string>; input: string }) => Child
   storeGet: (key: string) => Promise<unknown>
   storeSet: (key: string, value: unknown) => Promise<void>
@@ -527,4 +657,9 @@ export type Sys = {
   sleep: (ms: number) => Promise<void>
   /** The user's home folder, when the environment names one. */
   home: string | undefined
+  /**
+   * What this process's environment says about the ssh program git starts: `GIT_SSH_COMMAND` as `command`, `GIT_SSH`
+   * as `program`; one that is unset or empty is left out. Read at each call, with no process.
+   */
+  sshEnv: () => Promise<{ command?: string; program?: string }>
 }

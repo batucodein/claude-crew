@@ -4,7 +4,7 @@
 import { basename, isAbs, isUnc, isUnder, join, key, norm, safeName } from './paths'
 import { clean, parseJson } from './text'
 import { BOSS, MANAGER, OFFICE, ONBOARD } from './types'
-import type { CrewFile, Effort, Member, MemberSettings, Policy, Work } from './types'
+import type { CrewFile, Effort, Member, MemberSettings, Policy, Price, Work } from './types'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Defaults. Frozen: a crew gets copies (`newCrew`), so no edit of a crew can reach them.
@@ -322,6 +322,30 @@ function policyOf(raw: unknown): Policy {
   }
 }
 
+/**
+ * The boss's own prices (G4), as crew.json may hold them: model id → US dollars for a million tokens. An entry counts
+ * only whole: four figures, none below zero. One that lacks a figure is left out, never filled in: a rate read as 0
+ * would price a prompt at nothing. Undefined when no entry is left.
+ */
+function pricesOf(raw: unknown): Record<string, Price> | undefined {
+  const entries: [string, Price][] = []
+
+  for (const [name, value] of Object.entries(rec(raw) ?? {})) {
+    const entry = rec(value) ?? {}
+    const input = num(entry.input, 0)
+    const cacheWrite = num(entry.cacheWrite, 0)
+    const cacheRead = num(entry.cacheRead, 0)
+    const output = num(entry.output, 0)
+
+    if (name.trim() === '' || input === undefined || cacheWrite === undefined || cacheRead === undefined || output === undefined) continue
+
+    entries.push([name.trim(), { input, cacheWrite, cacheRead, output }])
+  }
+
+  // `fromEntries` defines every key as the object's own, so a model named like a property of every object stays a key.
+  return entries.length === 0 ? undefined : Object.fromEntries(entries)
+}
+
 // The document is read under a member's root, so a path that is absolute or climbs out of the root is not one.
 function serviceDocOf(raw: unknown): string {
   const doc = text(raw)
@@ -591,7 +615,8 @@ export function normalizeCrew(raw: unknown, office?: string): CrewFile | undefin
   const highest = works.reduce((max, work) => Math.max(max, workNumber(work.id)), 0)
   const nextWork = Math.max(Math.floor(num(source.nextWork, 1) ?? 1), highest + 1)
   const dayExtra = Math.floor(num(source.dayExtra, 1) ?? 0)
-  const crew: CrewFile = { ...base, members, retired, works, nextWork, ...(dayExtra > 0 ? { dayExtra } : {}) }
+  const prices = pricesOf(source.prices)
+  const crew: CrewFile = { ...base, members, retired, works, nextWork, ...(dayExtra > 0 ? { dayExtra } : {}), ...(prices === undefined ? {} : { prices }) }
   // `terminal`: how the boss's machine starts a terminal for a member's window, when the platform's own way is not his.
   const terminal = Array.isArray(source.terminal) ? source.terminal.filter((word): word is string => typeof word === 'string' && word.trim() !== '') : []
 
@@ -647,6 +672,11 @@ export function isSeat(crew: CrewFile, name: string): boolean {
 
 /** PROTOCOL 1 Names: the pattern of a seat name and of a product name. */
 const SEAT_NAME = /^[a-z][a-z0-9-]{1,23}$/
+
+/** Whether `name` has the shape of a seat name (PROTOCOL 1 Names). It says nothing of who is on a team: `manager` and `all` have it too. */
+export function seatShaped(name: string): boolean {
+  return SEAT_NAME.test(name)
+}
 
 // Any name every plain object already answers to is refused with the listed ones (see RESERVED_NAMES).
 function isReserved(name: string): boolean {
@@ -944,6 +974,21 @@ export function setMember(crew: CrewFile, name: string, patch: MemberPatch): Cre
 }
 
 /**
+ * A member's base is another branch from here on (`/crew set <name> base=<branch>`): new work is cut from it. Only a
+ * member that works in a copy has a base. The name is taken as the caller checked it; whether it is a branch of the
+ * repository is the caller's to ask git.
+ */
+export function setBase(crew: CrewFile, name: string, base: string): CrewFile | { error: string } {
+  const member = findMember(crew, name)
+
+  if (member === undefined) return { error: `No member named ${name}.` }
+  if (member.source === undefined || member.worktree === undefined) return { error: `${name} has no copy` }
+  if (baseOf(base) !== base || base === '') return { error: `"${base}" cannot be a base` }
+
+  return { ...crew, members: crew.members.map(other => (other === member ? { ...member, base } : other)) }
+}
+
+/**
  * `/crew limit <name|manager> <usd|none|default>` and `/crew limit all <usd|none>`. A member: its own value, or with
  * `default` none of its own. The manager: its limit (`default` is none: it has no default but that). `all`: the
  * default of both kinds of member, not the manager's; `kept` names the members whose own value stands before it.
@@ -1188,6 +1233,22 @@ export function launchArgv(input: { claude: string[]; crew: CrewFile; member: Me
       ...gitEnv(settings.push, input.office),
     },
   }
+}
+
+/**
+ * The settings that decide the start of every request of a seat (G1): the model, the effort, the tool list, whether
+ * MCP servers and whether the user's settings are loaded. Two runs with the same key send the same system prompt and
+ * tools to the same model, so the second reads what the first cached; after a change of one of them nothing of the
+ * old cache is read, whatever the clock says. Written as the flags are (`launchArgv`): a value that is left out of
+ * the argv is the same as none.
+ *
+ * not run: that these five are all that the cached start depends on (an update of Claude Code between two runs
+ * changes it too, and the key does not see that).
+ */
+export function launchKey(settings: MemberSettings): string {
+  const said = (value: string | null): string => (value === null ? '' : value.trim())
+
+  return [said(settings.model), said(settings.effort), said(settings.tools), settings.mcp ? 'mcp' : '', settings.userSettings ? 'user' : ''].join('|')
 }
 
 /** A URL rewrite for pushes only: `url.<base>.pushInsteadOf = <prefix>` sends a push to `<prefix>…` to `<base>…`. */

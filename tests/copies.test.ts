@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { branchPrefix, changedCount, copied, copyArgv, directBranch, gitError, homeBranch, lacksText, parseBranches, parseLocate, parseTrees, parseUntracked, sortUntracked, sourceOf, standing, workBranch } from '../src/core/copies'
+import { branchPrefix, changedCount, copied, copyArgv, directBranch, gitError, homeBranch, lacksText, parseBranches, parseLocate, parseStatus, parseTrees, parseUntracked, sortUntracked, sourceOf, standing, workBranch } from '../src/core/copies'
 
 /** The folders of a `git worktree list --porcelain` text that count as copies. */
 const parseWorktrees = (stdout: string): string[] => standing(parseTrees(stdout))
@@ -207,5 +207,54 @@ describe('copyArgv: one file, byte for byte, by a program that reads its own arg
   test('Windows: an exit code below 8 is success (0 nothing to copy, 1 copied, 2 and 4 extra or mismatched files)', () => {
     expect([0, 1, 2, 3, 4, 7].every(code => copied(true, code))).toBe(true)
     expect([8, 9, 16, -1].some(code => copied(true, code))).toBe(false)
+  })
+})
+
+describe('what git says of the folder a member works in (G6)', () => {
+  // Recorded: `git --no-optional-locks status --porcelain -z --branch` (git 2.50.1, macOS, 2026-11-25) in a repo on the
+  // branch `review-2` with changed files and one that git does not track; the first three and the last of its entries.
+  const STATUS = '## review-2\0 M hooks/register.tsx\0 M src/core/books.ts\0 M src/core/config.ts\0?? src/core/prices.ts\0'
+  // Recorded in the same way in a repo with nothing changed.
+  const CLEAN = '## main\0'
+
+  test('parseStatus: the branch of the first entry, how many entries follow it, and the first three of their names', () => {
+    expect(parseStatus(STATUS)).toEqual({ branch: 'review-2', files: 4, names: ['hooks/register.tsx', 'src/core/books.ts', 'src/core/config.ts'] })
+    expect(parseStatus(CLEAN)).toEqual({ branch: 'main', files: 0, names: [] })
+  })
+
+  test('parseStatus: what git does not track counts (a file a run made is a change); the second name of a rename is no entry of its own', () => {
+    // The entries are the ones recorded for `status --porcelain -z` above (one rename, one change, one added file, five untracked).
+    const entries = 'R  docs/GUIDE.md\0docs/README.md\0 M services/catalog/main.go\0A  services/payments/added.go\0?? .env\0?? config/\0?? services/catalog/local.properties\0?? services/catalog/secrets/\0?? services/new/\0'
+
+    expect(parseStatus(`## crew/catalog/W-3\0${entries}`)).toEqual({ branch: 'crew/catalog/W-3', files: 8, names: ['docs/GUIDE.md', 'services/catalog/main.go', 'services/payments/added.go'] })
+    // Asked without the branch line, the entries read the same and there is no branch.
+    expect(parseStatus(entries)).toEqual({ branch: '', files: 8, names: ['docs/GUIDE.md', 'services/catalog/main.go', 'services/payments/added.go'] })
+    expect(parseStatus('')).toEqual({ branch: '', files: 0, names: [] })
+  })
+
+  // Not recorded: with `-z` git's manual says a name is written as it is, with no quoting. No file of such a name was made.
+  test('parseStatus: a name is kept as one line whatever it holds (a line break, an escape sequence), and a long one keeps its last 120 characters', () => {
+    expect(parseStatus('## main\0?? notes\nof today.md\0 M a\tb\r\n.ts\0?? \u001b[31mred\u0007.ts\0').names).toEqual(['notes of today.md', 'a b .ts', '[31mred .ts'])
+
+    const deep = `${'packages/'.repeat(30)}checkout.ts`
+    const shown = parseStatus(`## main\0 M ${deep}\0`).names[0] ?? ''
+
+    expect(deep.length).toBe(281)
+    expect(shown).toHaveLength(120)
+    expect(shown).toStartWith('… ')
+    expect(shown).toEndWith('packages/packages/checkout.ts')
+    // At the length a record keeps, a name is as git wrote it.
+    expect(parseStatus(`## main\0 M ${'a'.repeat(120)}\0`).names).toEqual(['a'.repeat(120)])
+    // A name of nothing that can be shown is counted and not named: the next ones are.
+    expect(parseStatus('## main\0?? \n\0 M a.ts\0 M b.ts\0 M c.ts\0 M d.ts\0')).toEqual({ branch: 'main', files: 5, names: ['a.ts', 'b.ts', 'c.ts'] })
+  })
+
+  // Not recorded: the three lines below are as git's own source writes them (no repo in these states was at hand).
+  test('parseStatus: a branch with an upstream, a commit that is no branch’s, a repo without a commit', () => {
+    expect(parseStatus('## crew/orders/W-3...origin/crew/orders/W-3 [ahead 2, behind 1]\0 M a.ts\0').branch).toBe('crew/orders/W-3')
+    expect(parseStatus('## main...origin/main\0').branch).toBe('main')
+    expect(parseStatus('## HEAD (no branch)\0 M a.ts\0')).toEqual({ branch: '', files: 1, names: ['a.ts'] })
+    expect(parseStatus('## No commits yet on main\0?? a.ts\0')).toEqual({ branch: 'main', files: 1, names: ['a.ts'] })
+    expect(parseStatus('## Initial commit on main\0').branch).toBe('main')
   })
 })

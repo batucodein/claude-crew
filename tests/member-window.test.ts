@@ -2,14 +2,18 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { addMember, newCrew, setLimit } from '../src/core/config'
 import { changesFiles } from '../src/core/guard'
+import { HARNESS_BACK, HARNESS_UNKNOWN, harnessDigest, harnessText, instructionsFor } from '../src/core/harness'
+import type { Harness, Instruction } from '../src/core/harness'
 import { MANAGER } from '../src/core/types'
 import type { CrewFile, Envelope, HostFile, SeatRow, SeatStats, WindowLine } from '../src/core/types'
 import { OFFICE_CLOSED, waitingLine, windowText, windowView } from '../src/core/view'
-import { beatKey, officeUse, statusCount, unbookedUsd } from '../src/core/window'
-import { loadCrew, newHost, officePaths, saveCrew, saveHost } from '../src/io/office'
+import { beatKey, officeUse, statusCount, toldInWindow, unbookedUsd } from '../src/core/window'
+import { loadCrew, loadHost, newHost, officePaths, saveCrew, saveHarness, saveHost } from '../src/io/office'
 import { readWindow } from '../src/io/window'
 import { createMember } from '../src/member/member'
 import type { MemberSide } from '../src/member/member'
+import { fakeGit } from './helpers/fakegit'
+import type { FakeGit } from './helpers/fakegit'
 import { fakeSys } from './helpers/fakesys'
 import type { FakeSys } from './helpers/fakesys'
 
@@ -159,6 +163,49 @@ describe('the team as a member’s own window shows it (E21: built from crew.jso
     expect(row(view.rows, 'orders')).toMatchObject({ contextTokens: 50_000, contextPercent: 25 })
     // No live figure yet (a session that has made no request): the books' own stay.
     expect(row(windowView({ ...input, own: { seat: 'orders', tokens: 0, window: 200_000 } }, OFFICE).rows, 'orders').contextTokens).toBe(10_000)
+  })
+
+  test('its own row is warm from the window’s own last turn, not from the books (G2): the books may be an hour old, or of no office at all', () => {
+    // The books: the office's last run of the seat ended two hours ago, on other settings than it has now.
+    const input = base(host => {
+      host.seats = { orders: { contextTokens: 10_000, contextWindow: 200_000, lastRequestAt: NOON - 120 * 60_000, model: 'claude-sonnet-5', cacheShort: false, launchKey: 'other|settings' } as SeatStats }
+    })
+    const own = { seat: 'orders', tokens: 50_000, window: 200_000 }
+
+    // No turn of its own yet: the books speak, and by them the seat is cold.
+    expect(row(windowView({ ...input, own }, OFFICE).rows, 'orders')).toMatchObject({ warmth: 'cold', warmMin: null })
+    expect(row(windowView({ ...input, own: { ...own, turnAt: 0 } }, OFFICE).rows, 'orders')).toMatchObject({ warmth: 'cold', warmMin: null })
+    // A turn of the window ended 7 minutes ago: warm, with that age, whatever key the books hold.
+    expect(row(windowView({ ...input, own: { ...own, turnAt: NOON - 7 * 60_000 - 20_000 } }, OFFICE).rows, 'orders')).toMatchObject({ warmth: 'warm', warmMin: 7, nextUsd: null, contextTokens: 50_000 })
+    // A turn of it is in progress: warm, and no age.
+    expect(row(windowView({ ...input, own: { ...own, busy: true } }, OFFICE).rows, 'orders')).toMatchObject({ warmth: 'warm', warmMin: null })
+    // A seat with no books at all (the office never booked it) is warm from its own turn too.
+    expect(row(windowView({ ...base(), own: { ...own, turnAt: NOON - 60_000 } }, OFFICE).rows, 'orders')).toMatchObject({ warmth: 'warm', warmMin: 1 })
+    // A colleague's row is the books' own.
+    expect(row(windowView({ ...input, own: { ...own, busy: true } }, OFFICE).rows, 'payments')).toMatchObject({ warmth: '', warmMin: null })
+  })
+
+  test('its own row goes cold 55 minutes after the window’s own last turn, and is then priced by the model that answered that turn and by the live size', () => {
+    const input = base(host => {
+      host.seats = { orders: { contextTokens: 10_000, contextWindow: 200_000, lastRequestAt: NOON - 300 * 60_000, model: 'claude-sonnet-5', cacheShort: false, launchKey: '' } as SeatStats }
+    })
+    const own = { seat: 'orders', tokens: 50_000, window: 200_000, turnAt: NOON - 56 * 60_000, model: 'claude-fable-5-2' }
+    const cold = row(windowView({ ...input, own }, OFFICE).rows, 'orders')
+
+    // 50,000 tokens at 16 dollars a million.
+    expect(cold).toMatchObject({ warmth: 'cold', warmMin: null })
+    expect(Math.round((cold.nextUsd ?? 0) * 100)).toBe(80)
+    // The turn named no model: the one the books hold is asked, and `sonnet` has no price.
+    expect(row(windowView({ ...input, own: { ...own, model: '' } }, OFFICE).rows, 'orders')).toMatchObject({ warmth: 'cold', nextUsd: null })
+  })
+
+  test('a turn the office has booked is in the books: the row is the books’ then, held against the seat’s settings', () => {
+    const turnAt = NOON - 5 * 60_000
+    const input = base(host => {
+      host.seats = { orders: { contextTokens: 10_000, contextWindow: 200_000, lastRequestAt: turnAt, model: 'claude-sonnet-5', cacheShort: false, launchKey: 'other|settings' } as SeatStats }
+    })
+
+    expect(row(windowView({ ...input, own: { seat: 'orders', tokens: 50_000, window: 200_000, turnAt } }, OFFICE).rows, 'orders')).toMatchObject({ warmth: 'cold', contextTokens: 50_000 })
   })
 
   test('as text (`/crew status`): the same rows, with `office closed` as the first line when it is', () => {
@@ -513,6 +560,47 @@ describe('the view a window reads from disk (E21)', () => {
     expect(seen?.waiting).toBe('1 waiting · close to deliver')
   })
 
+  test('the window’s own row is warm from the last turn `turn` was told of, and while one is in progress; a conversation that a `/clear` started has had none', async () => {
+    const { sys } = await officeOf()
+    const side = await windowOf(sys)
+    const mine = async (own: { tokens: number; window: number; busy?: boolean }): Promise<Pick<SeatRow, 'warmth' | 'warmMin'>> => {
+      const found = (await side.view(own))?.view.rows[1]
+
+      return { warmth: found?.warmth ?? '', warmMin: found?.warmMin ?? null }
+    }
+    const size = { tokens: 50_000, window: 200_000 }
+
+    officeBeat(sys)
+    // Nothing happened here yet, and the books hold nothing of the seat.
+    expect(await mine(size)).toEqual({ warmth: '', warmMin: null })
+    expect(await mine({ ...size, busy: true })).toEqual({ warmth: 'warm', warmMin: null })
+
+    await side.turn(TURN)
+    sys.clock.now = NOON + 9 * 60_000
+    expect(await mine(size)).toEqual({ warmth: 'warm', warmMin: 9 })
+    // No reading of the context (the engine could not be asked): the turn still counts.
+    expect(await mine({ tokens: 0, window: 0 })).toEqual({ warmth: 'warm', warmMin: 9 })
+    sys.clock.now = NOON + 55 * 60_000
+    expect(await mine(size)).toEqual({ warmth: 'cold', warmMin: null })
+
+    // A line that cannot be written is a turn all the same.
+    sys.onRead((path, stored) => {
+      if (path === PATHS.windowFile('orders')) throw new Error('EIO')
+
+      return stored
+    })
+    await side.turn(TURN)
+    sys.onRead((_, stored) => stored)
+    expect(await mine(size)).toEqual({ warmth: 'warm', warmMin: 0 })
+
+    side.adopt(SID_NEXT)
+    expect(await mine(size)).toEqual({ warmth: '', warmMin: null })
+    // The same conversation named again changes nothing.
+    await side.turn(TURN)
+    side.adopt(SID_NEXT)
+    expect(await mine(size)).toEqual({ warmth: 'warm', warmMin: 0 })
+  })
+
   test('host.json is read once per look: the run and the compaction come from the same books as everything else', async () => {
     const { sys } = await officeOf(host => {
       host.inflight = { payments: ['m9'] }
@@ -569,5 +657,878 @@ describe('the view a window reads from disk (E21)', () => {
     await saveCrew(sys, OFFICE, crew)
     expect((await loadCrew(sys, OFFICE)).state).toBe('ok')
     expect(await side.view()).not.toBeUndefined()
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// The branch each seat stands on now, read by the window itself (G11)
+// ---------------------------------------------------------------------------------------------------------------
+
+describe('the branch each seat’s folder stands on now, in the view a window builds itself (G11)', () => {
+  const HEAD_ORDERS = '/code/orders/.git/HEAD'
+  const HEAD_PAYMENTS = '/code/payments/.git/HEAD'
+  const row = (rows: SeatRow[] | undefined, name: string): SeatRow => (rows ?? []).find(one => one.name === name) as SeatRow
+  const dirAsks = (sys: FakeSys): string[] => sys.execs.filter(one => one.argv.includes('--absolute-git-dir')).map(one => one.argv[2] ?? '')
+
+  /** The team's folders are repositories, each on a branch; git is played from its recorded answers. */
+  async function repos(crew: CrewFile = crewOf()): Promise<{ sys: FakeSys; git: FakeGit }> {
+    const { sys } = await officeOf(() => {}, crew)
+    const git = fakeGit(sys)
+
+    for (const name of ['orders', 'payments']) git.repo(`/code/${name}`)
+
+    sys.files.set(HEAD_ORDERS, 'ref: refs/heads/crew/orders/W-3\n')
+    sys.files.set(HEAD_PAYMENTS, 'ref: refs/heads/main\n')
+    sys.onExec(argv => git.exec(argv) ?? { code: -1, stdout: '', stderr: '' })
+
+    return { sys, git }
+  }
+
+  test('pure: the rows take the branches the session read; a seat it names none for, and a view without any, hold null', () => {
+    const input = { now: NOON, crew: crewOf(), host: newHost(), running: [] as string[], compacting: [] as string[], open: ['orders'], closed: false }
+    const view = windowView({ ...input, heads: { orders: { branch: 'crew/orders/W-3', commit: '' }, manager: { branch: '', commit: '1a2b3c4' } } }, OFFICE)
+
+    expect(view.rows.map(one => one.head)).toEqual([{ branch: '', commit: '1a2b3c4' }, { branch: 'crew/orders/W-3', commit: '' }, null])
+    expect(windowView(input, OFFICE).rows.map(one => one.head)).toEqual([null, null, null])
+    // With the office closed, too: where a folder stands is no office's to know.
+    expect(windowView({ ...input, closed: true, heads: { payments: { branch: 'main', commit: '' } } }, OFFICE).rows.map(one => one.head)).toEqual([null, null, { branch: 'main', commit: '' }])
+  })
+
+  test('its own row and its colleague’s hold the branch of their folders; the manager’s holds none for an office outside every repository', async () => {
+    const { sys } = await repos()
+    const side = await windowOf(sys)
+    const seen = await side.view()
+
+    expect(row(seen?.view.rows, 'orders').head).toEqual({ branch: 'crew/orders/W-3', commit: '' })
+    expect(row(seen?.view.rows, 'payments').head).toEqual({ branch: 'main', commit: '' })
+    expect(row(seen?.view.rows, MANAGER).head).toBeNull()
+    // No office is there (its beat is missing): the window read all of it itself.
+    expect(seen?.view.halted).toBe(OFFICE_CLOSED)
+    expect(dirAsks(sys)).toEqual([OFFICE, '/code/orders', '/code/payments'])
+  })
+
+  test('a custom member has no repository: it is not asked about, and its row holds none', async () => {
+    const made = addMember(crewOf(), { name: 'backlog', kind: 'custom', root: `${OFFICE}/desks/backlog`, job: 'Sort the tickets.', office: OFFICE, protect: [PLUGIN_ROOT], sessionId: SID_NEXT, now: NOON })
+
+    if ('error' in made) throw new Error(made.error)
+
+    const { sys } = await repos(made.crew)
+    const side = await windowOf(sys)
+
+    expect(row((await side.view())?.view.rows, 'backlog').head).toBeNull()
+    expect(dirAsks(sys)).toEqual([OFFICE, '/code/orders', '/code/payments'])
+  })
+
+  test('the cost: a look every 3 s starts no process after the first, and reads one HEAD file for each seat that has one', async () => {
+    const { sys } = await repos()
+    const side = await windowOf(sys)
+
+    await side.view()
+
+    const started = sys.execs.length
+    const reads: string[] = []
+
+    sys.onRead((path, stored) => {
+      if (path.endsWith('HEAD')) reads.push(path)
+
+      return stored
+    })
+
+    for (let n = 0; n < 15; n++) {
+      sys.clock.now += 3000
+      await side.view({ tokens: 50_000, window: 200_000 })
+    }
+
+    expect(sys.execs.slice(started)).toEqual([])
+    expect(sys.spawned).toEqual([])
+    expect(reads).toEqual(Array.from({ length: 15 }, () => [HEAD_ORDERS, HEAD_PAYMENTS]).flat())
+  })
+
+  test('the cost over time: ten minutes of looks ask git about the office folder, which is in no repository, once a minute at most', async () => {
+    const { sys } = await repos()
+    const side = await windowOf(sys)
+
+    for (let n = 0; n < 200; n++) {
+      await side.view()
+      sys.clock.now += 3000
+    }
+
+    expect(dirAsks(sys).filter(folder => folder !== OFFICE)).toEqual(['/code/orders', '/code/payments'])
+    expect(dirAsks(sys).filter(folder => folder === OFFICE).length).toBeLessThanOrEqual(11)
+  })
+
+  test('a branch that changed between two looks is in the next view, and nothing else of the view differs: the wiring pushes a view that is not the one it drew', async () => {
+    const { sys } = await repos()
+    const side = await windowOf(sys)
+    const first = (await side.view())?.view
+
+    // The boss switched the branch by hand in this very window; a colleague's run came to rest on no branch.
+    sys.files.set(HEAD_ORDERS, 'ref: refs/heads/hotfix\n')
+    sys.files.set(HEAD_PAYMENTS, 'fef4adb254f537c3a2839056c7984f361191f112\n')
+
+    const second = (await side.view())?.view
+
+    expect(JSON.stringify(second)).not.toBe(JSON.stringify(first))
+    expect(row(second?.rows, 'orders').head).toEqual({ branch: 'hotfix', commit: '' })
+    expect(row(second?.rows, 'payments').head).toEqual({ branch: '', commit: 'fef4adb' })
+    expect(second?.rows.map(one => ({ ...one, head: null }))).toEqual(first?.rows.map(one => ({ ...one, head: null })) ?? [])
+    // And a look that finds them as they were builds the same view again: nothing is pushed for it.
+    expect(JSON.stringify((await side.view())?.view)).toBe(JSON.stringify(second))
+  })
+
+  test('two colleagues with copies of one repository leave the team and come back, their copies made again in the other order meanwhile: the window asks git about each anew, and each row holds its own copy’s branch', async () => {
+    let crew = crewOf()
+
+    for (const [name, sessionId] of [
+      ['billing', '44444444-4444-4444-8444-444444444444'],
+      ['search', '55555555-5555-4555-8555-555555555555'],
+    ] as const) {
+      const made = addMember(crew, { name, kind: 'service', root: `/code/mono/${name}`, source: '/code/mono', owns: name, base: 'main', office: OFFICE, protect: [PLUGIN_ROOT, HOME], sessionId, now: NOON })
+
+      if ('error' in made) throw new Error(made.error)
+
+      crew = made.crew
+    }
+
+    const { sys, git } = await repos(crew)
+    const copy = (name: string): string => `${OFFICE}/members/${name}/repo`
+    // A copy as the office makes it, with its HEAD where git keeps it (the stand-in git writes none). Every copy's
+    // path ends in `repo`, and git names its git folder after that: `repo`, `repo1`, the first free one (recorded).
+    const make = (name: string): string => {
+      expect(git.exec(['git', '-C', '/code/mono', 'worktree', 'add', '-B', `crew/${name}/_home`, copy(name), 'HEAD'])?.code).toBe(0)
+
+      const dir = /^gitdir: (.+)$/m.exec(sys.files.get(`${copy(name)}/.git`) ?? '')?.[1] ?? ''
+
+      sys.files.set(`${dir}/HEAD`, `ref: refs/heads/crew/${name}/_home\n`)
+
+      return dir
+    }
+    const remove = (name: string, dir: string): void => {
+      expect(git.exec(['git', '-C', '/code/mono', 'worktree', 'remove', '--force', copy(name)])?.code).toBe(0)
+      sys.files.delete(`${dir}/HEAD`)
+    }
+
+    sys.files.set('/code/mono/billing/main.go', 'package billing\n')
+    sys.files.set('/code/mono/search/main.go', 'package search\n')
+    git.repo('/code/mono')
+
+    const first = { billing: make('billing'), search: make('search') }
+    const side = await windowOf(sys)
+    const before = (await side.view())?.view.rows
+
+    expect(first).toEqual({ billing: '/code/mono/.git/worktrees/repo', search: '/code/mono/.git/worktrees/repo1' })
+    expect(row(before, 'billing')).toMatchObject({ root: `${copy('billing')}/billing`, head: { branch: 'crew/billing/_home', commit: '' } })
+    expect(row(before, 'search').head).toEqual({ branch: 'crew/search/_home', commit: '' })
+
+    // Both leave the team; the window's next look reads a crew.json without them.
+    await saveCrew(sys, OFFICE, crewOf())
+    sys.clock.now += 3000
+    expect((await side.view())?.view.rows.map(one => one.name)).toEqual([MANAGER, 'orders', 'payments'])
+
+    // Their copies are removed and made again, the other one first: each has the git folder the other had.
+    remove('billing', first.billing)
+    remove('search', first.search)
+    expect({ search: make('search'), billing: make('billing') }).toEqual({ search: first.billing, billing: first.search })
+
+    // Both are back at the places they had. The file each was read from before can be read, and is the other's now.
+    await saveCrew(sys, OFFICE, crew)
+
+    for (let n = 0; n < 3; n++) {
+      sys.clock.now += 3000
+
+      const rows = (await side.view())?.view.rows
+
+      expect(row(rows, 'billing').head).toEqual({ branch: 'crew/billing/_home', commit: '' })
+      expect(row(rows, 'search').head).toEqual({ branch: 'crew/search/_home', commit: '' })
+    }
+
+    expect(dirAsks(sys).filter(folder => folder.startsWith(`${OFFICE}/members/`))).toEqual([`${copy('billing')}/billing`, `${copy('search')}/search`, `${copy('billing')}/billing`, `${copy('search')}/search`])
+  })
+
+  test('git is not on the machine: the view is built all the same, with no branch in it, and nothing is written', async () => {
+    const { sys, git } = await repos()
+    const side = await windowOf(sys)
+    const files = JSON.stringify([...sys.files])
+
+    git.missing = true
+
+    const seen = await side.view()
+
+    expect(seen?.view.rows.map(one => one.head)).toEqual([null, null, null])
+    expect(JSON.stringify([...sys.files])).toBe(files)
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// The boss's instructions in a member's own window (G7)
+// ---------------------------------------------------------------------------------------------------------------
+
+describe('what a conversation has read of the boss’s instructions, by the window’s own lines (G7)', () => {
+  test('the newest line above the cursor that is of this conversation and names a list; an empty one says that the list was taken back', () => {
+    const lines = [line(5, { harness: 'a' }), line(6), line(7, { harness: 'b' }), line(8, { sessionId: SID_NEXT, harness: 'c' }), line(9)]
+
+    expect(toldInWindow(lines, 0, SID_ORDERS)).toBe('b')
+    expect(toldInWindow(lines, 0, SID_NEXT)).toBe('c')
+    expect(toldInWindow([...lines, line(10, { harness: '' })], 0, SID_ORDERS)).toBe('')
+  })
+
+  test('a line the office has taken says nothing here (the books hold it), nor does a line that names none', () => {
+    expect(toldInWindow([line(5, { harness: 'a' }), line(6)], 5, SID_ORDERS)).toBeUndefined()
+    expect(toldInWindow([line(5), line(6)], 0, SID_ORDERS)).toBeUndefined()
+    expect(toldInWindow([], 0, SID_ORDERS)).toBeUndefined()
+  })
+})
+
+describe('the boss’s instructions in a member’s own window (G7): context beside his prompt, attached by the member’s own session', () => {
+  const TURKISH: Instruction = { id: 1, for: ['orders'], text: 'Answer the boss in Turkish.' }
+  const MIGRATIONS: Instruction = { id: 2, for: 'all', text: 'Never change a file under migrations/.' }
+  const OTHERS: Instruction = { id: 3, for: ['payments'], text: 'Never log a card number.' }
+  const copy = (...instructions: Instruction[]): Harness => ({ v: 1, nextInstruction: 4, instructions })
+  const digestOf = (harness: Harness, seat = 'orders'): string => harnessDigest(instructionsFor(harness, seat))
+  /** A seat's stats as a test writes them: the loader of host.json fills in the rest. */
+  const seatOf = (): SeatStats => ({ contextTokens: 10_000, contextWindow: 200_000 }) as SeatStats
+  /** One prompt of the boss that enters, and the turn it starts: what the prompt carried. */
+  const prompt = async (side: MemberSide): Promise<string | undefined> => {
+    const due = await side.instructed()
+
+    due?.entered()
+    await side.turn(TURN)
+
+    return due?.text
+  }
+  const written = async (sys: FakeSys): Promise<(string | undefined)[]> => ((await readWindow(sys, OFFICE, 'orders')) ?? []).map(one => one.harness)
+
+  test('the first prompt carries the seat’s whole list, and only what is for the seat: its own and those for all', async () => {
+    const { sys } = await officeOf()
+
+    await saveHarness(sys, OFFICE, copy(TURKISH, MIGRATIONS, OTHERS))
+
+    const side = await windowOf(sys)
+
+    expect((await side.instructed())?.text).toBe("[crew] the boss's instructions for you (they hold until he changes them)\n  1. Answer the boss in Turkish.\n  2. Never change a file under migrations/.")
+    expect((await (await windowOf(sys, 'payments')).instructed())?.text).toBe(harnessText([MIGRATIONS, OTHERS]))
+  })
+
+  test('the turn’s line carries the digest of the list its prompt delivered; a turn whose prompt carried nothing has no such field', async () => {
+    const { sys } = await officeOf()
+    const harness = copy(TURKISH)
+
+    await saveHarness(sys, OFFICE, harness)
+
+    const side = await windowOf(sys)
+
+    expect(await prompt(side)).toBe(harnessText([TURKISH]))
+    expect(await prompt(side)).toBeUndefined()
+    expect(await written(sys)).toEqual([digestOf(harness), undefined])
+    expect(Object.hasOwn(((await readWindow(sys, OFFICE, 'orders')) ?? [])[1] ?? {}, 'harness')).toBe(false)
+  })
+
+  test('an unchanged list is not said again: not at the next prompt, not ten prompts later', async () => {
+    const { sys } = await officeOf()
+
+    await saveHarness(sys, OFFICE, copy(TURKISH))
+
+    const side = await windowOf(sys)
+    const said: (string | undefined)[] = []
+
+    for (let at = 0; at < 10; at++) said.push(await prompt(side))
+
+    expect(said).toEqual([harnessText([TURKISH]), ...Array.from({ length: 9 }, () => undefined)])
+  })
+
+  test('a changed list is said again, whole: one more instruction, and a text that changed under the same id', async () => {
+    const { sys } = await officeOf()
+
+    await saveHarness(sys, OFFICE, copy(TURKISH))
+
+    const side = await windowOf(sys)
+
+    await prompt(side)
+    await saveHarness(sys, OFFICE, copy(TURKISH, MIGRATIONS))
+    expect(await prompt(side)).toBe(harnessText([TURKISH, MIGRATIONS]))
+    expect(await prompt(side)).toBeUndefined()
+
+    const reworded = copy({ ...TURKISH, text: 'Answer the boss in English.' }, MIGRATIONS)
+
+    await saveHarness(sys, OFFICE, reworded)
+    expect(await prompt(side)).toBe(harnessText(reworded.instructions))
+    expect((await written(sys)).at(-1)).toBe(digestOf(reworded))
+  })
+
+  test('a change that is for another seat says nothing here', async () => {
+    const { sys } = await officeOf()
+
+    await saveHarness(sys, OFFICE, copy(TURKISH))
+
+    const side = await windowOf(sys)
+
+    await prompt(side)
+    await saveHarness(sys, OFFICE, copy(TURKISH, OTHERS))
+    expect(await side.instructed()).toBeUndefined()
+  })
+
+  test('a dropped list: the conversation is told once that he took his instructions back, and the line says so with an empty digest', async () => {
+    const { sys } = await officeOf()
+
+    await saveHarness(sys, OFFICE, copy(TURKISH))
+
+    const side = await windowOf(sys)
+
+    await prompt(side)
+    await saveHarness(sys, OFFICE, copy(OTHERS))
+    expect(await prompt(side)).toBe(HARNESS_BACK)
+    expect(await prompt(side)).toBeUndefined()
+    expect(await written(sys)).toEqual([digestOf(copy(TURKISH)), '', undefined])
+  })
+
+  test('the copy is gone altogether while the conversation still holds a list: taken back too; a conversation that holds none is told nothing', async () => {
+    const { sys } = await officeOf()
+
+    await saveHarness(sys, OFFICE, copy(TURKISH))
+
+    const side = await windowOf(sys)
+
+    await prompt(side)
+    sys.files.delete(PATHS.harnessCopy)
+    expect(await prompt(side)).toBe(HARNESS_BACK)
+    expect(await prompt(side)).toBeUndefined()
+    // `payments` never read one.
+    expect(await (await windowOf(sys, 'payments')).instructed()).toBeUndefined()
+  })
+
+  test('with no harness in the office nothing is attached and no file is made', async () => {
+    const { sys } = await officeOf()
+    const side = await windowOf(sys)
+
+    expect(await prompt(side)).toBeUndefined()
+    expect(await written(sys)).toEqual([undefined])
+    expect([...sys.files.keys()].filter(path => path.includes('harness'))).toEqual([])
+  })
+
+  test('never in a run the office started: the office heads the mail with the list, so the run’s own session attaches nothing', async () => {
+    const { sys } = await officeOf()
+
+    await saveHarness(sys, OFFICE, copy(TURKISH, MIGRATIONS))
+
+    const side = createMember({ sys, office: OFFICE, seat: 'orders', cwd: '/code/orders', pluginRoot: PLUGIN_ROOT, sessionId: SID_ORDERS, hosted: true, offsetMin: () => 0 })
+
+    expect(await side.start()).toBe(true)
+    expect(await side.instructed()).toBeUndefined()
+  })
+
+  test('the session reads the office’s copy, never the boss’s own file', async () => {
+    const { sys } = await officeOf()
+
+    // His file holds an instruction the office has not checked and copied.
+    await sys.write(PATHS.harness, JSON.stringify({ v: 1, instructions: [TURKISH] }))
+
+    const side = await windowOf(sys)
+    const reads: string[] = []
+
+    sys.onRead((path, stored) => {
+      reads.push(path)
+
+      return stored
+    })
+    expect(await side.instructed()).toBeUndefined()
+    await saveHarness(sys, OFFICE, copy(MIGRATIONS))
+    expect((await side.instructed())?.text).toBe(harnessText([MIGRATIONS]))
+    expect(reads).toContain(PATHS.harnessCopy)
+    expect(reads).not.toContain(PATHS.harness)
+  })
+
+  test('a prompt that was dropped told the conversation nothing: the next one carries the list', async () => {
+    const { sys } = await officeOf()
+
+    await saveHarness(sys, OFFICE, copy(TURKISH))
+
+    const side = await windowOf(sys)
+
+    // Asked for, and `entered` never called.
+    expect((await side.instructed())?.text).toBe(harnessText([TURKISH]))
+    expect((await side.instructed())?.text).toBe(harnessText([TURKISH]))
+    await side.turn(TURN)
+    expect(await written(sys)).toEqual([undefined])
+  })
+
+  test('between the prompt and its turn’s line the session itself remembers: a second prompt typed into the running turn carries nothing', async () => {
+    const { sys } = await officeOf()
+
+    await saveHarness(sys, OFFICE, copy(TURKISH))
+
+    const side = await windowOf(sys)
+    const due = await side.instructed()
+
+    due?.entered()
+    expect(await side.instructed()).toBeUndefined()
+    await side.turn(TURN)
+    expect(await written(sys)).toEqual([digestOf(copy(TURKISH))])
+  })
+
+  test('a line that could not be written leaves the digest for the next line', async () => {
+    const { sys } = await officeOf()
+    const harness = copy(TURKISH)
+
+    await saveHarness(sys, OFFICE, harness)
+
+    const side = await windowOf(sys)
+
+    await side.turn(TURN)
+    sys.onRead((path, stored) => (path === PATHS.windowFile('orders') ? undefined : stored))
+
+    const due = await side.instructed()
+
+    // The window's file cannot be read: what the conversation holds is not known, and nothing is said.
+    expect(due).toBeUndefined()
+    sys.onRead((_, stored) => stored)
+
+    const again = await side.instructed()
+
+    again?.entered()
+    sys.onRead((path, stored) => (path === PATHS.windowFile('orders') ? undefined : stored))
+    await side.turn(TURN)
+    sys.onRead((_, stored) => stored)
+    expect(await side.instructed()).toBeUndefined()
+    await side.turn(TURN)
+    expect(await written(sys)).toEqual([undefined, digestOf(harness)])
+  })
+
+  test('the office closed for the whole life of the window, and of the next one: the seat is told once and not twice', async () => {
+    const { sys } = await officeOf()
+    const harness = copy(TURKISH)
+
+    await saveHarness(sys, OFFICE, harness)
+
+    // No office beat: nobody books a line.
+    const first = await windowOf(sys)
+
+    expect(await prompt(first)).toBe(harnessText([TURKISH]))
+    expect(await prompt(first)).toBeUndefined()
+    await first.beat(false)
+
+    // The boss opens the window again: another process, the same conversation, the same lines nobody has taken.
+    const second = await windowOf(sys)
+
+    expect(await second.instructed()).toBeUndefined()
+    expect(await prompt(second)).toBeUndefined()
+    expect(await written(sys)).toEqual([digestOf(harness), undefined, undefined])
+    // The books were never written by anybody.
+    expect(JSON.stringify(sys.files.get(PATHS.hostFile))).not.toContain('harness')
+  })
+
+  test('the starting point is the books: a conversation the office has booked the list for is not told again; one it booked another list for is', async () => {
+    const harness = copy(TURKISH)
+    const { sys, host } = await officeOf(books => {
+      books.seats.orders = { ...seatOf(), harnessSeen: { sessionId: SID_ORDERS, digest: digestOf(harness) } }
+    })
+
+    await saveHarness(sys, OFFICE, harness)
+    expect(await (await windowOf(sys)).instructed()).toBeUndefined()
+
+    await saveHost(sys, OFFICE, { ...host, seats: { orders: { ...seatOf(), harnessSeen: { sessionId: SID_ORDERS, digest: digestOf(copy(MIGRATIONS)) } } } })
+    expect((await (await windowOf(sys)).instructed())?.text).toBe(harnessText([TURKISH]))
+  })
+
+  test('what the books hold for another conversation says nothing of this one: it is told', async () => {
+    const harness = copy(TURKISH)
+    const { sys } = await officeOf(books => {
+      books.seats.orders = { ...seatOf(), harnessSeen: { sessionId: SID_NEXT, digest: digestOf(harness) } }
+    })
+
+    await saveHarness(sys, OFFICE, harness)
+    expect((await (await windowOf(sys)).instructed())?.text).toBe(harnessText([TURKISH]))
+  })
+
+  test('after a compaction the office knows of (`?` in the books) the list is said again, and an empty list is said to be taken back', async () => {
+    const { sys } = await officeOf(books => {
+      books.seats.orders = { ...seatOf(), harnessSeen: { sessionId: SID_ORDERS, digest: HARNESS_UNKNOWN } }
+    })
+
+    await saveHarness(sys, OFFICE, copy(TURKISH))
+    expect((await (await windowOf(sys)).instructed())?.text).toBe(harnessText([TURKISH]))
+    await saveHarness(sys, OFFICE, copy())
+    expect((await (await windowOf(sys)).instructed())?.text).toBe(HARNESS_BACK)
+  })
+
+  test('a line of its own that the office has not taken yet wins over the books; once the office took it, the books speak', async () => {
+    const old = copy(MIGRATIONS)
+    const now = copy(TURKISH)
+    const { sys, host } = await officeOf(books => {
+      books.seats.orders = { ...seatOf(), harnessSeen: { sessionId: SID_ORDERS, digest: digestOf(old) } }
+    })
+
+    await saveHarness(sys, OFFICE, now)
+    await sys.write(PATHS.windowFile('orders'), `${JSON.stringify(line(NOON, { harness: digestOf(now) }))}\n`)
+    expect(await (await windowOf(sys)).instructed()).toBeUndefined()
+
+    // The office took the line (its cursor stands on it) and has compacted the conversation since.
+    await saveHost(sys, OFFICE, { ...host, windows: { orders: NOON }, seats: { orders: { ...seatOf(), harnessSeen: { sessionId: SID_ORDERS, digest: HARNESS_UNKNOWN } } } })
+    expect((await (await windowOf(sys)).instructed())?.text).toBe(harnessText([TURKISH]))
+  })
+
+  test('a `/clear` typed in the window starts a conversation that has read nothing: its first prompt carries the list, and its line names the new conversation', async () => {
+    const { sys } = await officeOf()
+    const harness = copy(TURKISH)
+
+    await saveHarness(sys, OFFICE, harness)
+
+    const side = await windowOf(sys)
+
+    await prompt(side)
+    side.adopt(SID_NEXT)
+    expect(await prompt(side)).toBe(harnessText([TURKISH]))
+    expect(await prompt(side)).toBeUndefined()
+    expect(((await readWindow(sys, OFFICE, 'orders')) ?? []).map(one => [one.sessionId, one.harness])).toEqual([[SID_ORDERS, digestOf(harness)], [SID_NEXT, digestOf(harness)], [SID_NEXT, undefined]])
+  })
+
+  test('a copy or books that cannot be read: nothing is said and nothing is taken back, and the next prompt asks again', async () => {
+    const { sys } = await officeOf()
+
+    await saveHarness(sys, OFFICE, copy(TURKISH))
+
+    const side = await windowOf(sys)
+
+    await prompt(side)
+
+    const good = sys.files.get(PATHS.harnessCopy) ?? ''
+
+    await sys.write(PATHS.harnessCopy, '{"v":1,"instr')
+    expect(await side.instructed()).toBeUndefined()
+    await sys.write(PATHS.harnessCopy, good)
+
+    await saveHarness(sys, OFFICE, copy(TURKISH, MIGRATIONS))
+
+    const books = sys.files.get(PATHS.hostFile) ?? ''
+
+    // Neither host.json nor its second copy can be used.
+    await sys.write(PATHS.hostFile, '{"v":1,')
+    await sys.write(PATHS.hostBak, '{"v":1,')
+    expect(await side.instructed()).toBeUndefined()
+    await sys.write(PATHS.hostFile, books)
+    expect((await side.instructed())?.text).toBe(harnessText([TURKISH, MIGRATIONS]))
+  })
+
+  test('the pane’s rows in the window come from the office’s copy: every instruction, a name that is no seat marked; a copy that cannot be read shows none', async () => {
+    const { sys } = await officeOf()
+
+    expect((await (await windowOf(sys)).view())?.view.instructions).toEqual([])
+    await saveHarness(sys, OFFICE, copy(TURKISH, MIGRATIONS, { id: 3, for: ['payments', 'ghost'], text: 'Never log a card number.' }))
+    expect((await (await windowOf(sys)).view())?.view.instructions).toEqual([
+      { id: 1, whom: 'orders', text: 'Answer the boss in Turkish.' },
+      { id: 2, whom: 'all', text: 'Never change a file under migrations/.' },
+      { id: 3, whom: 'payments, ghost (no such seat)', text: 'Never log a card number.' },
+    ])
+    await sys.write(PATHS.harnessCopy, '{"v":1,"instr')
+    expect((await (await windowOf(sys)).view())?.view.instructions).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// What a new conversation is given, in a member's own window (G9, G10)
+// ---------------------------------------------------------------------------------------------------------------
+
+describe('a new conversation in a member’s own window (G9, G10): its service document and what the last one left, as one block of context beside the first prompt', () => {
+  const ROOT = `${OFFICE}/members/orders/repo`
+  const DOC = `${OFFICE}/members/orders/SERVICE.md`
+  // 2026-11-08 09:00 UTC: two days before the clock of these tests.
+  const WRITTEN = Date.UTC(2026, 10, 8, 9, 0)
+  const RECORD = { at: WRITTEN, task: 'W-3 Add discount codes to checkout', last: 'Discount codes are validated in checkout.ts; tests pass', branch: 'crew/orders/W-3', commit: 'bff67ce', files: 3, names: ['src/checkout.ts'] }
+  const LEFT = '[crew] left by your last conversation (2026-11-08)\n  task     W-3 Add discount codes to checkout\n  last     Discount codes are validated in checkout.ts; tests pass\n  changed  3 files · crew/orders/W-3 · bff67ce'
+  const HANDED = '[crew] your conversation is new. Your service document:\n--- your service document\n  # orders\n  Takes orders.'
+  const BLOCK = `${LEFT}\n\n${HANDED}`
+  const stats = (more: Partial<SeatStats> = {}): SeatStats => ({ contextTokens: 10_000, contextWindow: 200_000, ...more }) as SeatStats
+
+  /** A crew whose `orders` works in a copy of the boss's repo, with its service document beside the copy; `payments` works in his own folder. */
+  function copies(change: (orders: CrewFile['members'][number]) => CrewFile['members'][number] = one => ({ ...one, started: true })): CrewFile {
+    let crew = newCrew('shop', 'mmmmmmmm-0000-4000-8000-000000000000', NOON)
+
+    for (const input of [
+      { name: 'orders', root: '/code/shop', source: '/code/shop', sessionId: SID_ORDERS },
+      { name: 'payments', root: '/code/payments', sessionId: SID_PAYMENTS },
+    ]) {
+      const made = addMember(crew, { ...input, kind: 'service', office: OFFICE, protect: [PLUGIN_ROOT, HOME], now: NOON })
+
+      if ('error' in made) throw new Error(made.error)
+
+      crew = made.crew
+    }
+
+    return { ...crew, members: crew.members.map(one => (one.name === 'orders' ? change(one) : { ...one, started: true })) }
+  }
+
+  /** The office's folder with those books, and the document (`doc`; null = none). */
+  async function shop(seat: Partial<SeatStats> | undefined, doc: string | null = '# orders\nTakes orders.\n', crew: CrewFile = copies()): Promise<FakeSys> {
+    const { sys } = await officeOf(host => {
+      if (seat !== undefined) host.seats.orders = stats(seat)
+    }, crew)
+
+    if (doc !== null) await sys.write(DOC, doc)
+
+    return sys
+  }
+
+  const sideOf = async (sys: FakeSys, sessionId = SID_ORDERS, hosted = false): Promise<MemberSide> => {
+    const side = createMember({ sys, office: OFFICE, seat: 'orders', cwd: ROOT, pluginRoot: PLUGIN_ROOT, sessionId, hosted, offsetMin: () => 0 })
+
+    if (!(await side.start())) throw new Error('orders did not start')
+
+    return side
+  }
+
+  /** One prompt of the boss that enters, and the turn it starts: what the prompt carried (undefined = the conversation is not new). */
+  const prompt = async (side: MemberSide, turn: Partial<typeof TURN> = {}): Promise<string | undefined> => {
+    const due = await side.arriving()
+
+    due?.entered()
+    await side.turn({ ...TURN, ...turn })
+
+    return due?.text
+  }
+  const marks = async (sys: FakeSys): Promise<(true | undefined)[]> => ((await readWindow(sys, OFFICE, 'orders')) ?? []).map(one => one.arrival)
+
+  test('the first prompt of a conversation the office cleared, with no mail first: the block of the last conversation, then the document under the head of a new conversation', async () => {
+    const side = await sideOf(await shop({ record: RECORD, arrival: { sessionId: SID_ORDERS, left: RECORD }, cleared: true }))
+
+    expect((await side.arriving())?.text).toBe(BLOCK)
+  })
+
+  test('the day is the one the record was written on, from the books, never today', async () => {
+    const sys = await shop({ arrival: { sessionId: SID_ORDERS, left: RECORD } })
+
+    sys.clock.now = NOON + 30 * 24 * 3_600_000
+    expect((await (await sideOf(sys)).arriving())?.text.split('\n')[0]).toBe('[crew] left by your last conversation (2026-11-08)')
+  })
+
+  test('told once: the turn’s line says that the window gave the conversation its parts, and no later prompt of the conversation carries them', async () => {
+    const sys = await shop({ arrival: { sessionId: SID_ORDERS, left: RECORD } })
+    const side = await sideOf(sys)
+
+    expect(await prompt(side)).toBe(BLOCK)
+    expect(await prompt(side)).toBeUndefined()
+    expect(await prompt(side)).toBeUndefined()
+    expect(await marks(sys)).toEqual([true, undefined, undefined])
+    expect(Object.hasOwn(((await readWindow(sys, OFFICE, 'orders')) ?? [])[1] ?? {}, 'arrival')).toBe(false)
+  })
+
+  test('mail came first: the office gave the conversation its parts and took the mark from the books, so a prompt typed afterwards carries nothing', async () => {
+    const side = await sideOf(await shop({ record: RECORD }))
+
+    expect(await side.arriving()).toBeUndefined()
+    expect(await prompt(side)).toBeUndefined()
+  })
+
+  test('a conversation that is not new is given nothing, whatever the books hold of its record: a compaction makes no conversation new', async () => {
+    const sys = await shop({ record: RECORD, harnessSeen: { sessionId: SID_ORDERS, digest: HARNESS_UNKNOWN } })
+
+    expect(await (await sideOf(sys)).arriving()).toBeUndefined()
+    // A mark for another conversation than the one this session holds says nothing of this one.
+    expect(await (await sideOf(await shop({ record: RECORD, arrival: { sessionId: SID_NEXT, left: RECORD } }))).arriving()).toBeUndefined()
+  })
+
+  test('never in a run the office started: the office heads the mail with both, so the run’s own session attaches nothing', async () => {
+    const sys = await shop({ arrival: { sessionId: SID_ORDERS, left: RECORD } })
+
+    expect(await (await sideOf(sys, SID_ORDERS, true)).arriving()).toBeUndefined()
+  })
+
+  test('a prompt that was dropped told the conversation nothing: the next one carries the block', async () => {
+    const sys = await shop({ arrival: { sessionId: SID_ORDERS, left: RECORD } })
+    const side = await sideOf(sys)
+
+    // Asked for, and never entered.
+    expect((await side.arriving())?.text).toBe(BLOCK)
+    expect(await prompt(side)).toBe(BLOCK)
+    expect(await prompt(side)).toBeUndefined()
+  })
+
+  test('between the prompt and its turn’s line the session remembers: a second prompt in that gap carries nothing, and the line says so once', async () => {
+    const sys = await shop({ arrival: { sessionId: SID_ORDERS, left: RECORD } })
+    const side = await sideOf(sys)
+    const due = await side.arriving()
+
+    due?.entered()
+    expect(await side.arriving()).toBeUndefined()
+    await side.turn(TURN)
+    await side.turn(TURN)
+    expect(await marks(sys)).toEqual([true, undefined])
+  })
+
+  test('a line that could not be written leaves the mark for the next line', async () => {
+    const sys = await shop({ arrival: { sessionId: SID_ORDERS, left: RECORD } })
+    const side = await sideOf(sys)
+    const due = await side.arriving()
+
+    due?.entered()
+    sys.onRead((path, stored) => (path === PATHS.windowFile('orders') ? undefined : stored))
+    await sys.write(PATHS.windowFile('orders'), '')
+    await side.turn(TURN)
+    sys.onRead((_, stored) => stored)
+    await side.turn(TURN)
+    expect(await marks(sys)).toEqual([true])
+  })
+
+  test('the office closed for the whole life of the window, and of the next one: the conversation is told once and not twice', async () => {
+    const sys = await shop({ arrival: { sessionId: SID_ORDERS, left: RECORD } })
+    // No office beat: nobody books a line, and the mark stays in the books.
+    const first = await sideOf(sys)
+
+    expect(await prompt(first)).toBe(BLOCK)
+    expect(await prompt(first)).toBeUndefined()
+
+    // The boss closes the window and opens it again: a session with nothing in its memory, the same books.
+    const second = await sideOf(sys)
+
+    expect(await second.arriving()).toBeUndefined()
+    expect(await prompt(second)).toBeUndefined()
+    expect(await marks(sys)).toEqual([true, undefined, undefined])
+  })
+
+  test('once the office has taken the line and the mark, the books say that the conversation is not new', async () => {
+    const sys = await shop({ arrival: { sessionId: SID_ORDERS, left: RECORD } })
+    const first = await sideOf(sys)
+
+    await prompt(first)
+
+    // The office books the line: its cursor passes it, and the mark leaves the books.
+    const got = await loadHost(sys, OFFICE)
+
+    if (got.state !== 'ok') throw new Error('no books')
+
+    const line = ((await readWindow(sys, OFFICE, 'orders')) ?? [])[0]
+    const { arrival: _arrival, ...seat } = got.host.seats.orders ?? stats()
+
+    await saveHost(sys, OFFICE, { ...got.host, windows: { orders: line?.n ?? 0 }, seats: { ...got.host.seats, orders: seat } })
+    expect(await (await sideOf(sys)).arriving()).toBeUndefined()
+    expect(await first.arriving()).toBeUndefined()
+  })
+
+  test('a `/clear` typed in the window that the office has not followed: the new conversation is told what the one before left, the books’ record and after it the turns of this window the office has not taken', async () => {
+    const sys = await shop({ record: RECORD })
+    const side = await sideOf(sys)
+
+    // Not new: the conversation the seat has held all along.
+    expect(await prompt(side, { text: 'Renamed the handler.' })).toBeUndefined()
+    side.adopt(SID_NEXT)
+    expect(await prompt(side, { text: 'Fixed the bug.' })).toBe(`[crew] left by your last conversation (2026-11-10)\n  last     Renamed the handler.\n  changed  3 files · crew/orders/W-3 · bff67ce\n\n${HANDED}`)
+    expect(await prompt(side, { text: 'And its test.' })).toBeUndefined()
+    expect(await marks(sys)).toEqual([undefined, true, undefined])
+    // A second `/clear`: the conversation after it is told of the one it took the place of.
+    side.adopt('44444444-4444-4444-8444-444444444444')
+    expect((await prompt(side))?.split('\n').slice(0, 2)).toEqual(['[crew] left by your last conversation (2026-11-10)', '  last     And its test.'])
+  })
+
+  test('a `/clear` typed there that the office has followed is the books’ own mark: told once by this session, whoever asks afterwards', async () => {
+    const crew = copies()
+    const sys = await shop({ record: RECORD }, undefined, crew)
+    const side = await sideOf(sys)
+
+    side.adopt(SID_NEXT)
+    await saveCrew(sys, OFFICE, { ...crew, members: crew.members.map(one => (one.name === 'orders' ? { ...one, sessionId: SID_NEXT, started: false } : one)) })
+    await saveHost(sys, OFFICE, { ...newHost(), seats: { orders: stats({ record: RECORD, cleared: true, arrival: { sessionId: SID_NEXT, left: RECORD } }) } })
+    expect(await prompt(side)).toBe(BLOCK)
+    expect(await prompt(side)).toBeUndefined()
+  })
+
+  test('a new hire’s first prompt: nothing was left, and its service document is handed over when the file is there; after its first turn nothing is, though the document may be one it has just written', async () => {
+    const hire = copies(one => one)
+    const side = await sideOf(await shop(undefined, '# orders\nTakes orders.\n', hire))
+
+    expect((await side.arriving())?.text).toBe(HANDED)
+
+    const sys = await shop(undefined, null, hire)
+    const bare = await sideOf(sys)
+
+    // No document yet: the prompt carries nothing, and the conversation counts as begun.
+    expect(await prompt(bare)).toBe('')
+    await sys.write(DOC, '# orders\nTakes orders.\n')
+    expect(await prompt(bare)).toBeUndefined()
+    // The same without this session's memory: a turn of the conversation has ended, by the window's own file.
+    expect(await (await sideOf(sys)).arriving()).toBeUndefined()
+  })
+
+  test('a new hire whose first turn left a line that does not say so (the books could not be read at that prompt): the conversation has begun, and a window opened later hands it nothing', async () => {
+    const sys = await shop(undefined, null, copies(one => one))
+    const first = await sideOf(sys)
+
+    await first.turn(TURN)
+    await sys.write(DOC, '# orders\nTakes orders.\n')
+    expect(await marks(sys)).toEqual([undefined])
+    expect(await (await sideOf(sys)).arriving()).toBeUndefined()
+  })
+
+  test('with no service document and no record the block is empty: nothing is put beside the prompt, and the line still says that the conversation has begun', async () => {
+    const sys = await shop({ arrival: { sessionId: SID_ORDERS }, cleared: true }, null)
+    const side = await sideOf(sys)
+
+    expect(await prompt(side)).toBe('')
+    expect(await prompt(side)).toBeUndefined()
+    expect(await marks(sys)).toEqual([true, undefined])
+  })
+
+  test('one of the two alone: a record and no document, a document and no record', async () => {
+    expect((await (await sideOf(await shop({ arrival: { sessionId: SID_ORDERS, left: RECORD } }, null))).arriving())?.text).toBe(LEFT)
+    expect((await (await sideOf(await shop({ arrival: { sessionId: SID_ORDERS } }))).arriving())?.text).toBe(HANDED)
+  })
+
+  test('the document is read as the office reads it: a link, or a file outside its place, is not handed over; a long one is cut in the middle', async () => {
+    const linked = await shop({ arrival: { sessionId: SID_ORDERS, left: RECORD } }, null)
+
+    await linked.write(`${HOME}/.ssh/id_ed25519`, 'PRIVATE KEY')
+    linked.links.set(DOC, `${HOME}/.ssh/id_ed25519`)
+    expect((await (await sideOf(linked)).arriving())?.text).toBe(LEFT)
+
+    const crew = copies()
+    const long = await shop({ arrival: { sessionId: SID_ORDERS } }, `${'a'.repeat(300)}\n${'c'.repeat(300)}`, { ...crew, policy: { ...crew.policy, maxAttachChars: 100 } })
+
+    expect((await (await sideOf(long)).arriving())?.text).toBe(`[crew] your conversation is new. Your service document:\n--- your service document\n  ${'a'.repeat(50)}\n--- cut here: 501 characters are left out. The whole document: ${DOC}\n  ${'c'.repeat(50)}`)
+  })
+
+  test('whatever length the crew gives an attached file, the window’s block stays below what the engine reads whole of a context entry (100,000 characters): the document is cut at 90,000', async () => {
+    const crew = copies()
+    const sys = await shop({ arrival: { sessionId: SID_ORDERS, left: RECORD } }, 'x'.repeat(300_000), { ...crew, policy: { ...crew.policy, maxAttachChars: 500_000 } })
+    const text = (await (await sideOf(sys)).arriving())?.text ?? ''
+
+    expect(text).toContain(`\n--- cut here: 210000 characters are left out. The whole document: ${DOC}\n`)
+    expect(text.length).toBeGreaterThan(90_000)
+    expect(text.length).toBeLessThan(100_000)
+  })
+
+  test('a document of many short lines: every line that is set in costs two characters, and the block still stays below what the engine reads whole of a context entry', async () => {
+    const crew = copies()
+    // 100,000 lines of one letter: 200,000 characters as a file, and 90,000 of it are 180,000 once they are set in.
+    const sys = await shop({ arrival: { sessionId: SID_ORDERS, left: RECORD } }, Array.from({ length: 100_000 }, (_, at) => (at < 50_000 ? 'a' : 'z')).join('\n'), { ...crew, policy: { ...crew.policy, maxAttachChars: 500_000 } })
+    const text = (await (await sideOf(sys)).arriving())?.text ?? ''
+
+    expect(text).toStartWith(`${LEFT}\n\n[crew] your conversation is new. Your service document:\n--- your service document\n  a\n`)
+    expect(text).toContain('\n--- cut here: ')
+    expect(text).toEndWith('\n  z')
+    expect(text.length).toBeGreaterThan(60_000)
+    expect(text.length).toBeLessThan(100_000)
+  })
+
+  test('a member that keeps its document in the boss’s repository is told what was left, and is handed no document', async () => {
+    const { sys } = await officeOf(host => {
+      host.seats.orders = stats({ arrival: { sessionId: SID_ORDERS, left: RECORD } })
+    })
+
+    await sys.write('/code/orders/.crew/SERVICE.md', '# orders\n')
+    await sys.write(`${OFFICE}/members/orders/SERVICE.md`, '# orders\n')
+    expect((await (await windowOf(sys)).arriving())?.text).toBe(LEFT)
+  })
+
+  test('books or a team file that cannot be read say nothing; the next prompt asks again', async () => {
+    const sys = await shop({ arrival: { sessionId: SID_ORDERS, left: RECORD } })
+    const side = await sideOf(sys)
+    const books = sys.files.get(PATHS.hostFile) ?? ''
+
+    await sys.write(PATHS.hostFile, '{"v":1,')
+    await sys.write(PATHS.hostBak, '{"v":1,')
+    expect(await side.arriving()).toBeUndefined()
+    await sys.write(PATHS.hostFile, books)
+    sys.onRead((path, stored) => (path === PATHS.windowFile('orders') ? undefined : stored))
+    await sys.write(PATHS.windowFile('orders'), '')
+    expect(await side.arriving()).toBeUndefined()
+    sys.onRead((_, stored) => stored)
+    expect((await side.arriving())?.text).toBe(BLOCK)
   })
 })

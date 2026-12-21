@@ -11,7 +11,7 @@ import { test } from 'claude-code/testing'
 
 import { addMember, newCrew } from '../../src/core/config'
 import { isUnder } from '../../src/core/paths'
-import type { CrewFile, Envelope, HostFile, Member, OpenItem, Policy, Reading, SeatRow, Sys } from '../../src/core/types'
+import type { CrewFile, Envelope, ExecOpts, HostFile, Member, OpenItem, Policy, Reading, SeatRow, Sys } from '../../src/core/types'
 import { createOffice } from '../../src/host/host'
 import type { Office } from '../../src/host/host'
 import { loadHost, officePaths, readOutbox, saveCrew } from '../../src/io/office'
@@ -105,6 +105,13 @@ export type MemberRun = MemberTools & {
   work: (cost: { ms?: number; tokens?: number; usd?: number }) => void
   /** Resolves once the office has taken in everything this run has sent so far (a tool result makes it look). */
   seen: () => Promise<void>
+  /**
+   * The engine compacts the conversation in the middle of the run (its own autocompact): the stream shows the boundary
+   * and the run goes on from the summary. The boundary's fields are those of the recorded `/compact` run
+   * (tests/fixtures/stream.ts); a compaction the engine made by itself was never recorded, and its `trigger` word
+   * here is the sim's own.
+   */
+  compacts: () => void
   /** Settles when the office ends the child. A script that awaits it is a run that never ends by itself. */
   stopped: Promise<void>
 }
@@ -125,9 +132,11 @@ export type Ending = {
    * Two things here are the sim's own assumption, not recorded from the CLI (the real-session driver is to measure
    * them): that what a child spent before it died or was stopped is in the total its conversation's next run
    * reports (`spent`, and `work({ usd })` of a run that is ended), and that a failed result can name a cost of its
-   * own (`costUsd`; the two failed results on record name none).
+   * own (`costUsd`; the two failed results on record name none). A third: `text`, a failed result that carries a
+   * text of its own (an error of the provider that the engine writes as the turn's answer); the two on record
+   * carry none.
    */
-  fail?: { result: string; costUsd?: number; spent?: number } | { stderr: string; code?: number; spent?: number }
+  fail?: { result: string; costUsd?: number; spent?: number; text?: string } | { stderr: string; code?: number; spent?: number }
 }
 
 export type Script = (run: MemberRun) => Promise<Ending | void> | Ending | void
@@ -244,11 +253,24 @@ export type Sim = {
     exec: ((argv: string[], opts?: { cwd?: string; timeoutMs?: number }) => { code: number; stdout: string; stderr: string } | undefined) | undefined
     /** The manager's own session draws in the fullscreen layout. */
     fullscreen: boolean
+    /**
+     * How long the cache entries live that a run's own conversation writes, as its result's usage splits them
+     * (recorded: `usage.cache_creation`, one-hour entries for a member's run on a subscription; a run whose own
+     * entries live five minutes was never recorded, `'5m'` is the same result with the figure in the other field).
+     * Undefined: the result does not split them.
+     */
+    cache: '5m' | '1h' | undefined
   }
   /** A conversation costs this much more without the office seeing it happen (a compaction typed by hand, a turn in the seat's own window). */
   spendUnseen: (seat: string, usd: number) => void
   /** A conversation's transcript is gone: its next `--resume` is refused. */
   forget: (seat: string) => void
+  /**
+   * A conversation exists that no run made: the boss had a turn with a member in its own window, and that session
+   * wrote the transcript. A run can resume it, and `--session-id` is refused for it. (A test that only writes a
+   * window's line has made no conversation: the run after it finds none.)
+   */
+  talked: (sessionId: string) => void
   /** A prompt the boss types that goes to the manager's model: held mail rides it (as the wiring does), then the turn. Answers the context blocks. */
   boss: (turn?: (tools: ManagerTools) => Promise<void> | void) => Promise<string[]>
   /** Waits until nothing moves any more, checks that the office says the same (unless a run was left hanging), and throws what a script threw. */
@@ -385,7 +407,7 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
     }),
     list: counted(fake.list),
     real: counted(fake.real),
-    exec: counted(async (argv: string[], opts?: { cwd?: string; timeoutMs?: number }) => {
+    exec: counted(async (argv: string[], opts?: ExecOpts) => {
       const wait = ['git', 'mkdir', 'cp', 'robocopy'].includes(argv[0] ?? '') ? sim.knobs.gitGate?.(argv.join(' ')) : undefined
 
       if (wait !== undefined) await wait
@@ -400,6 +422,7 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
     log: fake.log,
     sleep: counted(sleep),
     home: fake.home,
+    sshEnv: fake.sshEnv,
   }
 
   // ---- The crew file, as `/crew init` and earlier hires left it.
@@ -604,6 +627,8 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
 
       const talk = talks.get(sessionId) ?? { tokens: FRESH_TOKENS, costUsd: 0 }
       const usage = (): Json => ({ input_tokens: 2, cache_creation_input_tokens: 0, cache_read_input_tokens: Math.max(0, talk.tokens - 2 - REPLY_TOKENS), output_tokens: REPLY_TOKENS })
+      // What the result says the run's own conversation wrote to the cache, when the machine splits it by lifetime.
+      const written = (): Json => (sim.knobs.cache === undefined ? {} : { cache_creation: { ephemeral_5m_input_tokens: sim.knobs.cache === '5m' ? REPLY_TOKENS : 0, ephemeral_1h_input_tokens: sim.knobs.cache === '1h' ? REPLY_TOKENS : 0 } })
       const since = (costUsd: number): Json => ({ [MODEL]: { inputTokens: 2, outputTokens: REPLY_TOKENS, cacheReadInputTokens: talk.tokens, cacheCreationInputTokens: 0, costUSD: costUsd, ...(sim.knobs.window > 0 ? { contextWindow: sim.knobs.window } : {}) } })
       // What the run has spent so far (`work`): in the conversation's total already, and part of what the run cost.
       let spentSoFar = 0
@@ -715,6 +740,12 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
           talk.costUsd += cost.usd ?? 0
           spentSoFar += cost.usd ?? 0
         },
+        compacts: () => {
+          if (dead) throw KILLED
+
+          child.emit(line({ type: 'system', subtype: 'compact_boundary', session_id: sessionId, compact_metadata: { trigger: 'auto', pre_tokens: talk.tokens, post_tokens: COMPACTED_TOKENS } }))
+          talk.tokens = COMPACTED_TOKENS + FRESH_TOKENS
+        },
         seen: async () => {
           if (dead) throw KILLED
 
@@ -758,7 +789,7 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
 
         talk.costUsd += counted + (fail.spent ?? 0)
 
-        return { stdout: [...tail, line({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: sessionId, total_cost_usd: talk.costUsd, model_usage_since_last_result: counted > 0 ? since(counted) : {}, errors: [fail.result] })], code: 1 }
+        return { stdout: [...tail, line({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: sessionId, total_cost_usd: talk.costUsd, model_usage_since_last_result: counted > 0 ? since(counted) : {}, errors: [fail.result], ...(fail.text === undefined ? {} : { result: fail.text }) })], code: 1 }
       }
 
       const text = ending.text ?? 'ok'
@@ -781,7 +812,7 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
             session_id: sessionId,
             // The whole conversation's cost; what this wake spent is `model_usage_since_last_result`.
             total_cost_usd: talk.costUsd,
-            usage: usage(),
+            usage: { ...usage(), ...written() },
             model_usage_since_last_result: since(costUsd),
             permission_denials: (ending.denied ?? []).map(command => ({ tool_name: 'Bash', tool_use_id: 'toolu_denied', tool_input: { command } })),
           }),
@@ -883,7 +914,7 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
       mailScript = script
     },
     elsewhere: new Set(),
-    knobs: { agentsDown: false, onAgents: undefined, noMod: new Set(), cannotStart: new Map(), unreadable: new Set(), refuseMail: undefined, mailGate: undefined, compactFails: false, compactGate: undefined, slowAnswer: new Map(), staleTask: new Set(), triage: undefined, managerSession: MANAGER_SESSION, diskFull: undefined, window: 1_000_000, turnUsd: 0, gitGate: undefined, exec: undefined, fullscreen: false },
+    knobs: { agentsDown: false, onAgents: undefined, noMod: new Set(), cannotStart: new Map(), unreadable: new Set(), refuseMail: undefined, mailGate: undefined, compactFails: false, compactGate: undefined, slowAnswer: new Map(), staleTask: new Set(), triage: undefined, managerSession: MANAGER_SESSION, diskFull: undefined, window: 1_000_000, turnUsd: 0, gitGate: undefined, exec: undefined, fullscreen: false, cache: undefined },
     spendUnseen: (seat, usd) => {
       const talk = talks.get(sim.member(seat).sessionId)
 
@@ -892,6 +923,9 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
       talk.costUsd += usd
     },
     forget: seat => void talks.delete(sim.member(seat).sessionId),
+    talked: sessionId => {
+      if (!talks.has(sessionId)) talks.set(sessionId, { tokens: FRESH_TOKENS, costUsd: 0 })
+    },
     boss: async body => {
       const office = sim.office
       // As the wiring does at `prompt.submit`: mail the office holds for the manager rides the boss's own prompt.

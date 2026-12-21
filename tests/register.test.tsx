@@ -3,6 +3,7 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 import type { Engine, TestBody, TestRest } from 'claude-code/testing'
 
 import { addMember, newCrew, openWork, setLimit } from '../src/core/config'
+import { fetchEnv } from '../src/core/fetch'
 import { LIMIT_CUT, MANAGER_TOOLS, MEMBER_RULES, MEMBER_TOOLS, NOT_SENT, managerRules, memberIdentity, onboardText, receipt } from '../src/core/frames'
 import { fold } from '../src/core/ledger'
 import { localMonth } from '../src/core/text'
@@ -1198,6 +1199,8 @@ describe('the boss’s commands reach the office and print its answer (PROTOCOL 
       if (argv.includes('--version')) return { code: 0, stdout: '2.1.319 (Claude Code)\n', stderr: '' }
       if (argv.includes('agents')) return { code: 0, stdout: '[]', stderr: '' }
       if (argv[0] === 'uname') return { code: 0, stdout: 'Linux 6.8.0-45-generic\n', stderr: '' }
+      // Where a seat's git folder lies (the branch it stands on now) is asked beside this, and is not what is counted.
+      if (argv[0] === 'git') return { code: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git\n' }
       if (argv[0] !== 'chmod') started.push({ argv, cwd: opts?.cwd })
 
       return { code: 0, stdout: '', stderr: '' }
@@ -2818,7 +2821,7 @@ describe('session.append on the door `command` (PROTOCOL 10: none of /crew reach
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('the pane (PROTOCOL 10 Pane)', () => {
-  session('the view the office pushes is kept under the tag view-6, with these fields: a view or a row of other fields is another shape, and gets a new tag', async ($, on) => {
+  session('the view the office pushes is kept under the tag view-12, with these fields: a view or a row of other fields is another shape, and gets a new tag', async ($, on) => {
     const kept: { shape: string; view: Record<string, unknown>; row: Record<string, unknown> }[] = []
 
     // Beneath the plugin: every write of its state passes here on its way to the engine.
@@ -2838,9 +2841,116 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
     expect(kept.length).toBeGreaterThan(0)
     // A reload of the mod's code that names another tag reads a stored view as absent: so the tag moves whenever the
     // fields below do (design, section 2), and both are changed here together.
-    expect([...new Set(kept.map(one => one.shape))]).toEqual(['view-6'])
-    expect(Object.keys(kept.at(-1)?.view ?? {}).sort()).toEqual(['halted', 'mail', 'office', 'product', 'rows', 'script', 'works'])
-    expect(Object.keys(kept.at(-1)?.row ?? {}).sort()).toEqual(['action', 'canOpen', 'compactAt', 'contextPercent', 'contextTokens', 'costUsd', 'effort', 'kind', 'limitUsd', 'model', 'monthUsd', 'name', 'note', 'owes', 'paused', 'pending', 'phase', 'root', 'sessionId', 'waits', 'work'])
+    expect([...new Set(kept.map(one => one.shape))]).toEqual(['view-12'])
+    expect(Object.keys(kept.at(-1)?.view ?? {}).sort()).toEqual(['halted', 'hooks', 'instructions', 'mail', 'office', 'product', 'rows', 'script', 'works'])
+    expect(Object.keys(kept.at(-1)?.row ?? {}).sort()).toEqual(['action', 'behind', 'branch', 'canOpen', 'commit', 'compactAt', 'contextBase', 'contextPercent', 'contextTokens', 'core', 'coreBase', 'costUsd', 'effort', 'files', 'head', 'kind', 'last', 'limitUsd', 'model', 'monthUsd', 'name', 'names', 'nextUsd', 'note', 'owes', 'paused', 'pending', 'phase', 'root', 'sessionId', 'task', 'waits', 'warmMin', 'warmth', 'work'])
+  })
+
+  session('a branch a member switched to reaches the drawn pane at the office’s next look, though nothing else changed (G11)', async ($, on) => {
+    const m = await managed(on)
+    const kept: View[] = []
+
+    m.git.repo(`${CODE}/orders`)
+    m.sys.files.set(`${CODE}/orders/.git/HEAD`, 'ref: refs/heads/crew/orders/_home\n')
+    on('state.set', { plugin: 'crew', key: 'view' }, (_, e, next) => {
+      if (e.value.value !== null) kept.push(e.value.value)
+
+      return next(e)
+    })
+    await boot($, m)
+    await m.clock.settle()
+
+    const drawn = await pane($, 'terminal')
+
+    await drawn.press({ key: 'seat:orders' })
+    expect(await drawn.find({ type: 'Text', text: 'branch   crew/orders/_home' })).toBeDefined()
+
+    const pushed = kept.length
+    const asked = m.git.ran.length
+
+    // The member's model makes the branch of its work: nobody tells the office.
+    m.sys.files.set(`${CODE}/orders/.git/HEAD`, 'ref: refs/heads/crew/orders/W-3\n')
+    // An office in which nothing moves looks every 15 s.
+    await m.clock.advance(15_000)
+    await m.clock.settle()
+    await drawn.redraw()
+    expect(await drawn.find({ type: 'Text', text: 'branch   crew/orders/W-3' })).toBeDefined()
+    expect(await drawn.find({ type: 'Text', text: 'branch   crew/orders/_home' })).toBeUndefined()
+    // One view was pushed for it, and it differs from the one before in that key alone.
+    expect(kept.length).toBe(pushed + 1)
+    expect(kept.at(-1)?.rows.map(row => ({ ...row, head: null }))).toEqual(kept.at(-2)?.rows.map(row => ({ ...row, head: null })) ?? [])
+    // No process was started to learn it.
+    expect(m.git.ran.slice(asked)).toEqual([])
+
+    // The looks that follow find the branch as it is: nothing more is pushed.
+    await m.clock.advance(45_000)
+    await m.clock.settle()
+    expect(kept.length).toBe(pushed + 1)
+    expect(m.git.ran.slice(asked).filter(argv => argv[2] === `${CODE}/orders`)).toEqual([])
+    await drawn.unmount()
+  })
+
+  session('step 7 through the wiring: the office fetches at its start with the variables that keep git from asking, the pane draws the second line, and /crew fetch answers', async ($, on) => {
+    const m = await managed(on)
+    const mine = '607153fafb27a7c52ecf2ace9e23b3b48d7b3cfa'
+    const theirs = '70f2a153d47463277c708e11d1c43e0462ca19e6'
+    const source = `${CODE}/orders`
+    const copy = `${OFFICE}/members/orders/repo`
+    const team = await roster(m)
+
+    // `orders` works in a copy of its repository, on a branch of its own, and its base follows the branch `main` of the remote `origin`.
+    await saveCrew(m.sys, OFFICE, { ...team, members: team.members.map(one => (one.name === 'orders' ? { ...one, source, owns: '', base: 'main' } : one)) })
+
+    const repo = m.git.repo(source)
+
+    m.git.linked(source, copy, 'crew/orders/W-3')
+    repo.remotes.set('origin', 'git@github.com:example-org/orders.git')
+    repo.upstreams.set('main', { remote: 'origin', merge: 'refs/heads/main' })
+    repo.tips.set('origin', new Map([['refs/heads/main', theirs]]))
+    repo.behind.set(`${mine}..${theirs}`, 3)
+
+    for (const [path, text] of [
+      [`${copy}/go.mod`, 'module orders\n'],
+      [`${source}/.git/worktrees/repo/HEAD`, 'ref: refs/heads/crew/orders/W-3\n'],
+      [`${source}/.git/worktrees/repo/commondir`, '../..\n'],
+      [`${source}/.git/refs/heads/crew/orders/W-3`, `${mine}\n`],
+      [`${source}/.git/refs/remotes/origin/main`, `${mine}\n`],
+    ] as const) m.sys.files.set(path, text)
+
+    await boot($, m)
+    await m.clock.settle()
+    await m.clock.advance(5000)
+    await m.clock.settle()
+
+    // The fetch reached the machine with its variables, through the engine's own call.
+    const fetch = m.sys.execs.find(one => one.argv.includes('fetch'))
+
+    expect(fetch?.argv.slice(-2)).toEqual(['origin', '+refs/heads/main:refs/remotes/origin/main'])
+    expect(fetch?.opts.env).toEqual(fetchEnv('ssh'))
+    expect(fetch?.opts.timeoutMs).toBe(60_000)
+    // The count runs with its own variable.
+    expect(m.sys.execs.find(one => one.argv.includes('rev-list'))?.opts.env).toEqual({ GIT_NO_LAZY_FETCH: '1' })
+
+    for (const surface of SURFACES) {
+      const drawn = await pane($, surface)
+
+      expect((await drawn.find({ key: 'branch:orders' }))?.text).toBe('  …/W-3 · 3 behind')
+      await drawn.press({ key: 'branch:orders' })
+      expect(await drawn.find({ type: 'Text', text: /^branch   crew\/orders\/W-3 · 3 behind origin\/main · fetched \d\d:\d\d$/ })).toBeDefined()
+      await drawn.press({ key: 'seat:orders' })
+      await drawn.unmount()
+    }
+
+    expect(await crew($, 'fetch off')).toBe('fetching is off')
+    expect(JSON.parse(m.sys.files.get(`${OFFICE}/.crew/sync.json`) ?? '{}')).toMatchObject({ fetch: false, seats: { orders: { behind: 3 } } })
+    expect(await crew($, 'fetch')).toBe('fetching 1 repository')
+    await m.clock.settle()
+    expect(m.sys.execs.filter(one => one.argv.includes('fetch')).map(one => one.opts.timeoutMs)).toEqual([60_000, 600_000])
+    expect(await crew($, 'fetch on')).toBe('fetching is on')
+    expect(await crew($, 'fetch later')).toBe('usage: /crew fetch [on|off]')
+    expect(await crew($, 'set orders base=crew/x')).toBe("crew/… is a member's own branch")
+    expect(await crew($, 'set payments base=main')).toBe('payments has no copy')
+    expect(await crew($, 'set orders base=main')).toBe('orders: base main · from its next wake')
   })
 
   session('/crew opens it and prints nothing; where no surface places it, /crew prints the status instead', async ($, on) => {
@@ -3103,8 +3213,9 @@ describe('a member session the boss opened by hand (PROTOCOL 1)', () => {
 
     await saveHost(m.sys, OFFICE, books)
     expect(await typed($, 'and now?')).toEqual({ text: 'and now?' })
-    // It looks before each prompt, in the books: no process is started for it (design E21).
-    expect(m.ran).toEqual([])
+    // It looks before each prompt, in the books: no process is started for it (design E21). (What the window's pane
+    // asks git once about each seat's folder, the branch it stands on now, is another matter.)
+    expect(m.ran.filter(argv => !argv.includes('--absolute-git-dir'))).toEqual([])
   })
 
   session('a slash command and a prompt nobody typed are not held up', async ($, on) => {
@@ -3300,6 +3411,41 @@ describe('a member’s own window (design E20, E21): the session the boss opened
     expect(kept.at(-1)?.rows.find(row => row.name === 'orders')).toMatchObject({ contextTokens: 50_000, contextPercent: 25 })
   })
 
+  session('its own row is warm while a turn of the window runs and from that turn’s end on, by the window’s own last turn and not by the books (G2)', async ($, on) => {
+    const m = await memberOf(on, 'by hand')
+    const kept: View[] = []
+    const mine = (): { warmth: string; warmMin: number | null } | undefined => {
+      const found = kept.at(-1)?.rows.find(row => row.name === 'orders')
+
+      return found === undefined ? undefined : { warmth: found.warmth, warmMin: found.warmMin }
+    }
+
+    on('state.set', { plugin: 'crew', key: 'view' }, (_, e, next) => {
+      if (e.value.value !== null) kept.push(e.value.value)
+
+      return next(e)
+    })
+    officeUp(m)
+    m.usage.tokens = 50_000
+    await boot($, m)
+    // The books hold nothing of the seat, and no turn has run here: no word.
+    expect(mine()).toEqual({ warmth: '', warmMin: null })
+
+    await turn($, m, 't1', 0.5, 'ok', async () => {
+      // The look of the next beat falls into the turn.
+      await m.clock.advance(30_000)
+      expect(mine()).toEqual({ warmth: 'warm', warmMin: null })
+    })
+    await m.clock.advance(30_000)
+    expect(mine()).toEqual({ warmth: 'warm', warmMin: 0 })
+    await m.clock.advance(12 * 60_000)
+    expect(mine()).toEqual({ warmth: 'warm', warmMin: 12 })
+    // No office booked the turn (its line is still in the window's file): the row goes cold by the window's own clock.
+    await m.clock.advance(43 * 60_000)
+    expect(mine()).toEqual({ warmth: 'cold', warmMin: null })
+    expect(await linesOf(m)).toHaveLength(1)
+  })
+
   session('while the pane is placed the view is read again every 3 s; the office’s beat older than 45 s reads `office closed` and nobody works', async ($, on) => {
     const m = await memberOf(on, 'by hand')
 
@@ -3323,6 +3469,46 @@ describe('a member’s own window (design E20, E21): the session the boss opened
     await drawn.redraw()
     expect(await first()).toBe('office closed')
     expect((await drawn.find({ key: 'seat:payments' }))?.text).toMatch(/payments\s+idle/)
+    await drawn.unmount()
+  })
+
+  session('the window reads the branches itself: its own switch of a branch is in its pane three seconds later, with no process started for it (G11)', async ($, on) => {
+    const m = await memberOf(on, 'by hand')
+    const kept: View[] = []
+
+    for (const name of ['orders', 'payments']) m.git.repo(`${CODE}/${name}`)
+
+    m.sys.files.set(`${CODE}/orders/.git/HEAD`, 'ref: refs/heads/crew/orders/_home\n')
+    m.sys.files.set(`${CODE}/payments/.git/HEAD`, 'ref: refs/heads/main\n')
+    on('state.set', { plugin: 'crew', key: 'view' }, (_, e, next) => {
+      if (e.value.value !== null) kept.push(e.value.value)
+
+      return next(e)
+    })
+    officeUp(m)
+    await boot($, m)
+
+    const drawn = await pane($, 'terminal')
+
+    await drawn.press({ key: 'seat:orders' })
+    expect(await drawn.find({ type: 'Text', text: 'branch   crew/orders/_home' })).toBeDefined()
+    expect(kept.at(-1)?.rows.map(row => row.head)).toEqual([null, { branch: 'crew/orders/_home', commit: '' }, { branch: 'main', commit: '' }])
+
+    const pushed = kept.length
+    const asked = m.git.ran.length
+
+    // He switches the branch by hand, in this very terminal.
+    m.sys.files.set(`${CODE}/orders/.git/HEAD`, 'ref: refs/heads/hotfix\n')
+    await m.clock.advance(3000)
+    await drawn.redraw()
+    expect(await drawn.find({ type: 'Text', text: 'branch   hotfix' })).toBeDefined()
+    expect(kept.length).toBe(pushed + 1)
+    expect(m.git.ran.slice(asked)).toEqual([])
+
+    // Looks that find it as it was push nothing.
+    await m.clock.advance(9000)
+    expect(kept.length).toBe(pushed + 1)
+    expect(m.git.ran.slice(asked)).toEqual([])
     await drawn.unmount()
   })
 
@@ -3454,7 +3640,8 @@ describe('a member’s own window (design E20, E21): the session the boss opened
     expect(await linesOf(m)).toHaveLength(1)
     expect((await linesOf(m))[0]).toMatchObject({ ts: NOON, sessionId: SID_ORDERS, total: 1.25, in: 9002, out: 40, model: 'claude-haiku-5-5', context: 12_000, window: 200_000, changed: false, text: 'It retries once.', branch: '', commit: '', files: null })
     expect(micro((await linesOf(m))[0]?.usd)).toBe(0.25)
-    expect(m.git.ran).toEqual([])
+    // A turn that changed nothing asks git for no words (the pane's own question about each seat's folder aside).
+    expect(m.git.ran.filter(argv => !argv.includes('--absolute-git-dir'))).toEqual([])
 
     // Between two turns the cost rises by itself (measured): the next line's own cost is its turn's alone.
     m.usage.usd = 1.3

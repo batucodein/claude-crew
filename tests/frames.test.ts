@@ -7,6 +7,7 @@ import {
   MEMBER_TOOLS,
   NOT_SENT,
   bossContext,
+  compactPrompt,
   indent,
   managerRules,
   memberIdentity,
@@ -18,6 +19,7 @@ import {
   syncText,
 } from '../src/core/frames'
 import type { FrameCtx, ToolSpec } from '../src/core/frames'
+import { HARNESS_BACK, harnessText } from '../src/core/harness'
 import { fold, newLedger, reportIsCurrent } from '../src/core/ledger'
 import type { Card, CrewFile, Envelope, Kind, Ledger, Member, MemberSettings, OpenItem, Policy } from '../src/core/types'
 
@@ -945,6 +947,56 @@ describe('syncText — PROTOCOL 6 Onboarding', () => {
     const notice = env('o6', 'notice', { from: 'office', to: 'manager', text: syncText(['payments'], { payments: PAYMENTS_CARD }, OFFICE) })
 
     expect(officeLines(renderBatch([notice], ctxOf('manager')))).toEqual(['[crew] 1 message', '#o6 notice from office'])
+  })
+})
+
+describe('renderBatch — the boss’s instructions at the head of a member’s mail (G7)', () => {
+  const ask = env('pa2', 'ask', { from: 'payments', work: 'W-3', text: 'which field?' })
+  const block = harnessText([
+    { id: 1, for: 'all', text: 'Never change a file under migrations/.' },
+    { id: 3, for: ['orders'], text: 'Before a commit:\nrun the tests' },
+  ])
+
+  test('the block stands first, a blank line before the mail; the frame below it is the frame without it', () => {
+    const plain = renderBatch([ask], ctxOf('orders'))
+
+    expect(renderBatch([ask], ctxOf('orders', { harness: block }))).toBe(`${block}\n\n${plain}`)
+    expect(renderBatch([ask], ctxOf('orders', { harness: block })).split('\n').slice(0, 5)).toEqual(["[crew] the boss's instructions for you (they hold until he changes them)", '  1. Never change a file under migrations/.', '  3. Before a commit:', '     run the tests', ''])
+    expect(renderBatch([ask], ctxOf('orders', { harness: HARNESS_BACK }))).toBe(`[crew] the boss took his instructions for you back\n\n${plain}`)
+  })
+
+  test('before the head of a lost conversation, and the directory still ends the frame', () => {
+    const order = env('m4', 'order', { work: 'W-3', text: 'Add discount codes.' })
+    const frame = renderBatch([ask], ctxOf('orders', { harness: block, lost: { orders: [order] }, directory: true }))
+    const parts = frame.split('\n\n')
+
+    expect(parts[0]).toBe(block)
+    expect(parts[1]).toStartWith('[crew] your earlier conversation is gone; re-read ')
+    expect(parts.at(-1)).toStartWith('[crew] directory\n')
+    expect(frame).toBe(`${block}\n\n${renderBatch([ask], ctxOf('orders', { lost: { orders: [order] }, directory: true }))}`)
+  })
+
+  test('the only lines of it at column zero are the office’s own: his words are indented', () => {
+    expect(officeLines(renderBatch([ask], ctxOf('orders', { harness: block })))).toEqual(["[crew] the boss's instructions for you (they hold until he changes them)", '[crew] 1 message', '#pa2 ask from payments · W-3 — answer with send kind=reply re=pa2'])
+  })
+
+  test('no instructions to give: the frame is byte for byte the frame it always was', () => {
+    const plain = renderBatch([ask], ctxOf('orders'))
+
+    expect(renderBatch([ask], ctxOf('orders', { harness: '' }))).toBe(plain)
+    expect(plain.startsWith('[crew] 1 message')).toBe(true)
+  })
+})
+
+describe('compactPrompt (G7)', () => {
+  test('a seat the boss has instructions for is asked to keep them through the summary, on one line', () => {
+    expect(compactPrompt(true)).toBe("/compact At most 150 words. Keep: who you are on the team and what you own; the boss's instructions for you; open orders, unanswered asks and what you wait on, with their ids; decisions and contracts still in force; where things are (your service document, key files). Drop: file contents, tool output, finished work.")
+    expect(compactPrompt(true)).not.toContain('\n')
+  })
+
+  test('a seat he has none for gets the line it always got', () => {
+    expect(compactPrompt(false)).toBe(COMPACT_PROMPT)
+    expect(COMPACT_PROMPT).toBe('/compact At most 150 words. Keep: who you are on the team and what you own; open orders, unanswered asks and what you wait on, with their ids; decisions and contracts still in force; where things are (your service document, key files). Drop: file contents, tool output, finished work.')
   })
 })
 
