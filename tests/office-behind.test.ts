@@ -23,7 +23,7 @@ import { fakeGit } from './helpers/fakegit'
 import type { FakeGit, FakeRepo } from './helpers/fakegit'
 import { fakeSys } from './helpers/fakesys'
 import type { FakeSys } from './helpers/fakesys'
-import { HOME as SIM_HOME, OFFICE as SIM_OFFICE, simOf } from './helpers/sim'
+import { fire, HOME as SIM_HOME, OFFICE as SIM_OFFICE, simOf } from './helpers/sim'
 import { SLOW } from './helpers/slow'
 
 const OFFICE = '/home/b/crew/shop'
@@ -154,7 +154,7 @@ async function desk(team: Hire[] = TEAM, before?: (sys: FakeSys, git: FakeGit) =
     repo.core.set(countWords([THEIRS], [OURS], one.owns ?? '').join(' '), { code: 0, stdout: '3\n', stderr: '' })
   }
 
-  sys.onExec(argv => git.exec(argv) ?? (argv.includes('--version') ? { code: 0, stdout: '2.1.321 (Claude Code)\n', stderr: '' } : { code: 0, stdout: '[]', stderr: '' }))
+  sys.onExec((argv, opts) => git.exec(argv, opts) ?? (argv.includes('--version') ? { code: 0, stdout: '2.1.321 (Claude Code)\n', stderr: '' } : { code: 0, stdout: '[]', stderr: '' }))
   await saveCrew(sys, OFFICE, crewOf(team))
   await before?.(sys, git)
 
@@ -1221,7 +1221,7 @@ describe('the count, under its limits', () => {
 
     await d.look()
     expect(Object.keys(d.stored().seats).sort()).toEqual(['catalog', 'payments', 'search'])
-    expect(await d.office.fire('search')).toContain('search was let go')
+    expect(await fire(d.office, 'search')).toContain('search was let go')
     await d.look()
     expect(Object.keys(d.stored().seats).sort()).toEqual(['catalog', 'payments'])
     expect(d.stored().bases.map(one => `${one.source} ${one.base}`)).toEqual([`${PAYMENTS} main`, `${SHOP} main`])
@@ -1896,7 +1896,7 @@ describe('on a Windows-shaped machine: the repository as git spells it, the offi
     repo.remotes.set('origin', 'git@github.com:example-org/shop.git')
     repo.upstreams.set('main', { remote: 'origin', merge: 'refs/heads/main' })
     repo.behind.set(`${OURS}..${THEIRS}`, 3)
-    sys.onExec(argv => git.exec(argv) ?? (argv.includes('--version') ? { code: 0, stdout: '2.1.321 (Claude Code)\n', stderr: '' } : { code: 0, stdout: '[]', stderr: '' }))
+    sys.onExec((argv, opts) => git.exec(argv, opts) ?? (argv.includes('--version') ? { code: 0, stdout: '2.1.321 (Claude Code)\n', stderr: '' } : { code: 0, stdout: '[]', stderr: '' }))
     // A member's run stays at work until the office ends it.
     sys.onSpawn(async (_req, child) => {
       await child.stopped
@@ -2094,7 +2094,7 @@ describe('a look, a fetch and a command that cross each other', () => {
     d.sys.clock.now += 10 * MINUTE
     d.office.kick()
     await until(() => d.hold.waiting.length === 1)
-    expect(await d.office.fire('payments')).toContain('payments was let go')
+    expect(await fire(d.office, 'payments')).toContain('payments was let go')
     d.hold.until = undefined
     gate.open()
     await d.office.settled()

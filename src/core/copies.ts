@@ -109,7 +109,7 @@ const NAME_CHARS = 120
  * is kept in the books. One line whatever the name holds; of a longer one the end, which says more of a path than
  * its start.
  */
-function shownName(name: string): string {
+export function shownName(name: string): string {
   const line = name.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim()
 
   return line.length <= NAME_CHARS ? line : `… ${line.slice(line.length - (NAME_CHARS - 2)).trimStart()}`
@@ -154,6 +154,30 @@ export function parseStatus(stdout: string): { branch: string; files: number; na
   }
 
   return { branch, files, names }
+}
+
+/**
+ * What `git status --porcelain -z --ignored` lists, by name (`shownName`): what is not committed, new files too, and what git
+ * is told to ignore. A folder ends in `/`.
+ */
+export function parseUnsaved(stdout: string): { changed: string[]; ignored: string[] } {
+  const changed: string[] = []
+  const ignored: string[] = []
+  const entries = stdout.split('\0')
+
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i] ?? ''
+
+    if (entry.length < 4 || entry.startsWith('## ')) continue
+
+    const name = shownName(entry.slice(3))
+
+    ;(entry.startsWith('!!') ? ignored : changed).push(name === '' ? '?' : name)
+
+    if (/[RC]/.test(entry.slice(0, 2))) i += 1
+  }
+
+  return { changed, ignored }
 }
 
 /**

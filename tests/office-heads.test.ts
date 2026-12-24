@@ -1,3 +1,4 @@
+import { fire } from './helpers/sim'
 import { describe, expect, test } from 'claude-code/testing'
 
 import { addMember, newCrew } from '../src/core/config'
@@ -37,8 +38,8 @@ type Desk = {
   row: (seat: string) => SeatRow
 }
 
-/** How often git was asked where a git folder lies, and about which folders. */
-const dirAsks = (sys: FakeSys): string[] => sys.execs.filter(one => one.argv.includes('--absolute-git-dir')).map(one => one.argv[2] ?? '')
+/** How often git was asked where a git folder lies, and about which folders. (A fire asks for more than that in one question, which is not counted.) */
+const dirAsks = (sys: FakeSys): string[] => sys.execs.filter(one => one.argv.includes('--absolute-git-dir') && !one.argv.includes('--show-toplevel')).map(one => one.argv[2] ?? '')
 
 function crewOf(): CrewFile {
   let crew = newCrew('shop', SID, 0)
@@ -100,7 +101,7 @@ async function desk(files: Record<string, string> = {}): Promise<Desk> {
 
   git.repo('/code/orders')
   git.repo('/code/shop')
-  sys.onExec(argv => git.exec(argv) ?? (argv.includes('--version') ? { code: 0, stdout: '2.1.321 (Claude Code)\n', stderr: '' } : { code: 0, stdout: '[]', stderr: '' }))
+  sys.onExec((argv, opts) => git.exec(argv, opts) ?? (argv.includes('--version') ? { code: 0, stdout: '2.1.321 (Claude Code)\n', stderr: '' } : { code: 0, stdout: '[]', stderr: '' }))
   await saveCrew(sys, OFFICE, crewOf())
 
   const hold: Desk['hold'] = { until: undefined, waiting: 0 }
@@ -291,7 +292,7 @@ describe('the office reads the branch of every seat’s folder at each look (G11
     const d = await desk()
     const reads: string[] = []
 
-    expect(await d.office.fire('orders')).toContain('orders')
+    expect(await fire(d.office, 'orders')).toContain('orders')
     await d.office.settled()
     d.sys.onRead((path, stored) => {
       if (path.endsWith('HEAD')) reads.push(path)
@@ -437,7 +438,7 @@ describe('a member that works in a copy', () => {
     d.office.stop()
   })
 
-  test('two members of one repository are let go and put back into crew.json by hand, their copies removed and made again in the other order meanwhile: git has swapped the copies’ git folders, and each row holds its own copy’s branch', async () => {
+  test('two members of one repository are let go and put back into crew.json by hand, their copies made again in the other order: git has swapped the copies’ git folders, and each row holds its own copy’s branch', async () => {
     const d = await desk({ '/code/mono/billing/main.go': 'package billing\n', '/code/mono/search/main.go': 'package search\n', [headFile('/code/mono')]: 'ref: refs/heads/main\n' })
     const copy = (name: string): string => `${OFFICE}/members/${name}/repo`
     // Where git keeps a copy's HEAD: the folder the copy's `.git` file names.
@@ -446,8 +447,8 @@ describe('a member that works in a copy', () => {
     d.git.repo('/code/mono')
     // Git writes a copy's HEAD when it makes the copy, before the member has its seat; the stand-in git leaves the
     // file to the test, so it is written here at that same moment.
-    d.sys.onExec(argv => {
-      const answer = d.git.exec(argv)
+    d.sys.onExec((argv, opts) => {
+      const answer = d.git.exec(argv, opts)
       const made = argv.indexOf('-B')
 
       if (argv.includes('worktree') && argv.includes('add') && made > 0 && answer?.code === 0) {
@@ -479,19 +480,16 @@ describe('a member that works in a copy', () => {
     if (whole.state !== 'ok') throw new Error('crew.json could not be read')
 
     for (const name of ['billing', 'search']) {
-      expect(await d.office.fire(name)).toContain(`worktree remove ${copy(name)}`)
+      expect(await fire(d.office, name)).toStartWith(`${name} was let go · its files are deleted`)
       await d.office.settled()
     }
 
     await d.look()
     expect(d.office.view().rows.map(one => one.name)).toEqual(['manager', 'orders', 'catalog', 'backlog'])
 
-    // He removes both copies, as the office's answer told him to, and makes them again by hand, the other one first:
-    // each lies where it lay, and its git folder is the one the other had.
-    for (const name of ['billing', 'search']) {
-      expect((await d.sys.exec(['git', '-C', '/code/mono', 'worktree', 'remove', copy(name)])).code).toBe(0)
-      d.sys.files.delete(`${first[name as 'billing' | 'search']}/HEAD`)
-    }
+    // Both copies went with them. He makes them again by hand, the other one first: each lies where it lay, and its git
+    // folder is the one the other had.
+    for (const name of ['billing', 'search']) d.sys.files.delete(`${first[name as 'billing' | 'search']}/HEAD`)
 
     for (const name of ['search', 'billing']) expect((await d.sys.exec(['git', '-C', '/code/mono', 'worktree', 'add', '-B', `crew/${name}/_home`, copy(name), 'HEAD'])).code).toBe(0)
 

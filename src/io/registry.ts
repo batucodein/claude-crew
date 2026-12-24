@@ -19,7 +19,7 @@ export type RegistrySys = Pick<Sys, 'now' | 'read' | 'write' | 'list' | 'real' |
 /** The engine's store of this plugin id: where an older Crew kept the rows. */
 export type OldStore = { get: (key: string) => Promise<unknown>; set: (key: string, value: unknown) => Promise<void>; keys: () => Promise<string[]> }
 
-export type Registry = Pick<Sys, 'storeGet' | 'storeSet' | 'storeEnsure' | 'storeKeys'>
+export type Registry = Pick<Sys, 'storeGet' | 'storeSet' | 'storeEnsure' | 'storeKeys' | 'storeDrop'>
 
 /** How much of a key stands in its file's name, for a person who looks into the folder. */
 const SLUG_CHARS = 40
@@ -79,6 +79,11 @@ export function registryOf(sys: RegistrySys, old: OldStore): Registry {
         return true
       },
       storeKeys: async (prefix = '') => (await old.keys()).filter(key => key.startsWith(prefix)),
+      storeDrop: async key => {
+        await old.set(key, null)
+
+        return true
+      },
     }
   }
 
@@ -155,6 +160,18 @@ export function registryOf(sys: RegistrySys, old: OldStore): Registry {
     return done
   }
 
+  /** Takes a row's file away. Windows refuses that while another process has the file open: tried as often as a rename. */
+  async function drop(folder: string, key: string): Promise<boolean> {
+    const path = join(folder, rowFile(key))
+
+    for (let tries = 1; ; tries++) {
+      if ((await sys.remove(path)) || (await sys.real(path)) === undefined) return true
+      if (tries >= RENAMES) return false
+
+      await sys.sleep(RENAME_WAIT_MS)
+    }
+  }
+
   /** Nobody waits for it, and what cannot be removed stays for the next time. */
   async function tidy(folder: string, entries: DirEntry[]): Promise<void> {
     const temps = entries.filter(entry => entry.kind === 'file' && entry.name.endsWith(TEMP))
@@ -184,6 +201,22 @@ export function registryOf(sys: RegistrySys, old: OldStore): Registry {
       await set(dir, key, value)
 
       return true
+    },
+
+    // Without its file a row that an older Crew left in the engine's store would be there again: such a one gets a file
+    // that says it is gone. Behind the sets that are on their way, as a set would be.
+    storeDrop: async key => {
+      const before = await old.get(key).catch(() => null)
+
+      if (before !== undefined && before !== null) {
+        await set(dir, key, undefined)
+
+        return true
+      }
+
+      await writing.get(key)
+
+      return drop(dir, key)
     },
 
     storeKeys: async (prefix = '') => {

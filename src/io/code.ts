@@ -199,6 +199,8 @@ export type Code = {
    * branch `work` stands on the new commit.
    */
   release: (candidate: Candidate, facts: { removed: number; wish?: string }) => Promise<{ commit: string; change: Change } | { refused: string }>
+  /** Whether a clone, or one that was moved aside beside it, holds work nobody released: files that are not committed, commits in no version. No file and no branch of the work is touched. Undefined when it cannot be read. Never rejects. */
+  unfinished: (folder: string) => Promise<boolean | undefined>
 }
 
 /**
@@ -1354,6 +1356,31 @@ export function codeOf(sys: Sys): Code | undefined {
     return out.code === 0 ? undefined : failure(out)
   }
 
+  async function unfinished(folder: string): Promise<boolean | undefined> {
+    for (const entry of await sys.list(dirname(folder))) if (entry.kind === 'dir' && entry.name.startsWith(`${basename(folder)}-broken-`) && (await sys.real(join(dirname(folder), entry.name, '.crew-taken'))) === undefined) return true
+
+    const place = placeOf(folder)
+
+    if ((await sys.real(folder)) === undefined) return false
+    if ((await gitFolder(place)) !== 'own') return undefined
+
+    await settle(place)
+    // What was released since the clone last asked is no unfinished work.
+    await fetchStore(place)
+
+    const out = await git(place, ['--no-optional-locks', 'status', '--porcelain', '--ignore-submodules=all', '-z'])
+    const head = await commitAt(place, 'HEAD')
+    // Every branch: a model may have made one of its own.
+    const tips = await refs(place, ['refs/heads/'])
+
+    if (out.code !== 0 || failed(tips)) return undefined
+    if (out.stdout !== '') return true
+
+    const open = await unreleased(place, [...new Set([...(head === undefined ? [] : [head]), ...tips.map(one => one.commit)])])
+
+    return failed(open) ? undefined : open.length > 0
+  }
+
   async function cloneOnce(folder: string, opts: { wish: string; types?: string }): Promise<{ left: string[] } | Failure> {
     if ((await branchFile(LIVE)) === undefined) return { error: NOT_READY }
 
@@ -1786,6 +1813,8 @@ export function codeOf(sys: Sys): Code | undefined {
     },
 
     clone: (folder, opts) => repeat(() => cloneOnce(folder, opts)),
+
+    unfinished: folder => unfinished(folder).catch(() => undefined),
 
     candidate: async (folder, note) => {
       const wrong = noteError(note)

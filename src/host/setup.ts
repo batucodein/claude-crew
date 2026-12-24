@@ -4,12 +4,13 @@
 import { newCrew, productNameError } from '../core/config'
 import { isLiveFolder } from '../core/live'
 import { expandHome, isAbs, isUnc, isUnder, join, key, norm, resolve } from '../core/paths'
+import { isCrewTrash } from '../core/remove'
 import { MANAGER } from '../core/types'
 import type { Sys } from '../core/types'
 import { terminalArgv } from '../core/window'
 import { resolveClaude } from '../io/claude'
 import { deliveredAt } from '../io/code'
-import { forgetSeat, loadCrew, lookupCrew, lookupSeat, registerCrew, registeredCrews, registerSeat, saveCrew, storedCrews } from '../io/office'
+import { forgetSeat, loadCrew, lookupCrew, lookupSeat, registerCrew, registeredCrews, registerSeat, saveCrew, seatedOffices, storedCrews } from '../io/office'
 import { realOf } from '../io/real'
 import { platformOf, pluginFlag, syncLauncher } from '../io/window'
 
@@ -22,6 +23,20 @@ export function defaultOffice(sys: Sys, product: string): string | undefined {
 // the boss, in the words of the office's own actions: the command that asked shows a line instead of failing.
 function failed(error: unknown): { error: string } {
   return { error: `failed: ${error instanceof Error ? error.message : String(error)}` }
+}
+
+/** Where Crew keeps what all crews of this computer share: the registry, and the boss's changes to Crew. No office may hold it or lie in it. */
+export async function commonFolder(sys: Sys): Promise<string | undefined> {
+  return sys.home === undefined ? undefined : join((await realOf(sys, sys.home)) ?? sys.home, '.crew')
+}
+
+/** A deletion of the crew in this folder was cut off after its books had gone (PROTOCOL 20): what is left there belongs to it. */
+async function halfDeleted(sys: Sys, folder: string): Promise<boolean> {
+  return (await sys.list(folder)).some(entry => entry.kind === 'dir' && isCrewTrash(entry.name))
+}
+
+function beingDeleted(product: string): string {
+  return `${product} is not deleted whole yet · /crew delete ${product} goes on`
 }
 
 /** Whether `folder` is `root` or lies inside it: as both are written, or once the links on the way are followed. */
@@ -82,9 +97,15 @@ export async function initOffice(
     // One spelling per office, from its first moment: a folder typed through a link is where the link leads.
     folder = (await realOf(sys, folder)) ?? folder
 
+    // There an office's own state would lie among what all crews share, and go with it when the crew is deleted (PROTOCOL 20).
+    const common = await commonFolder(sys)
+
+    if (common !== undefined && (isUnder(folder, common) || isUnder(common, folder))) return { error: `${folder} holds what all your crews share (${common}); give another folder` }
+
     const there = await loadCrew(sys, folder)
 
     if (there.state !== 'none') return { error: `${folder} already holds a crew; use /crew open ${folder}` }
+    if (await halfDeleted(sys, folder)) return { error: beingDeleted(input.product) }
 
     const seated = input.cwd === undefined || (await standsIn(sys, folder, input.cwd))
 
@@ -136,7 +157,7 @@ export async function openOffice(sys: Sys, input: { target: string; sessionId: s
   try {
     const loaded = await loadCrew(sys, folder)
 
-    if (loaded.state === 'none') return { error: `no crew at ${folder}` }
+    if (loaded.state === 'none') return { error: (await halfDeleted(sys, folder)) ? beingDeleted(input.target) : `no crew at ${folder}` }
     if (loaded.state === 'broken') return { error: `${loaded.path} cannot be read` }
 
     if ((await sys.real(managerFolder(folder)))?.kind === 'dir' && !(await standsIn(sys, folder, input.cwd))) {
@@ -205,13 +226,28 @@ export async function officeLauncher(sys: Sys, input: { office: string; pluginRo
   }
 }
 
+/** Every office folder a row of the registry names, whether it is there or not. One folder may stand in it more than once. */
+async function officeRows(sys: Sys): Promise<string[]> {
+  return [...Object.values(await storedCrews(sys)), ...(await registeredCrews(sys)), ...(await seatedOffices(sys))]
+}
+
+/** The folders of crews that are not there any more, deleted by hand or on a disk that is not connected: the registry still names them. */
+export async function goneOffices(sys: Sys): Promise<string[]> {
+  const gone: string[] = []
+
+  for (const folder of await officeRows(sys)) if (!gone.some(one => key(one) === key(folder)) && (await sys.there(folder)) === false) gone.push(folder)
+
+  return gone
+}
+
 /**
  * The crews this machine knows (`/crew open` with no name): what the registry's row `crews` names, what the rows
- * `crew:<name>` name (an office registered before the row `crews` was kept) and the folders under the default place,
- * each once, by the name its own crew.json holds. A folder that holds no crew is left out.
+ * `crew:<name>` name (an office registered before the row `crews` was kept), what the rows of the seats name (a crew
+ * whose name another one bears since) and the folders under the default place, each once, by the name its own crew.json
+ * holds. A folder that holds no crew is left out.
  */
 export async function knownCrews(sys: Sys): Promise<{ name: string; office: string }[]> {
-  const folders = [...Object.values(await storedCrews(sys)), ...(await registeredCrews(sys))]
+  const folders = await officeRows(sys)
   const place = sys.home === undefined ? undefined : join(sys.home, 'crew')
 
   if (place !== undefined) for (const entry of await sys.list(place)) if (entry.kind === 'dir') folders.push(join(place, entry.name))

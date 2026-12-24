@@ -11,7 +11,7 @@ import { fakeGit } from './helpers/fakegit'
 import type { FakeGit } from './helpers/fakegit'
 import { fakeSys } from './helpers/fakesys'
 import type { FakeSys } from './helpers/fakesys'
-import { HOME, MINUTE, OFFICE, PLUGIN_ROOT, latch, simOf } from './helpers/sim'
+import { fire, HOME, latch, MINUTE, OFFICE, PLUGIN_ROOT, simOf } from './helpers/sim'
 import type { MemberRun, Sim } from './helpers/sim'
 
 // Members that work in copies of the boss's repos (design E24 to E27), seen from end to end: the real office and the
@@ -660,32 +660,42 @@ describe('one copy is made for one name at a time', () => {
   })
 })
 
-describe('a fire removes nothing from disk and says so (design E24)', () => {
-  test('"<name> was let go · its copy stays: git -C <source> worktree remove <path>"', async () => {
+describe('a fire takes the member’s copy with it (PROTOCOL 20; what else goes: tests/office-remove.test.ts)', () => {
+  test('its folder, what the boss’s repository lists of it and the branch that held nothing of its own; the boss’s own folder is as it was', async () => {
     const sim = await simOf()
+    const repo = sim.git.repo('/code/orders')
+    const his = below(sim, '/code/orders')
 
     sim.script('orders', onboards)
     await hire(sim, '/code/orders')
     await sim.settle()
+    expect([[...repo.trees.keys()], [...repo.branches]]).toEqual([['/code/orders', tree('orders')], ['main', 'crew/orders/_home']])
 
-    const files = below(sim, tree('orders'))
-
-    expect(await sim.office.fire('orders')).toBe(`orders was let go · its copy stays: git -C /code/orders worktree remove ${tree('orders')}`)
-    expect(below(sim, tree('orders'))).toEqual(files)
-    expect(sim.git.asked.filter(words => words.startsWith('worktree remove') || words.startsWith('branch -D'))).toEqual([])
+    expect(await fire(sim.office, 'orders')).toBe('orders was let go · its files are deleted')
+    expect(below(sim, dir('orders'))).toEqual([])
+    expect([[...repo.trees.keys()], [...repo.branches]]).toEqual([['/code/orders'], ['main']])
+    expect(below(sim, '/code/orders')).toEqual(his)
     expect(sim.crew().members).toEqual([])
+    // Git deletes no folder: the copy is off its place before git is asked to forget it. What was moved goes first, then its note.
+    expect(sim.git.ran.filter(argv => argv.includes('remove') || argv[0] === 'mv' || argv[0] === 'rm').map(argv => argv.slice(0, 1).concat(argv.includes('remove') ? ['remove'] : []))).toEqual([['mv'], ['git', 'remove'], ['rm'], ['rm']])
   })
 
-  test('a folder with a space in its name is quoted; a member that works in place, or at a desk, has no copy to speak of', async () => {
+  test('a repository in a folder with a space in its name; a member that works in place, or at a desk, has no copy', async () => {
     const sim = await simOf({ members: ['payments'] })
 
     sim.sys.files.set('/code/my shop/go.mod', 'module shop\n')
-    sim.git.repo('/code/my shop')
+
+    const repo = sim.git.repo('/code/my shop')
+
     expect(await hire(sim, '/code/my shop')).toBe('hired my-shop · sonnet·medium')
-    expect(await sim.office.fire('my-shop')).toBe(`my-shop was let go · its copy stays: git -C "/code/my shop" worktree remove ${tree('my-shop')}`)
-    expect(await sim.office.fire('payments')).toBe('payments was let go')
+    // It is still being onboarded: its run is ended first.
+    expect(await fire(sim.office, 'my-shop')).toBe('my-shop was let go · its files are deleted')
+    expect([...repo.trees.keys()]).toEqual(['/code/my shop'])
+    expect(await fire(sim.office, 'payments')).toBe('payments was let go · its files are deleted · its conversation stays with yours of /code/payments')
+    expect(below(sim, '/code/payments')).toEqual(['go.mod'])
     await sim.office.hire({ custom: true, name: 'backlog', job: 'Keep the backlog.', cwd: HOME })
-    expect(await sim.office.fire('backlog')).toBe('backlog was let go')
+    expect(await fire(sim.office, 'backlog')).toBe('backlog was let go · its files are deleted')
+    expect([below(sim, `${OFFICE}/members`), below(sim, `${OFFICE}/desks`)]).toEqual([[], []])
     await sim.settle()
   })
 })
@@ -987,7 +997,7 @@ describe('the check of the copies at an office’s start, and /crew run making a
 
     drop(sim, tree('orders'))
     await sim.restart('next-session')
-    expect(await sim.office.fire('orders')).toContain('orders was let go')
+    expect(await fire(sim.office, 'orders')).toContain('orders was let go')
     look.go()
     await sim.settle()
     expect(sim.host().seats.orders?.hold).toBeUndefined()
@@ -1748,7 +1758,7 @@ describe('on a Windows-shaped machine: paths and command lines as text (design E
     const git = fakeGit(sys)
 
     git.repo('C:/code/shop', { untracked: ['services/catalog/.env'] })
-    sys.onExec(argv => git.exec(argv) ?? (argv.includes('--version') ? { code: 0, stdout: '2.1.321 (Claude Code)\n', stderr: '' } : { code: 0, stdout: '[]', stderr: '' }))
+    sys.onExec((argv, opts) => git.exec(argv, opts) ?? (argv.includes('--version') ? { code: 0, stdout: '2.1.321 (Claude Code)\n', stderr: '' } : { code: 0, stdout: '[]', stderr: '' }))
     // A member's run stays at work until the office ends it.
     sys.onSpawn(async (_req, child) => {
       await child.stopped
@@ -1773,7 +1783,7 @@ describe('on a Windows-shaped machine: paths and command lines as text (design E
     return { sys, git, office }
   }
 
-  test('a hire, what the guards are told, a bring with robocopy, and the line a fire answers', async () => {
+  test('a hire, what the guards are told, a bring with robocopy, and a fire', async () => {
     const { sys, git, office } = await winOffice()
 
     expect(await office.hire({ path: 'services\\catalog', cwd: 'C:\\code\\shop' })).toBe('hired catalog · sonnet·medium · not in its copy: .env')
@@ -1829,7 +1839,10 @@ describe('on a Windows-shaped machine: paths and command lines as text (design E
 
     expect(await copyListed(sys, Array.isArray(after) ? after : [], WIN_COPY)).toBe(true)
 
-    expect(await office.fire('catalog')).toBe(`catalog was let go · its copy stays: git -C C:/code/shop worktree remove "${WIN_COPY}"`)
+    // (This machine's `claude` knows no `purge`.)
+    expect(await fire(office, 'catalog')).toBe(`catalog was let go · its files are deleted · a conversation is still there. A newer Claude Code deletes it: claude purge "${WIN_OFFICE}\\members\\catalog"`)
+    expect([...sys.files.keys()].filter(path => /\\members\\catalog|\\gone\\/.test(path))).toEqual([])
+    expect(git.ran.filter(argv => argv[0] === 'cmd').map(argv => argv.slice(3).join(' ').replace(/trial-\w+/, 'trial'))).toEqual(['move members\\catalog .crew\\gone\\catalog-1\\members\\catalog', 'mklink /J link ..\\target', 'mklink /J link ..\\target', 'rmdir /s /q room', 'rmdir /s /q members', 'rmdir /s /q catalog-1'])
     office.stop()
   })
 })

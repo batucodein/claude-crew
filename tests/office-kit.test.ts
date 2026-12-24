@@ -7,7 +7,7 @@ import type { SeatStats } from '../src/core/types'
 import { loadHost, saveCrew } from '../src/io/office'
 import { appendRefused } from '../src/io/refused'
 import { writeBeat } from '../src/io/window'
-import { HOME, MINUTE, OFFICE, SECOND, latch, simOf } from './helpers/sim'
+import { fire, HOME, latch, MINUTE, OFFICE, SECOND, simOf } from './helpers/sim'
 import type { Sim } from './helpers/sim'
 import { SLOW } from './helpers/slow'
 import { wake } from './helpers/wake'
@@ -233,8 +233,13 @@ describe('what a member’s run is started with', () => {
       await wake(sim, 'orders', 'Look.')
       await sim.until(() => waits && sim.office.input().runtime.running.orders !== undefined, 'the start waits for git')
       past = true
-      expect(await (fired ? sim.office.fire('orders') : sim.office.deny(['orders', 'push', 'mcp:linear']))).toContain(fired ? 'let go' : 'may no longer')
+
+      const asked = fired ? await sim.office.fire('orders') : undefined
+      // A fire waits until that start is over, which finds that nothing is started for this member any more.
+      const answer = asked === undefined ? sim.office.deny(['orders', 'push', 'mcp:linear']) : 'said' in asked ? asked.said : asked.go()
+
       gate.open()
+      expect(await answer).toContain(fired ? 'let go' : 'may no longer')
       await sim.settle()
 
       const runs = sim.sys.spawned.filter(one => one.env.CREW_SEAT === 'orders')
@@ -553,7 +558,7 @@ describe('what was refused to a member', () => {
 
     await refuse(sim, 'pr', 'gh pr create')
     await sim.tick(5 * SECOND)
-    await sim.office.fire('orders')
+    await fire(sim.office, 'orders')
     await sim.settle()
     expect([...sim.sys.files.keys()].filter(path => /\/\.crew\/(kit|refused)\/orders/.test(path))).toEqual([])
     expect(seatOf(sim, 'orders')?.refused).toBeUndefined()

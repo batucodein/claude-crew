@@ -29,6 +29,11 @@ export function clearAsk(seat: string): Ask {
   return { question: `Clear ${seat}? It forgets its chat history. Its notes, its card and its open orders stay.`, yes: 'Clear', no: 'Cancel' }
 }
 
+/** Before an instruction or a hook of the boss's is dropped: which one, in its own words (`line`). */
+export function dropAsk(what: 'instruction' | 'hook', id: number, line: string): Ask {
+  return { question: `Drop ${what} ${id}? Are you sure?\n${line}`, yes: 'Drop', no: 'Cancel' }
+}
+
 /**
  * The question of the button `sync` as a seat's row carries it (`SeatRow.core.ask`): its text, and the labels of its
  * answers. `now` is null where no run of the seat can be started now; the text then ends with the reason.
@@ -111,14 +116,15 @@ export function unasked(reason: string, shown: string): string {
 /**
  * What came back from that question, as the model reads it: `run` for the label `Run` alone. `no`: the boss said no
  * (`Cancel`, the dialog closed) or the question was rejected for another reason; no further question of the tool is
- * put until his next prompt. A text he typed himself is his words, not a no.
+ * put until his next prompt. A text he typed himself is his words, not a no. `yes`: the label that runs it, where the
+ * command has a question of its own.
  */
-export function commandAnswer(answer: { picked: string } | { error: unknown }, shown: string): { run: true } | { run: false; text: string; no: boolean } {
+export function commandAnswer(answer: { picked: string } | { error: unknown }, shown: string, yes = COMMAND_RUN): { run: true } | { run: false; text: string; no: boolean } {
   if ('picked' in answer) {
-    if (answer.picked === COMMAND_RUN) return { run: true }
+    if (answer.picked === yes) return { run: true }
     if (answer.picked === 'Cancel') return { run: false, text: SAID_NO, no: true }
 
-    return { run: false, text: `NOT RUN: the boss answered: ${oneLine(answer.picked, 200)}. He did not choose Run: follow his words, and call again only if they ask for it.`, no: false }
+    return { run: false, text: `NOT RUN: the boss answered: ${oneLine(answer.picked, 200)}. He did not choose ${yes}: follow his words, and call again only if they ask for it.`, no: false }
   }
 
   if (dismissed(answer.error)) return { run: false, text: SAID_NO, no: true }

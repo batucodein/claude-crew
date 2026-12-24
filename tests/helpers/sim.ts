@@ -413,6 +413,13 @@ export function todo(name: string, body: () => Promise<() => void | Promise<void
   })
 }
 
+/** `/crew fire <name>` and a yes to its question: the answer of the work, or of the command where there was nothing to ask. */
+export async function fire(office: Pick<Office, 'fire'>, name: string): Promise<string> {
+  const asked = await office.fire(name)
+
+  return 'said' in asked ? asked.said : asked.go()
+}
+
 /**
  * A crew on a fake machine with its office started. `members`: service members that were hired and onboarded before
  * (each has a conversation and `started`); none = an empty crew, for hiring. `policy` overrides the defaults.
@@ -467,6 +474,8 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
       return fake.write(path, text)
     }),
     list: counted(fake.list),
+    look: counted(fake.look),
+    there: counted(fake.there),
     remove: counted(fake.remove),
     rename: counted(fake.rename),
     real: counted(fake.real),
@@ -482,6 +491,7 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
     storeSet: counted(fake.storeSet),
     storeEnsure: counted(fake.storeEnsure),
     storeKeys: counted(fake.storeKeys),
+    storeDrop: counted(fake.storeDrop),
     classify: counted(fake.classify),
     log: fake.log,
     sleep: counted(sleep),
@@ -572,13 +582,16 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
   fake.onExec((argv, opts) => {
     // Crew's own code lies in repositories of its own: the store, the clone and the folder it was delivered from.
     const ofCrew = changing !== undefined && argv[0] === 'git' && [...argv, opts?.cwd ?? ''].some(word => /\/code\.git|\/crew-dev\/code/.test(word) || word.includes(PLUGIN_ROOT))
-    const played = sim.knobs.exec?.(argv, opts) ?? (ofCrew ? changing.git.exec(argv, opts) : git.exec(argv))
+    const played = sim.knobs.exec?.(argv, opts) ?? (ofCrew ? changing.git.exec(argv, opts) : git.exec(argv, opts))
 
     if (played !== undefined) return played
 
     if (argv.includes('--version')) return init.claude === undefined || argv[0] === init.claude ? { code: 0, stdout: '2.1.321 (Claude Code)\n', stderr: '' } : { code: 127, stdout: '', stderr: `${argv[0] ?? ''}: command not found` }
 
     if (argv.slice(1).join(' ') === 'plugin list --json') return { code: 0, stdout: '[]', stderr: '' }
+
+    // `claude project purge <folder>`: Claude Code holds no conversation of a folder, unless a test says otherwise.
+    if (argv.includes('purge')) return { code: 1, stdout: '', stderr: `No Claude Code project data found for ${argv[argv.indexOf('purge') + 1] ?? ''} under /.claude.\n` }
 
     if (argv.includes('agents')) {
       agentsAsked += 1

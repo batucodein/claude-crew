@@ -984,6 +984,58 @@ describe('the clone', () => {
     })
   }
 
+  test('what is unfinished in it, before somebody deletes it: a file, a commit, a branch that was put away; nothing once it is released', async () => {
+    const l = lab()
+
+    await prepared(l)
+    // None is there yet.
+    expect(await l.code.unfinished(CLONE)).toBe(false)
+    await cloned(l, 'W-1')
+    expect(await l.code.unfinished(CLONE)).toBe(false)
+
+    put(l.sys, CLONE, { 'src/n.ts': 'n\n' })
+    expect(await l.code.unfinished(CLONE)).toBe(true)
+    await released(l, 'one', {})
+    expect(await l.code.unfinished(CLONE)).toBe(false)
+
+    // Committed and never released.
+    put(l.sys, CLONE, { 'src/m.ts': 'm\n' })
+    await ready(l, 'two')
+    expect(await l.code.unfinished(CLONE)).toBe(true)
+    await cloned(l, 'W-2')
+    expect(l.sys.files.has(`${CLONE}/src/m.ts`)).toBe(false)
+    expect(await l.code.unfinished(CLONE)).toBe(true)
+  })
+
+  test('a commit on a branch the model made itself is unfinished work too', async () => {
+    const l = lab()
+
+    await prepared(l)
+    await cloned(l, 'W-1')
+    put(l.sys, CLONE, { 'src/n.ts': 'n\n' })
+    await ready(l, 'one')
+
+    const dir = `${CLONE}/.git`
+    const mine = l.git.ref(dir, 'refs/heads/work') ?? ''
+
+    l.sys.files.set(`${dir}/refs/heads/idea`, `${mine}\n`)
+    l.sys.files.set(`${dir}/refs/heads/work`, `${(await l.code.live()) ?? ''}\n`)
+    l.sys.files.delete(`${CLONE}/src/n.ts`)
+    expect(await l.code.unfinished(CLONE)).toBe(true)
+  })
+
+  test('one that cannot be read, or whose git gives no answer, is not called finished', async () => {
+    const l = lab()
+
+    await prepared(l)
+    await cloned(l, 'W-1')
+    l.sys.onExec((argv, opts) => (argv.includes('status') ? { code: -1, stdout: '', stderr: 'still running', failed: 'time' } : (l.git.exec(argv, opts) ?? { code: 0, stdout: '', stderr: '' })))
+    expect(await l.code.unfinished(CLONE)).toBe(undefined)
+    // One that was moved aside, and whose work nobody took over yet.
+    put(l.sys, `${CLONE}-broken-1`, { 'src/precious.ts': 'p\n' })
+    expect(await l.code.unfinished(CLONE)).toBe(true)
+  })
+
   test('one that git cannot read is moved aside, never deleted, and its work is taken over', async () => {
     const l = lab()
 

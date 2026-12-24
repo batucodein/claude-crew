@@ -541,6 +541,19 @@ describe('the crews this machine knows: offices made before the row `crews`', ()
     ])
   })
 
+  test('two crews of one name, both outside the default place: the rows by name know the last one, its seat names the other', async () => {
+    const sys = machine()
+
+    await made(sys, { product: 'shop', office: '/srv/first/shop' })
+    await made(sys, { product: 'shop', office: '/srv/second/shop' })
+    sys.store.set('seat:cccccccc-0000-4000-8000-000000000000', { office: '/srv/first/shop', seat: 'manager' })
+    expect([sys.store.get('crew:shop'), sys.store.get('crews')]).toEqual([{ office: '/srv/second/shop' }, { shop: '/srv/second/shop' }])
+    expect(await knownCrews(sys)).toEqual([
+      { name: 'shop', office: '/srv/second/shop' },
+      { name: 'shop', office: '/srv/first/shop' },
+    ])
+  })
+
   test('a store whose keys cannot be listed: the row and the default place are listed all the same', async () => {
     const sys = machine()
 

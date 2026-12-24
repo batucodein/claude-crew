@@ -448,7 +448,16 @@ export function fakeStore(sys: FakeSys): FakeStore {
       )
     }
 
-    if (verb === 'status') return readFile(join(dir, 'index'))?.startsWith('broken') === true ? no(128, 'fatal: index file corrupt') : OK
+    if (verb === 'status') {
+      if (readFile(join(dir, 'index'))?.startsWith('broken') === true) return no(128, 'fatal: index file corrupt')
+      if (!has('-z')) return OK
+
+      // With `-z` what differs is asked for: the files against the last commit, new ones with `??`.
+      const [is, was] = [disk(work), filesOf(treeOf(dir, 'HEAD')) ?? new Map<string, string>()]
+      const entries = [...new Set([...was.keys(), ...is.keys()])].sort().flatMap(path => (was.get(path) === is.get(path) ? [] : [`${!was.has(path) ? '??' : !is.has(path) ? ' D' : ' M'} ${path}\0`]))
+
+      return say(entries.join(''))
+    }
     if (verb === 'diff') return treeId(index) === treeOf(dir, 'HEAD') ? OK : no(1)
 
     if (verb === 'fetch') {

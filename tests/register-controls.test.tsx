@@ -94,7 +94,7 @@ const spendLines = (m: Machine): string[] =>
     .map(line => JSON.parse(line) as { seat: string; kind: string; usd: number })
     .map(line => `${line.seat} ${line.kind} ${Math.round(line.usd * 100)}`)
 
-describe('/crew compact <name> and /crew clear <name>: typing the name is the confirmation', () => {
+describe('/crew compact <name> and /crew clear <name>: what only shortens a conversation asks nothing, what deletes one asks first', () => {
   session('a member is compacted by the office, in a run of its own; the answer is a transcript line and nothing is asked', async ($, on) => {
     const m = await managed(on)
 
@@ -110,12 +110,23 @@ describe('/crew compact <name> and /crew clear <name>: typing the name is the co
     expect(m.compaction.asked).toBe(0)
   })
 
-  session('a member is cleared: it goes on under a new session id', async ($, on) => {
+  session('a member is cleared after a yes: it goes on under a new session id', async ($, on) => {
     const m = await managed(on)
 
     await boot($, m)
+    // Whom there is none of is said at once.
     expect(await crew($, 'clear billing')).toBe('no member billing')
+    expect(m.dialogs).toEqual([])
+
+    for (const no of ['Cancel', undefined]) {
+      m.pick = () => no
+      expect(await crew($, 'clear payments')).toBe('payments: not cleared')
+    }
+
+    expect((await roster(m)).members.map(one => one.sessionId).slice(0, 2)).toEqual([SID_ORDERS, SID_PAYMENTS])
+    m.pick = () => 'Clear'
     expect(await crew($, 'clear payments')).toBe('payments: cleared')
+    expect(m.dialogs).toEqual(Array.from({ length: 3 }, () => ({ question: 'Clear payments? It forgets its chat history. Its notes, its card and its open orders stay.', labels: ['Cancel', 'Clear'] })))
 
     const after = (await roster(m)).members.map(one => one.sessionId)
 

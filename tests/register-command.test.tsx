@@ -394,7 +394,7 @@ describe('what he answers', () => {
 })
 
 describe('the turn that asked', () => {
-  session('it ended while the question was open: `Run` runs nothing', async ($, on) => {
+  session('it ended while the question was open: `Fire` runs nothing', async ($, on) => {
     const m = await managed(on)
     const dialog = held(m)
 
@@ -405,7 +405,7 @@ describe('the turn that asked', () => {
 
     await until(m, 'the question is open', () => dialog.open() === 1)
     await turnEnd($, 't1')
-    dialog.answer('Run')
+    dialog.answer('Fire')
     expect(await said).toBe(ASK_ENDED)
     expect((await roster(m)).members.map(one => one.name)).toEqual(['orders', 'payments', 'crew-dev'])
     expect(ran(m)).toEqual([])
@@ -423,7 +423,7 @@ describe('the turn that asked', () => {
     await until(m, 'the question is open', () => dialog.open() === 1)
     await turnEnd($, 't1')
     await his($, 'and payments too', 't2')
-    dialog.answer('Run')
+    dialog.answer('Fire')
     expect(await said).toBe(ASK_ENDED)
     expect((await roster(m)).members.map(one => one.name)).toEqual(['orders', 'payments', 'crew-dev'])
   })
@@ -517,9 +517,10 @@ describe('when the tool is closed', () => {
 
     await typed($, 'yes, fire it')
     await folded($, 'yes, fire it')
-    m.pick = () => 'Run'
-    expect(await command($, 'fire orders')).toStartWith('orders was let go')
-    expect(m.dialogs).toHaveLength(2)
+    m.pick = () => 'Fire'
+    expect(await command($, 'fire orders')).toBe(`orders was let go · its files are deleted · its conversation stays with yours of ${CODE}/orders`)
+    // The question is the one he gets when he types it, not `Run /crew fire orders?`.
+    expect(m.dialogs).toEqual(Array.from({ length: 2 }, () => ({ question: 'Fire orders and delete its files. Are you sure?\nThis deletes its folder and its card. Its conversation stays: it lies with yours of /home/b/code/orders.\nYour own folder is not touched.', labels: ['Cancel', 'Fire'] })))
   })
 
   session('in a turn that a prompt of another origin started: a task’s notification, a schedule, another session, another plugin', async ($, on) => {
@@ -692,7 +693,7 @@ describe('the typed `/crew`', () => {
     expect(await crew($, 'pause orders')).toBe('orders: paused')
     expect(await crew($, 'resume orders')).toBe('orders: resumed')
     expect(await crew($, 'limit orders 5')).toStartWith('orders')
-    expect(await crew($, 'frobnicate')).toStartWith('init <product> [folder] · open <product|folder> · hire')
+    expect(await crew($, 'frobnicate')).toStartWith('init <product> [folder] · open <product|folder> · delete <product|folder> · hire')
     expect(await crew($, 'status')).toContain('orders')
     expect(await crew($, 'budget W-1 x')).toBe('usage: /crew budget <work|today> +<n>')
     expect(await crew($, '')).toBe('')

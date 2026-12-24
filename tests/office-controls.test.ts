@@ -355,7 +355,7 @@ describe('clear (E12): Office.clear', () => {
     expect(now).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-/)
     expect(sim.member('orders')).toMatchObject({ started: false, paused: true })
     expect(sim.sys.store.get(`seat:${now}`)).toEqual({ office: OFFICE, seat: 'orders' })
-    expect(sim.sys.store.get(`seat:${old}`)).toBeNull()
+    expect(sim.sys.store.has(`seat:${old}`)).toBe(false)
     expect(sim.sys.files.get(SCRIPT)).toContain(now)
     expect(sim.sys.files.get(SCRIPT)).not.toContain(old)
     expect(sim.host().seats.orders).toMatchObject({ runs: 2, contextTokens: 0, baseline: 0, directorySeen: 0, sessionUsd: 0, fresh: false, cleared: true, attempts: 0 })
@@ -480,7 +480,7 @@ describe('a `/clear` typed in a member’s own window is followed (E20)', () => 
     expect(sim.member('orders')).toMatchObject({ sessionId: TYPED, started: false })
     expect(said(sim, 'orders: cleared in its window')).toEqual([true, true])
     expect(sim.sys.store.get(`seat:${TYPED}`)).toEqual({ office: OFFICE, seat: 'orders' })
-    expect(sim.sys.store.get(`seat:${old}`)).toBeNull()
+    expect(sim.sys.store.has(`seat:${old}`)).toBe(false)
     expect(sim.sys.files.get(SCRIPT)).toContain(TYPED)
     expect(sim.host().seats.orders).toMatchObject({ contextTokens: 0, baseline: 0, cleared: true })
     // What that conversation has cost so far is not known: its first total is the one the books go on from.
@@ -677,7 +677,7 @@ describe('found by the review of M3', () => {
     expect(sim.member('orders')).toMatchObject({ sessionId: TYPED, started: true })
     expect(said(sim, 'orders: cleared in its window')).toEqual([true, true])
     expect(sim.sys.store.get(`seat:${TYPED}`)).toEqual({ office: OFFICE, seat: 'orders' })
-    expect(sim.sys.store.get(`seat:${old}`)).toBeNull()
+    expect(sim.sys.store.has(`seat:${old}`)).toBe(false)
     expect(sim.sys.files.get(SCRIPT)).toContain(TYPED)
     // The new conversation's figures: its size, its total, and its next run is headed with the open orders.
     expect(sim.host().seats.orders).toMatchObject({ contextTokens: 12_000, sessionUsd: 0.1, cleared: true })

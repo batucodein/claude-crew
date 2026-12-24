@@ -141,8 +141,11 @@ builder would not guess:
   (PROTOCOL 2; `src/io/registry.ts`). The names are from when the rows lay in the engine's store. `storeGet` answers
   undefined for no row and rejects for one that cannot be read. `storeEnsure` writes the row unless the registry's own
   file holds exactly this value, and answers whether it wrote: `storeGet` cannot tell that, since it answers with an
-  older Crew's row too. `storeKeys`: every key, or those that start with `prefix` (asked only by `/crew open` with no
-  name).
+  older Crew's row too. `storeKeys`: every key, or those that start with `prefix` (asked by `/crew open` with no
+  name, and where a member or a crew goes). `Sys.storeDrop(key)` takes a row away, its file too; false when the file is
+  still there.
+- `Sys.look(path)` and `Sys.there(path)` — what a folder holds, and whether something lies at a path, for whoever deletes:
+  undefined where the machine refuses to say. `list` and `real` answer a refusal like a path that is not there.
 - `Sys.remove(path)` — takes away one file or one empty folder; false when nothing was removed, never a rejection.
   `Sys.rename(from, to)` — one regular file in one step, over one that is there; rejects when it cannot.
 - `Sys.exec(argv, opts?: ExecOpts): Promise<ExecEnd>` — the machine interface's call that runs a command to its end,
@@ -1230,6 +1233,8 @@ export function tokensOf(text: string): number
 export function whomOf(word: string): Whom | undefined
 /** Whether something that is for `whom` (an instruction, a hook) is for a seat (`manager`, or a member's name): `all`, the seat itself, or a list that holds it. Never for a session without a seat (`''`). */
 export function isFor(whom: Whom, seat: string): boolean
+/** The harness once a seat is gone for good: what was for it alone goes, and its name goes out of what is for others too. `instructions` and `hooks`: how many went. Hooks that cannot be read stay as they are. */
+export function withoutSeat(harness: Harness, seat: string): { harness: Harness; instructions: number; hooks: number; changed: boolean }
 /** The seats an instruction names that are not on the team; `seats` is every seat's name, the manager's too. */
 export function noSuchSeats(whom: Whom, seats: readonly string[]): string[]
 /** Whom, as a line says it: `all`, `manager`, `orders, payments`. With `seats` a name that is none of them reads `ghost (no such seat)`. */
@@ -1458,6 +1463,8 @@ export function parseUntracked(stdout: string): string[]
 export function changedCount(stdout: string): number
 /** What `git status --porcelain -z --branch` says of a working tree, for a seat's record: the branch it stands on (`''` on a commit that is no branch's; in a repository without a commit the branch that is to be), how many entries are listed, what git does not track too (a file a run made is a change), and the first three of their names: below the top of the working tree, with `/`, a folder ending in `/`. The second name of a rename or a copy is no entry of its own. A name is kept as one line whatever it holds (with `-z` git writes it as it is on disk: a line break, an escape sequence), at most 120 chars, of a longer one the end; a name with nothing to show is counted and not named. The first entry is the branch line (`## main`, `## main...origin/main [ahead 1]`, `## HEAD (no branch)`, `## No commits yet on main`). */
 export function parseStatus(stdout: string): { branch: string; files: number; names: string[] }
+/** What `git status --porcelain -z --ignored` lists, by name: what is not committed, new files too, and what git is told to ignore. A folder ends in `/`. */
+export function parseUnsaved(stdout: string): { changed: string[]; ignored: string[] }
 /** One working tree as `git worktree list --porcelain` names it: its folder, its branch (`refs/heads/…`; `''` on none), whether git no longer finds the folder, and the reason it is locked for (`''` = locked without one; undefined = not locked). */
 export type Tree = { path: string; branch: string; gone: boolean; lock?: string }
 export function parseTrees(stdout: string): Tree[]   // with `-z` or without
@@ -1467,6 +1474,8 @@ export function standing(trees: Tree[]): string[]
 export function parseBranches(stdout: string): string[]
 /** The untracked names in the order they are shown: files before folders, config-like files (`.env*`, `*.local*`, `*.properties`, `*.json`) first. */
 export function sortUntracked(names: string[]): string[]
+/** A name as one line shows it: white space and control characters as one blank, of a longer one the last 120 characters. */
+export function shownName(name: string): string
 /** What ends the answer of a hire: ` · not in its copy: .env, .env.test (+3: /crew bring catalog)` (six names at most), ` · 2 changed files`, ` · submodules are not checked out`, ` · branches from before: crew/orders/W-1` (six at most, then `(+n)`); `''` when the copy lacks nothing. */
 export function lacksText(name: string, lacks: { untracked: string[]; changed: number; submodules: boolean; branches?: string[] }): string
 /** The commands that copy one file byte for byte, making the folder it goes into; each program reads its own arguments (no shell). Windows: `robocopy <from folder> <to folder> <file> /R:1 /W:1 /NJH /NJS /NP`, both folders written with `\`. Elsewhere `mkdir -p` and `cp -p`. */
@@ -1876,6 +1885,8 @@ export function askLabels(ask: Ask): string[]
 export function compactAsk(seat: string): Ask
 /** `Clear <seat>? It forgets its chat history. Its notes, its card and its open orders stay.` · `Clear` · `Cancel` */
 export function clearAsk(seat: string): Ask
+/** `Drop instruction 3? Are you sure?` and the instruction or the hook itself in the line under it · `Drop` · `Cancel` */
+export function dropAsk(what: 'instruction' | 'hook', id: number, line: string): Ask
 /** The question of the button `sync` as a seat's row carries it (`SeatRow.core.ask`, written by `coreRow` of `src/core/coresync.ts`): the question, and the text of each answer. `now` is null where no run of the member can start now; the question then ends with the reason. */
 export type SyncAsk = { question: string; now: string | null; later: string; no: string }
 /** The answers in the order they are offered: `no` (a bare Enter picks the first), `now` (left out when null), `later`. Two or three labels. */
@@ -1895,12 +1906,77 @@ export const ASK_ENDED: string
 export const NO_TERMINAL: string
 /** `NOT RUN: the boss could not be asked (<reason>). Tell him the line to type: /crew <shown>` */
 export function unasked(reason: string, shown: string): string
-/** What came back from that question, as the model reads it: `Run` runs; `Cancel` and a rejection that `dismissed` reads are `SAID_NO`; a text of his own is `NOT RUN: the boss answered: <text on one line, at most 200 chars>. He did not choose Run: follow his words, and call again only if they ask for it.`; any other rejection is `unasked(askFailure(error), shown)`. `no`: `Cancel` and every rejection, not a text of his. */
-export function commandAnswer(answer: { picked: string } | { error: unknown }, shown: string): { run: true } | { run: false; text: string; no: boolean }
+/** What came back from that question, as the model reads it: `Run` runs; `Cancel` and a rejection that `dismissed` reads are `SAID_NO`; a text of his own is `NOT RUN: the boss answered: <text on one line, at most 200 chars>. He did not choose Run: follow his words, and call again only if they ask for it.`; any other rejection is `unasked(askFailure(error), shown)`. `no`: `Cancel` and every rejection, not a text of his. `yes`: the label that runs it where the command has a question of its own (`Fire`). */
+export function commandAnswer(answer: { picked: string } | { error: unknown }, shown: string, yes?: string): { run: true } | { run: false; text: string; no: boolean }
 /** The ask rejected because the boss closed its dialog (the rejection's text holds `dismissed` or `rejected`, in whatever case; Esc gives the second): a cancel, with nothing to tell him. The pane's questions and the tool `command` read it alike. */
 export function dismissed(error: unknown): boolean
 /** Why an ask that rejected for any other reason could not be answered, on one line of at most 120 chars, without the engine's own lead-in. */
 export function askFailure(error: unknown): string
+```
+
+### `src/core/remove.ts` (PROTOCOL 20) — what goes with a member and with a crew, as text and decisions
+
+```ts
+/** `.crew/gone`: where the folders of members that were let go wait to be deleted, each as `<name>-<n>/`. `note.json` beside it says whose it was. */
+export const GONE: string
+export const NOTE: string
+/** `.crew-gone-<n>`, directly in the office folder: a crew that is being deleted. */
+export function crewTrash(n: number): string
+export function isCrewTrash(name: string): boolean
+/** The folders of an office that are looked into to tell Crew's files from others: `''`, `members`, `desks`, `cards`, `work`, `manager`, `manager/.claude`. */
+export const LOOKED_INTO: readonly string[]
+/** `parts`: what is moved away, below the office with `/`: `crew.bak.json` and `crew.json` first, a folder whole where nothing in it is somebody else's. `others`: what is not Crew's and stays; a folder ends in `/`. `links`: places of Crew's that are links. */
+export type Sorted = { parts: string[]; others: string[]; links: string[] }
+/** `names`: every member, present and former. `lists`: what lies in each folder of `LOOKED_INTO` that is there. */
+export function sortOffice(product: string, names: readonly string[], lists: Readonly<Record<string, readonly DirEntry[]>>): Sorted
+/** What a system drops into any folder somebody looks into (`.DS_Store`, `Thumbs.db`, `desktop.ini`): nobody's. */
+export function isDropped(entry: DirEntry): boolean
+export type Kept = { branch: string; commits?: number }
+/** `where` of commits in a member's folder that is a clone of its own, no working tree of the boss's repository. */
+export const OWN_CLONE = '.'
+/**
+ * What goes with a member and would be missed: `changed` and `ignored` by name; `loose` commits (`where`: a submodule's name, `''` for
+ * the copy, `OWN_CLONE`); `files` in its folder that are neither Crew's nor git's; `unknown`: something could not be asked; the
+ * branches that stay (`kept`, or all of them: `shared`) and those that go although nothing is lost (`goes`); how many instructions
+ * and hooks are for it alone; `unreleased` work of `crew-dev`; `away`: the boss's own folder it works in (an office from before
+ * copies), where its conversation stays.
+ */
+export type Loss = { name: string; source?: string; changed: string[]; ignored: string[]; loose: { where: string; commits: number }[]; files: string[]; unknown: boolean; kept: Kept[]; goes: string[]; shared: boolean; instructions: number; hooks: number; unreleased?: true; away?: string }
+export function noLoss(name: string): Loss
+/** What a second look names that the first one did not. Less than before is no news. */
+export function lostMore(before: Loss, now: Loss): boolean
+/** The questions. Every name in them that somebody else gave is made one line first (`shownName`, `safeLine`). `working`: a run of it is under way. `former`: it is off the team already; the label is `Delete` then, else `FIRE`. */
+export const FIRE = 'Fire'
+export function fireAsk(loss: Loss, opts?: { working?: boolean; former?: boolean }): Ask
+export function deleteAsk(input: { product: string; office: string; team: readonly string[]; losses: readonly Loss[]; parts: readonly string[]; others: readonly string[] }): Ask
+export function halfAsk(product: string, office: string): Ask      // before a deletion goes on that nobody began on this computer
+export function goneAsk(product: string, office: string): Ask      // about a crew whose folder is not there any more
+/** Why a conversation is still there: no `claude` that knows the command, a plan that names other things too, an error. */
+export type Unpurged = 'unknown' | 'mixed' | 'failed'
+/**
+ * How a deletion ended: branches that stayed; paths that are still there (`left`), and those that were not tried since this computer
+ * did not show how it treats links (`unsafe`); folders whose conversations are still there; the boss's own folders in which a member
+ * worked (`away`); repositories whose git could not be asked; `blind`: nobody knows any more which repositories they were; `empty`:
+ * the office folder, empty and in use; `late`: what some program wrote there again meanwhile.
+ */
+export type Ended = { kept: { source: string; branches: string[] }[]; left: string[]; unsafe: string[]; talks: { folder: string; gone: boolean; why: Unpurged }[]; away: string[]; unasked: string[]; blind?: true; empty?: string; late: string[] }
+export function noEnd(): Ended
+export function endText(end: Ended, again: string): string        // the rest of an answer; `again`: the command that tries once more
+export function firedText(name: string, end: Ended): string
+export function deletedText(product: string, end: Ended, others: readonly string[], office: string): string
+export function inUse(who: string, windows: boolean, part: string): string      // why `part` could not be moved, and what to do
+export function pasteLine(target: string, plugin: string | undefined): string   // `claude "/crew delete shop"`; `target`: the name, or the folder where the name leads to another crew too
+/** Whether everything a dry run of `claude project purge` names belongs to `folder`. `claude`: Claude Code's own folder in every spelling it may print. `beside`: the folders beside this one (`orders-2` begins like `orders` once `/` is written as `-`). Below `projects/` only a name that begins with this folder's counts, elsewhere only one that begins with a conversation's id. An item of a kind that is not known, or none at all: false. */
+export function planFits(text: string, folder: string, claude: readonly string[], beside?: readonly string[]): boolean
+```
+
+### `src/core/loop.ts` (PROTOCOL 20 Esc and long work) — work that Esc does not end
+
+```ts
+/** Runs work in a loop of the session's own and answers what it answers, one after the other. Esc in the prompt ends every call to the engine a typed command or a tool call began, whoever makes it for them; work in a loop that began with the session goes on. */
+export type OwnLoop = <T>(work: () => Promise<T>) => Promise<T>
+/** Starts such a loop. Called where a session begins, never in a command. */
+export function ownLoop(): OwnLoop
 ```
 
 ### `src/core/commands.ts` (PROTOCOL 10 Commands through the manager) — a `/crew` command read for the manager's tool
@@ -2192,12 +2268,12 @@ export function giveMemberEnv($: EngineInterface, kit: string, env: Readonly<Rec
 export type RegistrySys = Pick<Sys, 'now' | 'read' | 'write' | 'list' | 'real' | 'remove' | 'rename' | 'sleep' | 'log' | 'home'>
 /** The engine's store of this plugin id, where an older Crew kept the rows. */
 export type OldStore = { get: (key: string) => Promise<unknown>; set: (key: string, value: unknown) => Promise<void>; keys: () => Promise<string[]> }
-export type Registry = Pick<Sys, 'storeGet' | 'storeSet' | 'storeEnsure' | 'storeKeys'>
+export type Registry = Pick<Sys, 'storeGet' | 'storeSet' | 'storeEnsure' | 'storeKeys' | 'storeDrop'>
 /** The name of a key's file: at most 40 readable characters, `-`, `hash16(key)`, `.json`. */
 export function rowFile(key: string): string
 /** `<home>/.crew/registry`; undefined without a home folder that can hold it (none, not absolute, a network path). */
 export function registryDir(home: string | undefined): string | undefined
-/** The registry of this computer. Without a folder for it all four calls are the old store's. */
+/** The registry of this computer. Without a folder for it all five calls are the old store's. */
 export function registryOf(sys: RegistrySys, old: OldStore): Registry
 ```
 
@@ -2207,6 +2283,8 @@ export function registryOf(sys: RegistrySys, old: OldStore): Registry
 - `storeSet`: temporary file (`<row file>.<uuid>.tmp`), rename (5 tries, 30 ms apart), else a write in place. Sets of one
   key by one process are put in line. When the temporary file cannot be written the set rejects and the row is as it
   was. A set of undefined writes a file without `value`: the key reads as undefined, is not listed, and hides an old row.
+- `storeDrop`: the row's file goes, behind the sets of its key that are on their way (5 tries, 30 ms apart). Where the old
+  store holds a row of that key, a file without `value` is written instead.
 - `storeKeys(prefix)`: only files whose name can belong to such a key are read. A file that cannot be read, and an old
   store that cannot, are logged and passed. Removes temporary files older than a day; nobody waits for that.
 
@@ -2224,6 +2302,8 @@ export type FakeSys = Sys & {
   files: Map<string, string>
   /** Symbolic links: a path → where it leads. `real` and the file calls follow one wherever it sits in a path. */
   links: Map<string, string>
+  /** Paths the machine refuses to look at or into: `look` and `there` answer undefined for them, `list` nothing. */
+  refused: Set<string>
   /** The registry's rows by their keys, with no files behind them (what the files are held to is `tests/registry.test.ts`). */
   store: Map<string, unknown>
   clock: { now: number }
@@ -2267,10 +2347,12 @@ is recorded too: `<top>/.git` for a main working tree, also asked below its top,
 a linked one, exit 128 outside a repository, and the name of a linked tree's git folder as git hands it out, the
 last part of the tree's path with the first free number behind it where that is taken (`repo`, `repo1`, `repo2`),
 a freed name going to the next tree that is made; a drive path is answered with `/`, which is played, not recorded.
+`--git-common-dir` beside it is the repository's own `.git`. `fsmonitor--daemon stop` answers that none runs (exit 128).
 The fake writes no `HEAD` file by itself: a test that wants a branch read puts the file on the fake disk.
-For the office's fetch a `FakeRepo` has eight more fields, all empty unless a test fills them, so a repository a test
+For the office's fetch, and for a member that goes, a `FakeRepo` has nine more fields, all empty unless a test fills them, so a repository a test
 declares has no remote and its branches follow nothing: `remotes` (name → address), `upstreams` (branch → the remote's
-name, `.` for a local one, and the ref there), `config` (the settings of the repository's own config file, scope
+name, `.` for a local one, and the ref there), `symrefs` (a name that only stands for another ref → that ref; `for-each-ref` with
+`%(symref)` says so), `config` (the settings of the repository's own config file, scope
 `local`, by their key: section and name in lower case, a remote's name or a url between them as written), `scoped`
 (every other value git reads, each with its place: `system`, `global`, `worktree`, `command`, or one more `local`
 value; `value: null` is a key written with no value), `refs` (packed refs with their commits), `tips` (what each
@@ -2307,6 +2389,12 @@ tables of PROTOCOL 19 with what it needs, and `FREE`, lines that need nothing; `
 `needsOf` to them and `tests/guard-rights.test.ts` the guard)
 and `tests/helpers/wake.ts` (`wake({ sys, office }, seat, text?)`: an urgent notice of the office's own that starts a
 run of `seat`, opens no item and expects nothing back; what the tests wake a member with).
+
+### `tests/helpers/disk.ts` — the programs that move and delete folders, on that machine
+
+`diskOf(fake)` plays `mv`, `rm -rf` and `find … chmod`, and cmd's `move`, `rmdir` and `mklink /J`. `busy`: paths some program has
+open (a folder that holds one can neither be moved nor deleted). `closed`: folders nobody may write in. `follows`: `rmdir /s` empties
+what a link leads to, the worst of what is reported of Windows. `tests/helpers/fakegit.ts` has one as `disk`.
 
 ### `tests/helpers/sim.ts` — a whole crew in memory (for `tests/office-sim.test.ts`)
 
@@ -2452,7 +2540,13 @@ export function readAttachment(sys: Sys, office: string, rel: string, max: numbe
 /** Registry row `seat:<sessionId>`. `from`: the conversations a member's window held the seat under before a `/clear` typed there; left out of the row when there are none. `moved`: the id the conversation had before it was moved to this session. */
 export function registerSeat(sys: Sys, sessionId: string, office: string, seat: string, from?: string[], moved?: string): Promise<void>
 export function lookupSeat(sys: Sys, sessionId: string): Promise<{ office: string; seat: string; from?: string[]; moved?: string } | undefined>
-export function forgetSeat(sys: Sys, sessionId: string): Promise<void>               // stores null: no row's file is deleted
+export function forgetSeat(sys: Sys, sessionId: string): Promise<void>               // the row goes, its file too
+/** An office that is gone is no crew any more: the rows `crew:<name>` that lead to this folder go, and its names in the row `crews`. Those of another folder stay, whatever they are called. Never rejects. */
+export function forgetCrew(sys: Sys, office: string): Promise<void>
+/** Every conversation the registry gives a seat of an office to, with the ones it had before. */
+export function seatRows(sys: Sys, office: string): Promise<{ id: string; seat: string; from: string[] }[]>
+/** The folders the rows of the seats name, each once: the only rows that still name a crew whose name another one bears since. Never rejects. */
+export function seatedOffices(sys: Sys): Promise<string[]>
 /** Registry row `crew:<product>` → `{ office }`, and the product's entry in the row `crews` (name → folder: what `/crew open` lists). The row has no writer of its own, so it is read and written whole; when that fails the office is registered all the same. */
 export function registerCrew(sys: Sys, product: string, office: string): Promise<void>
 /** The row `crews` as it was stored: name → folder. Empty when there is none or it cannot be read. */
@@ -2541,7 +2635,7 @@ What it writes to the debug log, and nowhere else: `the hooks of <seat> could no
 /** A home folder on Windows: under a drive letter, with either slash, or on a share. How the kind of machine is told without a process. */
 export function isWindowsHome(home: string): boolean
 /** PROTOCOL 8 Executable, as an argv prefix: tries crew.claudePath (`~/…` read under home), `<home>/.local/bin/claude.exe` (when home is a Windows home: a drive path or a share) or `<home>/.local/bin/claude`, then on Windows `claude.exe` from the PATH (a bare `claude` there may be an npm shim that runs through `cmd.exe`), then `claude`; a candidate counts when `--version` exits 0 within 5 s and prints `<version> (Claude Code)`. The version is not compared with the session's own: a manager session that has been open for long is often older than the installed CLI. */
-export function resolveClaude(sys: Sys, crew: CrewFile): Promise<string[] | undefined>
+export function resolveClaude(sys: Sys, crew: Pick<CrewFile, 'claudePath'>): Promise<string[] | undefined>
 /** Ids of the sessions a process holds right now (`claude agents --json`, rows with a pid, 10 s at most); undefined when the check failed. */
 export function liveSessions(sys: Sys, claude: string[]): Promise<string[] | undefined>
 ```
@@ -2645,6 +2739,48 @@ export function spelled(sys: Sys, folder: string, rel: string): Promise<string>
 export function isTracked(sys: Sys, folder: string, file: string): Promise<boolean | undefined>
 /** Copies one file byte for byte, making the folder it goes into (`copyArgv`; `robocopy` under a Windows home). True only when the file is there afterwards. */
 export function copyFile(sys: Sys, from: string, to: string): Promise<boolean>
+/** PROTOCOL 20. What would go with a working tree: what is not committed and what git ignores there, by name, and the commits that are nowhere else: for a working tree those no branch, remote branch or tag holds; for its submodules (`where`: the name) and for a clone of its own (`OWN_CLONE`), which go with all their branches, those no remote branch holds. `partly`: some of it could not be found out. Undefined when git does not name the folder itself as a working tree. */
+export function unsavedIn(sys: Sys, folder: string): Promise<{ changed: string[]; ignored: string[]; loose: { where: string; commits: number }[]; partly: boolean } | undefined>
+/** The working trees of a repository that lie in a folder of an office. Undefined when git could not say. */
+export function treesIn(sys: Sys, source: string, folder: string): Promise<Tree[] | undefined>
+/** Which branches of a member go (another ref, not below `crew/<name>/` and no name that only stands for one, holds the last commit) and which stay, with the number of commits that are only there. `shared`: a working tree outside `folder` stands on one of them, so none goes. */
+export function branchesOf(sys: Sys, source: string, name: string, folder: string): Promise<{ go: string[]; kept: Kept[]; shared: boolean } | undefined>
+export function dropBranch(sys: Sys, source: string, branch: string): Promise<boolean>   // false when git refuses
+/** Ends the program with which git watches a working tree (`core.fsmonitor`): on Windows it would hold the folder. Nothing happens where none runs. Only for a folder git names as a working tree. */
+export function unwatch(sys: Sys, folder: string): Promise<void>
+/** Makes a repository forget a working tree whose folder is gone; with the folder there it does nothing, since git would delete it. */
+export function forgetTree(sys: Sys, source: string, path: string): Promise<boolean>
+```
+
+### `src/io/remove.ts` (PROTOCOL 20 Deleting) — a folder moved aside, and what was moved aside deleted
+
+```ts
+/** Moves parts of an office (named below it with `/`) to the same places below `trash`, in which nothing lies, in this order, all of them or none; a part that is not there is passed over. Moved is what lies at the new place afterwards, whatever a program made at the old one meanwhile. `refused`: the part that could not be moved; those before it are back. `link`: it is a link, or lies behind one. `stuck`: parts that could not even be put back, or of which nobody could say where they are. */
+export function moveAside(sys: Sys, office: string, trash: string, parts: readonly string[]): Promise<{ moved: string[] } | { refused: string; link?: true; stuck: string[] }>
+/** Puts parts back, the last one first. Answers those that stay in the trash. */
+export function moveBack(sys: Sys, office: string, trash: string, parts: readonly string[]): Promise<string[]>
+/** Whether the way from `base` down to a folder below it (named with `/`), as far as it is there, leads through folders alone and through no link. */
+export function plainWay(sys: Sys, base: string, rel: string): Promise<boolean>
+/** What a deletion left: the first path that is still there. `unsafe`: nothing was tried, since this computer did not show that a link goes without what it leads to. */
+export type Left = { path: string; unsafe?: true }
+/** Deletes a folder with everything in it, only below `office` and never through a link. Undefined when it is gone. Never rejects. */
+export function removeTree(sys: Sys, office: string, path: string): Promise<Left | undefined>
+```
+
+macOS and Linux: `mv`, `rm -rf`, `find … chmod u+rwx`. Windows: `cmd /d /c move`, `mklink /J` and `rmdir`, each started in a folder
+with names of Crew's own, so no letter of the boss's paths passes through `cmd`; the one exception is the last try, `rmdir /s /q
+\\?\<path>`, for a path that holds no character `cmd` reads as anything else. What the trial of a session found out is kept, a
+trial that failed is not. Not run: anything of the Windows way.
+
+### `src/io/purge.ts` (PROTOCOL 20 Claude Code's own data) — the conversations of a folder that is gone
+
+```ts
+/** `gone`: nothing of the folder's is left. The others: src/core/remove.ts. */
+export type Purged = 'gone' | Unpurged
+/** `claude project purge <folder>`, else `claude purge <folder>`: the dry run first, and `--yes` only when it names something and `planFits` it. `claude` undefined: there is none on this computer (`unknown`). Never rejects. */
+export function purge(sys: Sys, claude: readonly string[] | undefined, folder: string): Promise<Purged>
+/** The folders at or below one that Claude Code keeps settings for (the keys of `projects` in its settings file, which is only read), the deepest first: its command takes such an entry away for the very folder it is asked about alone. */
+export function startedIn(sys: Sys, folder: string): Promise<string[]>
 ```
 
 ### `src/io/fetch.ts` (PROTOCOL 10 The fetch) — the office's own fetch, run
@@ -2861,6 +2997,8 @@ export type Code = {
   merged: (folder: string) => Promise<Candidate | { conflicts: string[] } | 'nothing' | { error: string }>  // the update that waits, joined with his changes by git alone
   /** Puts a candidate on `live` as one commit; refused when `live` moved since. */
   release: (candidate: Candidate, facts: { removed: number; wish?: string }) => Promise<{ commit: string; change: Change } | { refused: string }>
+  /** Whether a clone, or one that was moved aside beside it, holds work nobody released: files that are not committed, commits of any branch in no version. No file and no branch of the work is touched. Undefined when it cannot be read. */
+  unfinished: (folder: string) => Promise<boolean | undefined>
 }
 export function codeOf(sys: Sys): Code | undefined     // undefined where the environment names no home folder
 /** Where the delivered Crew lies: `source` for a launcher ('' for an installed one), `folder` when its files are read from somebody's own folder. Undefined while nobody ever asked for a change here. */
@@ -2971,6 +3109,8 @@ export type HostDeps = {
   have?: (fresh: boolean) => Promise<Gear>
   /** What only the manager's own session knows of that; undefined while it cannot say. */
   gear?: () => Promise<SessionGear | undefined>
+  /** Where work goes on that Esc must not cut off (`src/core/loop.ts`). Left out, it runs where it was asked for. */
+  loop?: OwnLoop
   /** This load of the code began in the middle of a turn: the boss's, or one the office's mail started. No mail is handed over until it ends. */
   busy?: 'boss' | 'office'
 }
@@ -3049,7 +3189,8 @@ export type Office = {
   // the boss's actions: each answers one short line
   /** A service: makes its copy (git, outside the mutex), then the roster. A custom member: its desk and `JOB.md`. */
   hire: (input: { path?: string; name?: string; custom?: boolean; job?: string; cwd: string }) => Promise<string>
-  fire: (name: string) => Promise<string>                   // removes nothing from disk; the answer names the copy that stays
+  /** PROTOCOL 20. What he is asked before a member goes with its files, and `go`, the work after his yes, which looks again first. No `ask`: he said yes before, and what was left then is only finished. `said`: nothing is to be done, and this is the answer. Neither rejects. */
+  fire: (name: string) => Promise<{ ask?: Ask; go: () => Promise<string> } | { said: string }>
   /** `file` empty: lists what is not in the member's copy. Else copies that one file into it, for good. */
   bring: (name: string, file: string) => Promise<string>
   set: (name: string, words: string[]) => Promise<string>   // `manager` takes `compactat=` alone; `base=<branch>` is set by itself, git is asked outside the mutex, and a base that changed is fetched at once (not awaited) while fetching is on
@@ -3200,10 +3341,52 @@ export function initOffice(sys: Sys, input: { product: string; office: string; s
 export function openOffice(sys: Sys, input: { target: string; sessionId: string; cwd: string }): Promise<{ office: string; product: string; seated?: false } | { error: string }>
 /** The launcher of an office, for a session that is not its manager (`/crew init` and `/crew open` typed outside the manager's folder): the file is written when its text differs (`syncLauncher`), and `argv` is how a terminal is started for it, in the office folder (`terminalArgv` with the name `open-<product>`, so `crew.terminal` holds here too; absent under WSL). `error`: why there is no launcher (`no crew at <office>`, `cannot tell which kind of machine this is (`uname` fails)`, `claude not found — set claudePath in crew.json`, `no manager folder`, or `<value> holds a " or a line break`). */
 export function officeLauncher(sys: Sys, input: { office: string; pluginRoot: string; source?: string; delivered?: boolean }): Promise<{ path: string; argv?: string[] } | { error: string }>
-/** The crews this machine knows (`/crew open` with no name): what the row `crews` names, what the rows `crew:<name>` name and the folders under the default place (`<home>/crew`), each once, in order of name, by the name its own crew.json holds. A folder that holds no crew is left out. */
+/** The crews this machine knows (`/crew open` with no name): what the row `crews` names, what the rows `crew:<name>` name, what the rows of the seats name (a crew whose name another one bears since) and the folders under the default place (`<home>/crew`), each once, in order of name, by the name its own crew.json holds. A folder that holds no crew is left out. */
 export function knownCrews(sys: Sys): Promise<{ name: string; office: string }[]>
+/** The folders the registry names that are not there any more: deleted by hand, or on a disk that is not connected. */
+export function goneOffices(sys: Sys): Promise<string[]>
+/** `<home>/.crew`: the registry and the boss's changes to Crew, which all crews of this computer share. No office may hold it or lie in it: `initOffice` refuses such a folder, and `lookAtCrew` such an office. */
+export function commonFolder(sys: Sys): Promise<string | undefined>
 ```
-None rejects: a write the machine refuses is answered as `{ error: 'failed: <message>' }`.
+None rejects: a write the machine refuses is answered as `{ error: 'failed: <message>' }`. Both `initOffice` and `openOffice` refuse a
+folder in which a deletion of a crew was cut off (`<name> is not deleted whole yet · /crew delete <name> goes on`).
+
+### `src/host/remove.ts` (PROTOCOL 20) — a member's files taken away, and a whole crew's
+
+```ts
+/** A member as its files are known by: from the roster (`whoOf`), or of a former one what the disk still says (`formerOf`). `root`: where its sessions start, when that lies in the office; else `away`. */
+export type Who = { name: string; source?: string; root?: string; dev?: true; away?: string; bring: readonly string[] }
+export function whoOf(member: Member, office: string): Who
+export function formerOf(sys: Sys, office: string, name: string): Promise<Who | undefined>
+/** Whether another crew of this computer has a member of that name for that repository. */
+export function sharedWith(sys: Sys, office: string, who: Who): Promise<boolean>
+/** What would be gone for good with its files. */
+export function lossOf(sys: Sys, office: string, who: Who, more?: { harness?: Harness; code?: Pick<Code, 'unfinished'> }): Promise<Loss>
+/** The files an office keeps about a member beside its folder; none behind a link. Answers those that are still there. */
+export function dropSeatFiles(sys: Sys, office: string, name: string): Promise<string[]>
+/** What lies in `.crew/gone`: each trash folder, and what its note says. Of a note only what a member can be is taken: a name of that shape, no folder outside the office. */
+export function waiting(sys: Sys, office: string): Promise<{ trash: string; note: Omit<Who, 'bring'> | undefined }[]>
+/** Moves a member's folder into the trash, the note first; git's own watchers of its working trees are ended before. `why`: it could not be moved, and nothing has changed. */
+export function asideMember(sys: Sys, office: string, who: Who): Promise<{ trash: string } | { why: string }>
+/** Everything else about it, then its trash, the note last. What a program wrote at its old place meanwhile goes the same way. May be done twice. Never rejects. */
+export function finishMember(sys: Sys, office: string, trash: string, who: Who, claude: readonly string[] | undefined): Promise<Ended>
+
+export type Doomed = { product: string; office: string; crew: CrewFile; who: Who[]; sorted: Sorted; losses: Loss[]; claude: string[] | undefined; ids: string[] }
+export type Asker = { cwd: string; places: readonly string[]; code?: Pick<Code, 'unfinished'> }   // where the session that asks stands, and where its Crew was loaded from
+/** What is left of a crew: an earlier deletion was cut off (`known`: the registry of this computer names the folder, so he said yes to it here), or its folder is `gone`. */
+export type Half = { product: string; office: string; trash: string; known: boolean; gone?: true }
+export function halfQuestion(half: Half): Ask | undefined         // undefined: he said yes to it already
+/** How a crew is called in a command that is to reach this folder: by its name where that leads here and nowhere else, else by the folder. */
+export function callFor(sys: Sys, office: string, name: string | undefined): Promise<string>
+export function isCrewName(sys: Sys, name: string): Promise<boolean>
+export function crewsText(sys: Sys): Promise<string>              // ` · crews: shop (<folder>) · not there any more: <folder> · …`: what can be named after `/crew delete`
+/** Before the question. `here`: the asker stands in that office. `error`: why it is not deleted, one line. Changes nothing. */
+export function lookAtCrew(sys: Sys, target: string, asker: Asker): Promise<{ doomed: Doomed } | { half: Half } | { here: string } | { error: string }>
+export function crewAsk(doomed: Doomed): Ask
+export function changedSince(before: Doomed, now: Doomed): boolean
+export function deleteCrew(sys: Sys, doomed: Doomed, nonce: string): Promise<string>    // the line he reads; never rejects
+export function resumeDelete(sys: Sys, half: Half, nonce: string): Promise<string>      // looks again first: a crew that is there again is left alone
+```
 
 ### `src/member/release.ts` (PROTOCOL 17) — the tool `release`, and the clone in `crew-dev`'s own window
 
@@ -3800,7 +3983,7 @@ those.
   `open` on the office this session already runs answers `<product>: already open`. Without an office every other word
   answers `no crew here — ` and the list of commands. Free text (`hire --custom <name> …`, `bring <member> <file>`)
   is taken from the line as typed. With an office: no word → `$.ui.open` the pane (the status text where it cannot be
-  placed); `status`; `hire`, `fire`, `bring`, `set`, `fetch` (`office.fetch(<the word after it>)`: none, `on` or `off`),
+  placed); `status`; `hire`, `fire` (below), `bring`, `set`, `fetch` (`office.fetch(<the word after it>)`: none, `on` or `off`),
   `sync` (`office.coreSync(<the name>, <every word behind the name>)`: no word, `later`, `done` or `off`; the usage
   line for anything else is the office's to say, and nothing is asked first),
   `pause`, `resume`, `run`, `stop` (`office.halt`), `talk`
@@ -3812,11 +3995,19 @@ those.
   a name in quotes whole), `hook` (`office.hook(<everything after the word, as typed>)`: the
   command keeps its quotes and its spaces), `hooks`, `unhook` (`office.unhook(<the word>)`) → the office's action,
   whose answer is written; anything else → the list of commands (`HELP`).
+  What deletes something asks first (`sure`: `$.ui.ask`; a closed dialog is a no, one that cannot be shown a no with the
+  reason): `clear` with `clearAsk`, `uninstruct` and `unhook` with `dropQuestion` (`dropAsk` with the entry's own words; the boss's
+  file is read for it), and `fire` with the question of `office.fire`, whose `go` runs after the yes, or at once where there is
+  no question. `delete` (`deleteTyped`, from any session) → `lookAtCrew`, the question, `lookAtCrew` again, `deleteCrew`; of a
+  crew that is only half there `halfQuestion`, then `resumeDelete`. In the manager's own terminal the crew's name means its
+  own folder. Such work may take minutes: `soon` waits 6 s for it, then answers `<name>: not done yet · a line says how it
+  ended`, and the answer is a line of its own when it comes. It runs in the loop `State.loop`, which `session.start`
+  begins. In a session without a seat no line is written beside the answer: there the command's own row draws.
 - `ui.render` for the pane `crew` — reads the atoms `view` and `pane`, and `gear` while a list of the tab `permissions`
   is open, and calls `drawPane` with actions that change the pane atom
   (tab, open row; a row that opens is handed the keyboard with `$.ui.focus`, by the key that only the next drawing has; the next press of that kind waits for it, 500 ms at most; `pickInstruction` sets `instruction` to the id, or to 0 when that row is open, and `hook` to 0;
   `pickHook` the other way round: one row of the tab is open at a time) or call the office
-  and toast its answer (`drop` → `office.uninstruct(String(id))`, `dropHook` → `office.unhook(String(id))`; neither asks first). The presses of the tab `permissions` are `rightsActs` of `src/ui/rights.ts`; they ask nothing,
+  and toast its answer (`drop` → `office.uninstruct(String(id))`, `dropHook` → `office.unhook(String(id))`; both ask first, with `dropQuestion`). The presses of the tab `permissions` are `rightsActs` of `src/ui/rights.ts`; they ask nothing,
   and their answer is told as that of `sync`. `compact` and `clear` first ask (`confirmed`: `$.ui.ask`
   with `compactAsk` / `clearAsk`; the labels in the order of `askLabels`, only `yes` goes on; a closed dialog (`dismissed`) says nothing, any other
   rejection is a toast `<seat>: not compacted: <askFailure>` / `<seat>: not cleared: …`). `sync` asks the question

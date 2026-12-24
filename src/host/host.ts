@@ -6,6 +6,7 @@
 
 import { docSection, leftText } from '../core/arrival'
 import { FETCH_OFF, FETCH_ON, FETCH_USAGE, ROUND_MS, baseAnswer, baseRefusal, baseWords, behindSeats, fetchingText, noAnswer, noBranch, noCopy, onRemotesWords, parseRemotes, remoteWith, REMOTES_WORDS } from '../core/behind'
+import type { Ask } from '../core/asks'
 import type { BehindFacts, BehindSeat } from '../core/behind'
 import { DUST, WARM_MS, atLimit, contextPercent, lastOf, leftOf, limitLine, limitNote, monthTotals, nextPromptUsd, periodOf, spendText, taskOf, turnRecord, unseenOf } from '../core/books'
 import { directoryText, renderCard } from '../core/cards'
@@ -57,12 +58,13 @@ import { ALLOW_USAGE, ASK_AGAIN, DENY_USAGE, NO_GEAR, askLines, catalogNames, ca
 import type { AllowAsked, Gear, Named, StepFacts } from '../core/gear'
 import { claudeClosed } from '../core/guard'
 import type { GuardCtx } from '../core/guard'
-import { INSTRUCT_USAGE, MAX_BEFORE, UNHOOK_USAGE, UNINSTRUCT_USAGE, addHook, addInstruction, byName, checkHarness, dropHook, dropInstruction, droppedLine, emptied, emptyHarness, fileError, harnessDelivery, harnessForgotten, hookedLine, hooksOf, hooksText, hookTyped, instructedLine, instructionsFor, instructionsText, isBlank, noSuchSeats, ownerFile, safeText, unhookedLine, whomOf } from '../core/harness'
+import { INSTRUCT_USAGE, MAX_BEFORE, UNHOOK_USAGE, withoutSeat, UNINSTRUCT_USAGE, addHook, addInstruction, byName, checkHarness, dropHook, dropInstruction, droppedLine, emptied, emptyHarness, fileError, harnessDelivery, harnessForgotten, hookedLine, hooksOf, hooksText, hookTyped, instructedLine, instructionsFor, instructionsText, isBlank, noSuchSeats, ownerFile, safeText, unhookedLine, whomOf } from '../core/harness'
 import type { Harness } from '../core/harness'
 import { headFolders } from '../core/head'
 import type { Head } from '../core/head'
 import { isWish, typedOf, unknownLine } from '../core/golive'
 import { hookOfToldKey, hookToldKey } from '../core/hooks'
+import type { OwnLoop } from '../core/loop'
 import { kitFile, laterItems, leftLine, readKit, withSaid } from '../core/kit'
 import type { KitFile, Left } from '../core/kit'
 import { admissible, deliver, dropSeat, dropWork, fold, handed, openTo, remind, scopeOf, statsOf, unpause } from '../core/ledger'
@@ -73,6 +75,8 @@ import type { Grant, Item, RemoteHost, Rights } from '../core/permissions'
 import { validate } from '../core/policy'
 import { isCommit } from '../core/refs'
 import { foldRefused, hasNeed } from '../core/refused'
+import { endText, fireAsk, firedText, lostMore, noEnd } from '../core/remove'
+import type { Ended, Loss } from '../core/remove'
 import type { RefusedLine } from '../core/refused'
 import { plan, retryDelay, rideAlong, startable } from '../core/schedule'
 import { failureMove } from '../core/stream'
@@ -101,9 +105,12 @@ import { claudePlaces, realOf } from '../io/real'
 import { countsOf, readSync, refsOf, writeSync } from '../io/refs'
 import type { Seen } from '../io/refs'
 import { readRefused } from '../io/refused'
+import { moveBack, removeTree } from '../io/remove'
 import { platformOf, pluginFlag, readBeat, readWindow, syncLauncher, writeScript } from '../io/window'
 import { createChanger } from './change'
 import type { ChangeDeps, Facts, Look } from './change'
+import { asideMember, finishMember, formerOf, lossOf, waiting, whoOf } from './remove'
+import type { Who } from './remove'
 import { startRun } from './runner'
 import type { RunEnd, RunHandle } from './runner'
 
@@ -160,6 +167,8 @@ export type HostDeps = {
   have?: (fresh: boolean) => Promise<Gear>
   /** What only the manager's own session knows of what can be assigned (PROTOCOL 19); undefined while it cannot say. Asked when the rest is read. */
   gear?: () => Promise<SessionGear | undefined>
+  /** Where work goes on that Esc must not cut off (src/core/loop.ts). Left out, it runs where it was asked for. */
+  loop?: OwnLoop
   /** What it takes for a changed Crew to go live in this crew. Left out, or with nobody in front of the session, nothing of that happens, and the office adds no member for it. */
   change?: ChangeDeps
 }
@@ -266,7 +275,12 @@ export type Office = {
   /** What the boss has that can be assigned, for the pane: read when it was never read or is older than a few minutes. Never rejects. */
   gear: () => Promise<GearRow[]>
   hire: (input: { path?: string; name?: string; custom?: boolean; job?: string; cwd: string }) => Promise<string>
-  fire: (name: string) => Promise<string>
+  /**
+   * `/crew fire <name>` (PROTOCOL 20): what the boss is asked before a member goes with its files, and `go`, the work after his
+   * yes. No `ask`: he said yes to it before, and it is only finished. `said`: nothing is to be done, and this is why. Looks only;
+   * `go` looks again and does nothing when more would be lost than the question named. Neither rejects.
+   */
+  fire: (name: string) => Promise<{ ask?: Ask; go: () => Promise<string> } | { said: string }>
   /** `file` empty: lists what is not in the member's copy. Else copies that one file into it, for good. */
   bring: (name: string, file: string) => Promise<string>
   /**
@@ -374,6 +388,11 @@ const HIDDEN_LOOK_MS = 3000
 const MOVED_MS = 60_000
 /** How long an office that gives its folder up waits for its runs to be gone. */
 const ENDING_MS = 3000
+/** A member that is let go: how often it is looked whether its run is over, and how long between two looks. A run that is still being prepared asks the machine a few things first. */
+const END_LOOKS = 150
+const END_LOOK_MS = 100
+/** What an office says that a newer load of the code took the place of. */
+const REPLACED = 'a newer load of the mod runs this office'
 /** A conversation id as the engine makes them (a UUID). */
 const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 /** Passes one kick may make in a row before it leaves the rest to the timer. */
@@ -430,7 +449,7 @@ export function createOffice(deps: HostDeps): Office {
   const { office, pluginRoot } = deps
   // A newer load of the mod's code runs this office: this one has ended for good (`retire`).
   let retired = false
-  const ended = (): Promise<never> => Promise.reject(new Error('a newer load of the mod runs this office'))
+  const ended = (): Promise<never> => Promise.reject(new Error(REPLACED))
   // The machine as this office may use it. An office that a newer one took the place of may find that out in the
   // middle of a look or of an action, whose next steps write: one gate for all of them, as `ui` is for the screen.
   // The processes it waits for are counted: a load of new code would end them in the middle. A member's run is none of
@@ -453,6 +472,7 @@ export function createOffice(deps: HostDeps): Office {
     rename: (from, to) => (retired ? ended() : deps.sys.rename(from, to)),
     storeSet: (name, value) => (retired ? ended() : deps.sys.storeSet(name, value)),
     storeEnsure: (name, value) => (retired ? ended() : deps.sys.storeEnsure(name, value)),
+    storeDrop: name => (retired ? Promise.resolve(false) : deps.sys.storeDrop(name)),
   }
   const paths = officePaths(office)
 
@@ -558,6 +578,14 @@ export function createOffice(deps: HostDeps): Office {
   // name would fail at the folder the first one is filling, and its clean-up would take the first one's copy away;
   // and no run of that member is started into a folder git is still filling.
   const making = new Set<string>()
+  // Members whose files are being taken away right now (PROTOCOL 20): nothing is started for them. In memory alone: one that
+  // was cut off is known by its folder in the trash.
+  const going = new Set<string>()
+  const own: OwnLoop = deps.loop ?? (work => work())
+  // Something lies in the trash since before this office began, and whether it was asked for: until a member that is on the
+  // team has its folder back nobody is started, and no copy is called gone.
+  let trashDue = false
+  let trashAsked = false
   // Names whose copy was made again while the look at the copies was out: what that look saw of them is old.
   const remade = new Set<string>()
   // When the boss last set a limit that holds for a seat, by seat: a run that was cut by the limit before it is not
@@ -744,7 +772,7 @@ export function createOffice(deps: HostDeps): Office {
   function retire(): void {
     if (retired) return
 
-    sys.log('a newer load of the mod runs this office: this one ends')
+    sys.log(`${REPLACED}: this one ends`)
     retired = true
     stopped = true
     beats = false
@@ -846,7 +874,7 @@ export function createOffice(deps: HostDeps): Office {
     return {
       runs: Object.entries(runtime.running).map(([seat, run]) => ({ seat, works: run.works ?? [] })),
       turn: runtime.managerBusy || runtime.submitting.length > 0,
-      busy: deps.change?.idle() === false || unbooked > 0 || making.size > 0 || roundsOut > 0 || flying.size > 0 || fetched.length > 0,
+      busy: deps.change?.idle() === false || unbooked > 0 || making.size > 0 || going.size > 0 || roundsOut > 0 || flying.size > 0 || fetched.length > 0,
       brief: asking > 0 || processes > 0 || queued > 0 || settlements.length > 0 || recordsDue.length > 0,
     }
   }
@@ -1657,7 +1685,7 @@ export function createOffice(deps: HostDeps): Office {
 
     setCrew({ ...read, members: [...read.members, ...members], works: [...read.works, ...works], nextWork: Math.max(read.nextWork, before.nextWork) })
 
-    for (const one of members) tell(`kept:${one.name}`, `${one.name} is missing from crew.json, or its entry there is not valid: kept. /crew fire ${one.name} lets it go.`)
+    for (const one of members) tell(`kept:${one.name}`, `${one.name} is missing from crew.json, or its entry there is not valid: kept. /crew fire ${one.name} lets it go and deletes its files.`)
     for (const one of works) tell(`kept:${one.id}`, `${one.id} is missing from crew.json: kept. /crew close ${one.id} closes it.`)
   }
 
@@ -2090,6 +2118,8 @@ export function createOffice(deps: HostDeps): Office {
       runtime.compactAsked = {}
       copiesDue = team.members.some(one => one.worktree !== undefined)
       copiesAsked = false
+      trashDue = (await waiting(sys, office)).length > 0
+      trashAsked = false
       // `.crew/sync.json` is read anew, a round of fetches follows as at a start, and a base whose fetch was stopped
       // at its time is tried again.
       syncState = 'unread'
@@ -2308,7 +2338,14 @@ export function createOffice(deps: HostDeps): Office {
     // Last, and beside the cycle: which server the repositories lie on is asked for once in a long while (PROTOCOL 19).
     if (!clear) hostsLook(team)
 
-    if (copiesDue && !copiesAsked) {
+    if (trashDue) {
+      if (!trashAsked) {
+        trashAsked = true
+        void own(finishWaiting)
+          .catch(error => sys.log(`the trash was not emptied: ${String(error)}`))
+          .then(allHome)
+      }
+    } else if (copiesDue && !copiesAsked) {
       copiesAsked = true
       void checkCopies()
     }
@@ -3667,6 +3704,12 @@ export function createOffice(deps: HostDeps): Office {
               break
             }
 
+            // It is on its way out, or its folder may still have to come back from the trash.
+            if (going.has(action.seat) || trashDue) {
+              heldBack.add(action.seat)
+              break
+            }
+
             // Its copy has not been looked at yet (an office's start), or git is making it again right now: it runs
             // when the look is back, or the copy made. Held back like a cold start's, so a compaction that waits is
             // not noted as done.
@@ -4307,6 +4350,7 @@ export function createOffice(deps: HostDeps): Office {
       const member = findMember(team, name)
 
       if (member === undefined) return `no member ${name}`
+      if (going.has(name)) return `${name}: its files are being deleted`
       // A run, or one that ended and is not in the books yet: two writers on one conversation fork its history.
       if (runtime.running[name] !== undefined || host.inflight[name] !== undefined || settlements.some(one => one.seat === name)) return `${name} is working: wait, or stop it`
 
@@ -4622,7 +4666,7 @@ export function createOffice(deps: HostDeps): Office {
       const still = crew === undefined ? undefined : findMember(crew, one.seat)
 
       if (still === undefined) await dropKit(sys, office, one.seat)
-      if (crew === undefined || still === undefined || JSON.stringify(rightsOf(crew, still)) !== JSON.stringify(rightsOf(team, member))) throw new Error('stopped')
+      if (crew === undefined || still === undefined || going.has(one.seat) || JSON.stringify(rightsOf(crew, still)) !== JSON.stringify(rightsOf(team, member))) throw new Error('stopped')
 
       sys.log(`run ${one.seat} ${argv.join(' ')}`)
       ran[one.seat] = kitFile(rightsOf(team, member), ready.file.hosts)
@@ -5736,6 +5780,7 @@ export function createOffice(deps: HostDeps): Office {
     if (stopped || !hostLoaded || member?.source === undefined || member.worktree === undefined) return { tail: '' }
     // Asked before git is: what git lists of a copy it is still making must not be taken for a copy.
     if (making.has(name)) return { refused: `${name}: its copy is being made`, tail: '' }
+    if (going.has(name)) return { refused: goes(name), tail: '' }
 
     const hold = host.seats[name]?.hold ?? ''
     const there = (await sys.real(member.worktree))?.kind === 'dir'
@@ -5798,71 +5843,286 @@ export function createOffice(deps: HostDeps): Office {
     if (askers.length > 0 || orders.length > 0) again = wrote = true
   }
 
-  function fire(name: string): Promise<string> {
-    return act(async team => {
-      const member = findMember(team, name)
+  /** The books of a member that goes, under the mutex, once its run has ended and its folder is out of the way. */
+  async function offTheTeam(team: CrewFile, member: Member): Promise<void> {
+    const { name } = member
+    const owed = openTo(host.ledger, name)
+    const removed = removeMember(team, name)
 
-      if (member === undefined) return `no member ${name}`
+    if ('error' in removed) throw new Error(removed.error)
+
+    // The roster first and alone, then the notices, then the books. Cut off before the first, nobody was told anything and
+    // its folder goes back; cut off after it, the next start finds a seat that is gone and tells whoever waits on it
+    // (`reconcile`). When the disk refuses the first, it stays on the team in memory too.
+    await saveCrew(sys, office, removed)
+    crew = removed
+    crewStamp = await stampOfCrew()
+    crewDirty = false
+
+    await letGo(name, owed, new Set([...removed.members.map(one => one.name), MANAGER]))
+
+    const pending = { ...host.pending }
+    const inflight = { ...host.inflight }
+
+    // The mail waiting for it is dropped. The mail it already sent is not: a colleague waits for that answer and
+    // the manager for that report; the look that settled its run has taken it in.
+    delete pending[name]
+    delete inflight[name]
+    delete runtime.compactAsked[name]
+
+    // Step 7, part B: a let-go ends a sync with nothing marked, and the marks go with the seat. The copy in
+    // `.crew/sync.json` goes at the next look, which keeps a row only for a member of the team.
+    const left = host.seats[name]
+
+    if (left !== undefined) {
+      delete left.coreMarks
+      delete left.coreSync
+      // What was refused to it goes with the seat as well (PROTOCOL 19).
+      delete left.refused
+      delete left.refusedAt
+      delete left.refusedTold
+    }
+
+    for (const kits of [ran, opened, laid, found]) delete kits[name]
+
+    hosts.delete(name)
+    delete confirmMissAt[name]
+    seeded.delete(name)
+
+    host.pending = pending
+    host.inflight = inflight
+    host.compacting = host.compacting.filter(one => one !== name)
+    host.ledger = dropSeat(host.ledger, name)
+    host.onboardPending = host.onboardPending.filter(one => one !== name)
+    host.directory += 1
+    dirty = true
+    await forgetSeat(sys, member.sessionId)
+    await save()
+  }
+
+  /** What the boss gave a member that is gone goes out of his harness: what was for it alone, and its name in the rest. A file of his that cannot be read stays as it is. */
+  async function outOfHarness(name: string): Promise<void> {
+    if (!withoutSeat(harness, name).changed || (await readHarness(true)) !== undefined) return
+
+    await writeHarness(withoutSeat(harness, name).harness)
+  }
+
+  type FireLook = { who: Who; loss: Loss; working: boolean; former: boolean }
+
+  const goes = (name: string): string => `${name}: its files are being deleted already`
+
+  /** Who would go with `/crew fire <name>`, and what would be lost. `error`: why it cannot go now. Changes nothing. */
+  async function fireLook(name: string): Promise<FireLook | { error: string }> {
+    let member: Member | undefined
+    const refused = await act(async team => {
+      member = findMember(team, name)
+
+      if (member === undefined) return team.retired.some(one => one.name === name) ? '' : `no member ${name}`
       // Let go, it would be back at the next start.
       if (member.dev === true) return `${name} comes with Crew · /crew pause ${name}`
+      if (making.has(name)) return `${name}: its copy is being made`
+      // From the window's own beat too: one that reported a moment ago is not in the office's last look yet.
+      if (runtime.windows[name] === 'open' || isOpen(await readBeat(sys, office, name), await sys.now())) return `${name}: its window is open · close it first`
 
+      return runtime.windows[name] === 'opening' ? `${name}: its window is opening` : ''
+    })
+
+    if (refused !== '') return { error: refused }
+
+    if (member === undefined) {
+      // His instructions for it alone may be all that is left: his file could not be written at the time.
+      const who = (await formerOf(sys, office, name)) ?? (withoutSeat(harness, name).changed ? { name, bring: [] } : undefined)
+
+      return who === undefined ? { error: `no member ${name}` } : { who, loss: await lossOf(sys, office, who, { harness }), working: false, former: true }
+    }
+
+    // A session somebody opened by hand, without the mod, keeps no beat. The office's own run is one of them too.
+    const live = claude === undefined ? [] : await liveSessions(sys, claude)
+
+    if (live === undefined) return { error: `nobody could say whether the conversation of ${name} is open · type this again` }
+    if (live.includes(member.sessionId) && runtime.running[name] === undefined) return { error: `${name} is open in a terminal · close it first` }
+
+    const who = whoOf(member, office)
+
+    return { who, loss: await lossOf(sys, office, who, { harness }), working: runtime.running[name] !== undefined, former: false }
+  }
+
+  /** Ends a member's run, and waits until the books have it: the same look takes in what it sent last. False when the run goes on. */
+  async function endedRun(name: string, sessionId: string): Promise<boolean> {
+    const over = (): boolean => !children.has(name) && runtime.running[name] === undefined && !settlements.some(one => one.seat === name)
+
+    for (let left = END_LOOKS; left > 0 && !over() && !stopped; left--) {
+      // At every look: a run that was still being prepared at the last one has a process by now.
       children.get(name)?.stop('stopped')
+      kick()
+      await sys.sleep(END_LOOK_MS)
+    }
 
-      const owed = openTo(host.ledger, name)
-      const removed = removeMember(team, name)
+    if (!over()) return false
 
-      if ('error' in removed) return removed.error
+    kick()
+    await serial(async () => undefined)
+    await sweep([sessionId])
 
-      await letGo(name, owed, new Set([...removed.members.map(one => one.name), MANAGER]))
+    return true
+  }
 
-      const pending = { ...host.pending }
-      const inflight = { ...host.inflight }
+  /** The boss said yes. The question may have stood for an hour, so everything is looked at once more: whether it may go, and, with its run ended, what is lost. */
+  async function fired(name: string, before: FireLook): Promise<string> {
+    if (going.has(name)) return goes(name)
 
-      // The mail waiting for it is dropped. The mail it already sent is not: a colleague waits for that answer and
-      // the manager for that report; it leaves with the flush once the stopped run has settled.
-      delete pending[name]
-      delete inflight[name]
-      delete runtime.compactAsked[name]
+    // From here on nothing is started for it.
+    going.add(name)
 
-      // Step 7, part B: a let-go ends a sync with nothing marked, and the marks go with the seat: a member that is
-      // hired under this name later starts with none. The copy in `.crew/sync.json` goes at the next look, which
-      // keeps a row only for a member of the team.
-      const left = host.seats[name]
+    return own(async () => {
+      try {
+        const now = await fireLook(name)
 
-      if (left !== undefined) {
-        delete left.coreMarks
-        delete left.coreSync
-        // What was refused to it goes with the seat as well, and the file it stood in (PROTOCOL 19).
-        delete left.refused
-        delete left.refusedAt
-        delete left.refusedTold
+        if ('error' in now) return now.error
+
+        const { who, former } = now
+        const id = crew === undefined ? undefined : findMember(crew, name)?.sessionId
+
+        if (id !== undefined && !(await endedRun(name, id))) return `${name} is not fired: its run could not be ended · type /crew fire ${name} again`
+        // Of a member that was at work he was told that what it is doing will be lost.
+        if (former !== before.former || (!before.working && lostMore(before.loss, await lossOf(sys, office, who, { harness })))) return `${name} changed since you were asked, and nothing was deleted · type /crew fire ${name} again`
+
+        let trash = ''
+        const refused = await act(async team => {
+          const aside = await asideMember(sys, office, who)
+
+          if ('why' in aside) return `${name} is not ${former ? 'deleted' : 'fired'}: ${aside.why} · nothing was deleted`
+
+          trash = aside.trash
+          // A newer load of the mod may have taken the office over meanwhile. The member is on its team, with its folder.
+          await outdated()
+
+          if (retired) return REPLACED
+
+          const member = findMember(team, name)
+
+          if (member !== undefined) await offTheTeam(team, member)
+
+          return ''
+        })
+
+        if (refused !== '') {
+          if (trash !== '') await (retired ? givenBack(name, trash) : finishWaiting())
+
+          return refused
+        }
+
+        return firedText(name, await gone(trash, who))
+      } finally {
+        going.delete(name)
+        kick()
+      }
+    })
+  }
+
+  /** Finishes a member that is off the team: what the boss gave it, then its files. */
+  async function gone(trash: string, who: Who): Promise<Ended> {
+    await act(async () => {
+      await outOfHarness(who.name)
+
+      return ''
+    })
+
+    const end = await finishMember(sys, office, trash, who, claude)
+
+    // His own file, which an editor may hold, or which cannot be read right now.
+    if (withoutSeat(harness, who.name).changed) end.left.push(paths.harness)
+
+    return end
+  }
+
+  async function fire(name: string): ReturnType<Office['fire']> {
+    const failure = (error: unknown): string => `failed: ${error instanceof Error ? error.message : String(error)}`
+
+    try {
+      if (going.has(name)) return { said: goes(name) }
+
+      // He said yes to it before, and something was in use then: it is only finished. By the office that holds the folder.
+      const not = await act(async () => '')
+
+      if (not !== '') return { said: not }
+
+      const waits = async (): Promise<{ trash: string; note: Omit<Who, 'bring'> }[]> => (crew === undefined || findMember(crew, name) !== undefined ? [] : (await waiting(sys, office)).flatMap(({ trash, note }) => (note?.name === name ? [{ trash, note }] : [])))
+
+      if ((await waits()).length > 0) {
+        const go = (): Promise<string> =>
+          own(async () => {
+            const end = noEnd()
+
+            // Looked at again: the office's start may have been at it, and done.
+            for (const { trash, note } of await waits()) {
+              const one = await gone(trash, { ...note, bring: [] })
+
+              for (const part of ['kept', 'left', 'unsafe', 'talks', 'away', 'unasked', 'late'] as const) (end[part] as unknown[]).push(...one[part])
+            }
+
+            return firedText(name, end)
+          })
+
+        return { go: () => go().catch(failure) }
       }
 
-      for (const kits of [ran, opened, laid, found]) delete kits[name]
+      const before = await fireLook(name)
 
-      hosts.delete(name)
-      await dropKit(sys, office, name)
-      delete confirmMissAt[name]
-      seeded.delete(name)
+      return 'error' in before ? { said: before.error } : { ask: fireAsk(before.loss, { working: before.working, former: before.former }), go: () => fired(name, before).catch(failure) }
+    } catch (error) {
+      return { said: failure(error) }
+    }
+  }
 
-      host.pending = pending
-      host.inflight = inflight
-      host.compacting = host.compacting.filter(one => one !== name)
-      host.ledger = dropSeat(host.ledger, name)
-      host.onboardPending = host.onboardPending.filter(one => one !== name)
-      host.directory += 1
-      dirty = true
-      setCrew(removed)
-      await forgetSeat(sys, member.sessionId)
-      await save()
-      void sweep([member.sessionId])
+  /** A member that was moved aside and is on the team still has its folder back. */
+  async function givenBack(name: string, trash: string): Promise<void> {
+    const at = join(office, ...trash.split('/'))
 
-      // Nothing on disk is removed: the copy may hold work that is not committed, and its branches are in his repo.
-      // The line is for his own shell, whichever it is: a space or a backslash is safe in double quotes in all of them.
-      const quoted = (path: string): string => (/[\s\\]/.test(path) ? `"${path}"` : path)
+    if ((await moveBack(sys, office, trash, [`members/${name}`, `desks/${name}`])).length === 0) await removeTree(sys, office, at)
+    else ui.line(`${name}: files of it are in ${at} and could not be moved back`)
+  }
 
-      return member.source === undefined || member.worktree === undefined ? `${name} was let go` : `${name} was let go · its copy stays: git -C ${quoted(member.source)} worktree remove ${quoted(member.worktree)}`
-    })
+  /** Every member that is on the team has its folder: runs may start, and the copies be looked at. */
+  function allHome(): void {
+    if (!trashDue) return
+
+    trashDue = false
+    kick()
+  }
+
+  /**
+   * What lies in the office's trash is finished: a session ended in the middle, or something was in use (PROTOCOL 20). A member
+   * that is on the team was moved aside and not yet let go: its folder goes back, before anything is deleted.
+   */
+  async function finishWaiting(): Promise<void> {
+    const rest: Awaited<ReturnType<typeof waiting>> = []
+
+    for (const { trash, note } of await waiting(sys, office)) {
+      if (stopped || crew === undefined) return
+      if (note === undefined || findMember(crew, note.name) === undefined) rest.push({ trash, note })
+      else
+        await act(async () => {
+          await givenBack(note.name, trash)
+
+          return ''
+        })
+    }
+
+    allHome()
+
+    for (const { trash, note } of rest) {
+      if (stopped) return
+      // The one that is being let go right now is finished by whoever lets it go.
+      if (note !== undefined && going.has(note.name)) continue
+
+      if (note === undefined) await removeTree(sys, office, join(office, ...trash.split('/')))
+      else {
+        const end = await gone(trash, { ...note, bring: [] })
+
+        if (end.left.length > 0 || end.unsafe.length > 0) ui.line(`${note.name}: ${endText(end, `/crew fire ${note.name}`).replace(/^ · /, '')}`)
+      }
+    }
   }
 
   function set(name: string, words: string[]): Promise<string> {

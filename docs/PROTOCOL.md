@@ -95,8 +95,8 @@ review: the manager's sixth tool, which runs the boss's `/crew` commands for him
 - Run with real sessions on macOS and a stand-in for the model: a guard and a helper as real commands (16).
 - The manager has a sixth tool, `command`: it runs one `/crew` command for the boss, and only in a turn that a
   prompt of his own started. `status`, `spend`, a pause or a stop of one member and `close` run at once; every other
-  command it runs first asks him `Run /crew …?`; `init`, `open`, the three hook commands and `compact manager` are
-  typed by him alone (10 Commands through the manager; 6, 7, 9, 15, 16).
+  command it runs first asks him `Run /crew …?`; `init`, `open`, `delete`, the three hook commands and `compact
+  manager` are typed by him alone (10 Commands through the manager; 6, 7, 9, 15, 16).
 - The last line of the manager's rules names the tool (7).
 - A `/crew` command that the boss did not type (a schedule, a task's notification, another session, a channel or
   another plugin raised it) is not run (10).
@@ -236,7 +236,10 @@ launcher would resume a conversation that a running terminal holds). An office m
 none: it is taken by the session that asks, wherever it stands, and has no launcher. Taking the seat removes the
 registry key of the session that held it when that key still names this office. On the office this session already
 runs `open` answers `<product>: already open`. `/crew open` with no name lists the crews this machine knows: `crews:
-shop (<folder>) · blog (<folder>)`, or `no crews yet: /crew init <name>`. `init` refuses a folder inside the mod.
+shop (<folder>) · blog (<folder>)`, or `no crews yet: /crew init <name>`. `init` refuses a folder inside the mod, and a
+folder that holds `<home>/.crew` or lies in it (the home folder is one): `<folder> holds what all your crews share
+(<home>/.crew); give another folder`. The office's own state would lie among what all crews share there, and deleting
+the crew would take that along (section 20).
 
 **A folder typed on Windows** (`hire`, `init`, `open`). Under a Windows home (a drive letter) a folder typed the way
 Git Bash prints it is the Windows folder it names: `/c/code/orders`, and `/mnt/c/code/orders` as WSL writes it, are
@@ -377,6 +380,8 @@ or whose id is live in another process (section 6).
   .crew/refused/<seat>.jsonl        W: that member's session   what was refused to it, the last 50 lines (section 19)
   .crew/harness.json                W: office        its checked copy of harness.json: what every session reads (sections 15, 16)
   .crew/harness/<seat>.jsonl        W: that member's session   the lines the boss's hooks left in its runs, the last 50 (section 16)
+  .crew/gone/<seat>-<n>/            W: office        a member that was let go, moved aside until it is deleted; note.json says whose it was (section 20)
+  .crew-gone-<n>/                   W: whoever deletes the crew   the whole crew, moved aside until it is deleted (section 20)
   .crew/live/                       W: office, the rescue script   the changed Crew this office's sessions load; absent while it runs the delivered one (below)
   .crew/sync.json                   W: office        the switch of its fetches, each base's last fetch, each seat's number, a copy of the marks of each member's core and what the last look at it found (section 10, The stored file)
 ```
@@ -403,8 +408,9 @@ spelled in its compared form, so two spellings of one folder share a key.
   of its own: a member's window did not find its seat, and two terminals could run one office.
 - *Write*: a temporary file with a random part in its name, in the same folder, renamed onto the row's file. A rename
   that is refused is tried 5 times, 30 ms apart; then the row's file is written in place and the temporary one removed.
-  Sets of one key by one process land in the order they were made. A row that is taken away is set to `null`; no row's
-  file is ever deleted.
+  Sets of one key by one process land in the order they were made. A row that is taken away loses its file, behind the
+  sets of its key that are on their way. Where `$.store` still holds a row of that key, the file is written with no value
+  instead: without a file that old row would answer again.
 - *Read*: a file that is there and does not parse is being written: it is read up to 5 times, 50 ms apart, and is then
   an error. Not run: Windows, where a rename onto a file that another process has open may be refused.
 - *Rows of an older Crew* lie in `$.store`. Such a row answers while there is no file for its key, and is never written
@@ -816,11 +822,8 @@ a hire it is delivered as soon as the manager is idle; after a mere card update 
 **Roster.** Fire: end its run and what it left running; write one `notice` to every seat with an open ask to it
 ("X was let go; decide without it.") and one urgent `notice` to the manager that names its open orders; close every
 open item to or from the seat, drop its pending mail, delete its registry key. Nothing is written in the fired seat's
-name; mail it had already sent still reaches its addressee. Of the disk only what its starts were made ready with is
-removed (its files in `.crew/kit` but the list of copies, and `.crew/refused/<name>.jsonl`): a copy may hold work that
-is not committed, and its branches are in the boss's repo. The answer says so: `<name> was let go · its copy stays: git
--C <source> worktree remove <path>` (a path with a space or a backslash in double quotes); `<name> was let go` for a
-member without a copy. While the office runs, an edit of `crew.json` removes
+name; mail it had already sent still reaches its addressee. Its files go with it, after a question that names what would
+be lost: section 20. While the office runs, an edit of `crew.json` removes
 nobody (section 2). A seat that is gone when the office starts (the file was changed while no office ran), and a work
 item the boss marked closed in the file, are settled as fire and close do, with the same notices.
 
@@ -1436,10 +1439,10 @@ path that reaches down into one is refused wherever it starts, in the office or 
 <office>/**/.env`, `rg x ~/crew`); the manager's rules name `work/` and `cards/` as the places to search. For a member
 every path a command names is a search.
 In every turn the manager's model may read the whole office but may not change the office's own files — `crew.json`,
-`crew.bak.json`, `harness.json`, everything under `.crew/` and `cards/` — by a file tool, and may not name them in a
-command at all (the Read tool reads them): deny "That file is the office's own; the boss changes the team with
-/crew." A bare word that names one counts as naming it (`jq . crew.json`, `cat harness.json` typed in the office
-folder). (Otherwise a model could give itself `readRepos`, raise a budget, change a member's permission mode or the
+`crew.bak.json`, `harness.json`, everything under `.crew/`, `.crew-gone-<n>/` and `cards/` — by a file tool, and may
+not name them in a command at all (the Read tool reads them): deny "That file is the office's own; the boss changes
+the team with /crew." A bare word that names one counts as naming it (`jq . crew.json`, `cat harness.json` typed in the
+office folder). (Otherwise a model could give itself `readRepos`, raise a budget, change a member's permission mode or the
 `claude` path with no word of the boss's. What of that a `/crew` command does, the manager's model reaches through
 its tool `command` alone, where the boss says yes to the exact line that runs: section 10, Commands through the
 manager. The file rules here are the same with that tool as without it.)
@@ -1492,8 +1495,8 @@ text (section 16, Failing closed by kind).
   command and its answer, so none of it reaches a model; an emptied row draws nothing, so the answer is written to
   the boss as transcript lines of the mod's own. A command the manager's tool `command` runs is no typed row: its
   answer is the tool's result, which the manager's model reads, below, Commands through the manager): `/crew` (open the pane) ·
-  `init <product> [folder]` · `open [product|folder]` (section 1) · `hire <path> [name]` ·
-  `hire --custom <name> <job…>` · `fire <name>` · `bring <member> [file]` (section 13) ·
+  `init <product> [folder]` · `open [product|folder]` (section 1) · `delete <product|folder>` (section 20) ·
+  `hire <path> [name]` · `hire --custom <name> <job…>` · `fire <name>` (section 20) · `bring <member> [file]` (section 13) ·
   `set <name> model=… effort=… mode=… tools=… autocompact=… limit=… compactat=…` · `allow <who> <item …>` ·
   `deny <who> <item …>` · `permissions [name]` · `catalog [word]` (section 19) ·
   `set <name> base=<branch>` (below, The command for the base) · `fetch [on|off]` (below, The fetch) ·
@@ -1508,9 +1511,14 @@ text (section 16, Failing closed by kind).
   (section 16) · `status`.
   Every command answers one short line in the transcript (`hired orders · sonnet·medium`, `orders: paused`,
   `W-3: budget 100`). `/crew` answers the status text where no pane can be placed; a word that is no command answers
-  the list of commands. In a session with no crew only `init` and `open` do anything. The text after `hire --custom
-  <name>`, after `bring <member>`, after `instruct <whom>` and after `hook` is kept as typed, quotes and apostrophes included. `compact`, `clear` and `sync` typed as
-  commands do not ask first: typing the name is the confirmation. `set <name> compactat=<n|default>` answers `orders:
+  the list of commands. In a session with no crew only `init`, `open` and `delete` do anything. The text after `hire
+  --custom <name>`, after `bring <member>`, after `instruct <whom>` and after `hook` is kept as typed, quotes and
+  apostrophes included. What deletes something asks first, typed too: `fire`, `delete` (section 20), `clear` (the
+  question of the pane's button), `uninstruct` and `unhook` (`Drop instruction 3? Are you sure?` and the instruction or
+  the hook under it; `Cancel` and `Drop`). A no answers `<name> is not fired` (of one that was fired before: `nothing of
+  <name> was deleted`), `<product> is not deleted`, `<name>: not cleared`, `instruction 3 is not dropped`; a question
+  that cannot be shown is a no, with the reason behind it. `compact` and `sync` typed as
+  commands do not ask: typing the name is the confirmation. `set <name> compactat=<n|default>` answers `orders:
   compact at 40%` or `orders: compact at default` (the words `compact` and `autocompact` mean the engine's own flag);
   a value outside 10 to 95: `compactAt is a whole percentage from 10 to 95, or default.` `stop` on a member whose
   window is open answers `<name>: paused; its window stays open` (its runs are stopped; the window is the boss's own
@@ -1556,8 +1564,8 @@ text (section 16, Failing closed by kind).
     fewer than 25 words, gives the form with one example.
   - *It runs what the typed command runs.* The typed command and the tool call one function of the text after
     `/crew`: the same splitting into words, the same rest of the line kept as typed (above), the same actions of
-    the office, the same answer text. The tool's result is that answer. A typed command behaves exactly as it did:
-    typing is the yes, nothing new is asked, no answer changed.
+    the office, the same answer text. The tool's result is that answer. For a typed command
+    typing is the yes, but for the five that delete something (above).
   - *When it is open.* All of these hold at the moment of the call. They are checked in this order, and the first
     that fails is the answer; nothing runs and nothing is asked:
 
@@ -1611,7 +1619,7 @@ text (section 16, Failing closed by kind).
 
     | Command | Result | Why |
     |---|---|---|
-    | `init`, `open` | `NOT RUN: /crew init and /crew open are typed by the boss.` | They make an office, or change which office this terminal is |
+    | `init`, `open`, `delete` | `NOT RUN: /crew init, /crew open and /crew delete are typed by the boss.` | They make an office, change which office this terminal is, or remove one |
     | `hook`, `hooks`, `unhook` | `NOT RUN: hooks are the boss's own programs: he types /crew hook, /crew hooks and /crew unhook himself.` | A hook is a program that runs as him around tool calls. A line he approved once can name a file a model rewrites later, and the list shows the patterns of his guards |
     | `compact manager` | `NOT RUN: your own conversation cannot be compacted from inside its turn. The boss types /crew compact manager.` | The office refuses it while a turn runs anyway |
     | The empty command | The list of forms | The pane is opened by him |
@@ -1643,7 +1651,8 @@ text (section 16, Failing closed by kind).
     `bring <name> <file>`, the words before the rest joined the same way, then the rest of the line as the office
     gets it. Under the question for `allow` stand the office's own lines about it: what each member may do then, what is
     given along and why, and what it costs. An `allow` the office would refuse anyway puts no question; the refusal is
-    the answer.
+    the answer. `fire` puts the question it puts when it is typed (section 20), with `Cancel` and `Fire`; where the table
+    below says `Run`, it is `Fire` for it.
 
     ```
     Run /crew allow orders pr mcp:github?
@@ -3092,7 +3101,7 @@ text (section 16, Failing closed by kind).
   at most 40% of the row (at least 8 cells) and is cut with ` …` beyond that. Selecting a row opens it: whom, whole
   and dim, only when the row had to cut it; then the whole text, wrapped by words to the pane's width (its own line
   breaks kept; a word longer than a line is broken inside); then `[ drop ]`, which does what `uninstruct <id>` does,
-  does not ask first, and shows the answer as a toast.
+  asks as it does, and shows the answer as a toast.
 
   ```
   team  work  mail  harness
@@ -3114,7 +3123,7 @@ text (section 16, Failing closed by kind).
   so the same id can stand in both lists; the ids and the whom column are padded over both lists together. Selecting
   a hook's row opens it: whom, whole and dim, only when the row had to cut it; `<kind> <when> <tool> · <n>s`, dim,
   with the seconds in force (30 where the entry sets none); `match <text>`, dim, when the hook has one; the whole
-  command, wrapped by words; then `[ drop ]`, which does what `unhook <id>` does, does not ask first, and shows the
+  command, wrapped by words; then `[ drop ]`, which does what `unhook <id>` does, asks as it does, and shows the
   answer as a toast. One row of the tab is open at a time: opening a hook closes an open instruction, and the other
   way round.
 
@@ -3575,7 +3584,7 @@ finds the copy listed again lifts the hold by itself. A member at its spend limi
 (section 12) before any of this: no copy is made, git is asked nothing and the hold stays. After the raise `/crew run
 <name>` makes the copy and names what could not be brought.
 
-**A fire** removes nothing from disk (section 6 Roster).
+**A fire** takes the copy with it, and leaves the boss's own folder alone (section 20).
 
 ## 14. A member's own window
 
@@ -3824,8 +3833,8 @@ for any of it.
   17), `"manager"`, one seat name, or a list of names. Names are trimmed
   and lower-cased and must have the shape of a seat name (section 1); `all` anywhere in a list means all; the manager
   alone is the word `manager`, and it may also stand in a list beside members. A name that is no seat is kept (the
-  seat may be hired tomorrow) and is shown as `<name> (no such seat)`; an instruction for a member that was let go
-  stays the same way.
+  seat may be hired tomorrow) and is shown as `<name> (no such seat)`. A member that is let go takes what was for it
+  alone with it, and its name goes out of what is for several (section 20).
 - `text` is stored as plain text: every kind of line end becomes `\n`, a tab a space; control characters and the
   characters that show nothing and hide or reorder what stands beside them (zero-width space, word joiner, byte-order
   mark, the direction marks, overrides and isolates) are removed, and so are the tag characters (U+E0000 to U+E007F),
@@ -3892,7 +3901,7 @@ and answers `harness.json: <what is wrong>` and changes nothing when it is not v
 - `instructions`. One line for each instruction of the copy, `3 · orders, payments · Answer the boss in Turkish.`
   (a text of several lines on one; a name that is no seat marked), or `no instructions`. While the boss's file is
   not valid the first line is `harness.json: <what is wrong>` and the list under it is the one still in force.
-- `uninstruct <id>`. Answer: `instruction 3 dropped · orders, payments`. Refused: `usage: /crew uninstruct <id>`
+- `uninstruct <id>`. Asks first (section 10). Answer: `instruction 3 dropped · orders, payments`. Refused: `usage: /crew uninstruct <id>`
   (anything but 1 to 9 digits) · `no instruction 7`. The counter stays.
 
 A command writes the boss's file first (`v`, the instructions with their ids, the checked hooks with their ids
@@ -4087,7 +4096,7 @@ hooks and /crew unhook himself.`
   that is no seat is marked. No hook: `no hooks`. While the boss's file is not valid the first line is `harness.json:
   <what is wrong>` and the list under it is the one still in force. A copy whose hooks cannot be read: `hooks cannot
   be read`.
-- `unhook <id>`. Answer: `hook 2 dropped · orders, payments`. Refused: `usage: /crew unhook <id>` (anything but 1 to
+- `unhook <id>`. Asks first (section 10). Answer: `hook 2 dropped · orders, payments`. Refused: `usage: /crew unhook <id>` (anything but 1 to
   9 digits) · the file's error · `hooks cannot be read` · `no hook 7`. The counter stays: an id is never given twice.
 
 An office that only looks on answers `hook` and `unhook` like every action (`the office is not ready: the office is
@@ -5190,3 +5199,198 @@ a host of GitHub, `github-mcp-server`, `@modelcontextprotocol/server-github`; `m
 macOS and a scripted stand-in for the model; `docs/HOST.md` lists what each piece was seen to do. Not run: a real `gh`
 or `az` that writes, Azure DevOps itself, a connector of claude.ai, a server with a sign-in, a real model that meets a
 refusal, and any of it on Windows.
+
+## 20. What goes with a member, and with a crew
+
+`/crew fire <name>` lets a member go and deletes its files. `/crew delete <product|folder>` deletes a whole crew.
+After either nothing of them is left but what this section names, and what is the boss's own is as it was.
+
+**One example.** `orders` works in a copy of `C:\code\orders`. It left a file it did not commit, and a branch with two
+commits nobody has yet.
+
+```
+/crew fire orders
+   │ look: may it go, and what would be lost?                    nothing is changed
+   ▼
+ question:  Not committed, will be lost: c.txt                   Cancel, Esc, no dialog ──► nothing
+   │        Branch crew/orders/W-3 stays in your repository: 2 commits are only there.
+   │ Fire
+   ▼
+ end its run, look again                                         more would be lost ──► nothing, he is asked again
+   ▼
+ MOVE  members/orders  ──►  .crew/gone/orders-1/                 refused (in use) ──► nothing was deleted, it stays
+   ▼
+ off the team · what others know of it (git, Claude Code, the registry)
+   ▼
+ DELETE  .crew/gone/orders-1
+```
+
+**Why it is moved first.** A deletion that is refused or cut off half way leaves half a folder of somebody who is
+still on the team. A move is one step: it happens or it does not. On Windows it is refused while any program has
+something in the folder open, and then nothing is lost. What was moved is nobody's any more: deleting it can be cut
+off anywhere and be done again, with no question about whose files these are.
+
+**The question** (`fireAsk`, `deleteAsk` in `src/core/remove.ts`). `Cancel` stands first. A line with nothing to say
+is left out; a line shows six names at most and how many more there are. A name stands there as one line without the
+characters that show nothing or turn the text around them: whoever names a file, a branch or a submodule cannot write
+a line of the question.
+
+| Line | From |
+|---|---|
+| `Not committed, will be lost: …` | `git status` in every working tree below its folder (its copy, and one a helper of its made there): changed and new files, whatever the boss set for his own `git status` |
+| `Ignored by git, lost too: …` | The same answer, without the files the boss had brought (section 13) |
+| `On no branch, will be lost: 1 commit` | Commits of those working trees that no branch, no remote branch and no tag holds |
+| `Only in its submodule lib, will be lost: 1 commit` | Git keeps a submodule's repository with the working tree, so all of it goes: commits of any branch, tag or stash there that no remote branch of the submodule holds |
+| `Only in its own clone, will be lost: 1 commit` | The same where somebody put a clone in the place of the copy: its branches lie in the folder that goes, not in the boss's repository |
+| `In its folder, will be lost: …` | What lies in its folder and is neither Crew's nor git's: of a member without a repository all but `JOB.md`, else what stands beside its copy |
+| `What is not committed is not known.` | Git does not name the folder itself as a working tree, or could not be asked, or a folder could not be listed. (Asked in a folder that is none, git answers for whatever repository lies above it) |
+| `Your 1 instruction and 1 hook for orders alone go too.` | `harness.json` (sections 15, 16) |
+| `It is at work now. What it is doing will be lost.` | A run of its is under way |
+| `Branch crew/orders/W-3 stays in your repository: 2 commits are only there.` | Below, Branches |
+| `The branches crew/orders/… stay in your repository: somebody else works on one of them.` | Below, Branches |
+| `Branch crew/orders/W-2 goes: its commits are also elsewhere.` | Below, Branches. For a crew one line for all: `Branches of members whose commits are also elsewhere go too.` |
+| `Its conversation stays: it lies with yours of C:\code\orders.` | Only in an office from before copies, where a member works in the boss's own folder |
+| `Changes to Crew that were not released will be lost.` | Only for a crew: in the clone of `crew-dev` lie files that are not committed, or commits on any of its branches that were never released (section 17) |
+
+After the yes the look is made again, and when it finds something the question did not name, nothing is done: `orders
+changed since you were asked, and nothing was deleted · type /crew fire orders again`. A member that was at work, and
+was said to be, is not held up by what it did since.
+
+**A member goes** (`src/host/host.ts`). Not when: `no member <name>` · `crew-dev comes with Crew · /crew pause
+crew-dev` · its copy is being made · its window is open or opening · its conversation is open in a terminal, or nobody
+could say whether it is. Then, in this order:
+
+1. Nothing is started for it from the yes on: no run, no window, no new copy. Its run is ended and settled, so its
+   last mail is taken in, and what its runs left running is ended (section 6 Leftovers). A run that has not ended
+   after 15 seconds: nothing is done.
+2. The programs with which git watches its working trees (`core.fsmonitor`) are ended: on Windows a folder that such a
+   program has open cannot be moved. `.crew/gone/<name>-<n>/note.json` is written (its name, its repository, where its
+   sessions start), and `members/<name>`, and `desks/<name>` of an old office, are moved beside it. Where the way to
+   `.crew/gone` leads through a link nothing is moved: nothing is ever deleted through one.
+3. It is off the team. `crew.json` is written first and alone; then whoever waits for it is told, and the manager
+   reads which orders are open; then the books: the ledger, its mail, its marks (section 6 Roster). Then its entries
+   in `harness.json`.
+4. Its card, its files in `.crew/kit`, `refused`, `harness`, `window`, `open` and `nocost`, its outbox, its texts in
+   `work/onboard`.
+5. Git forgets each working tree that lay below its folder, then its branches go (below).
+6. Its conversations in Claude Code's own folder (below), its rows in the registry.
+7. The trash is deleted, the note last. What some program wrote at the old place again after step 2 went into the
+   trash too.
+
+An office that starts looks at `.crew/gone` before anything runs. A member that is still on the team was moved and not
+yet let go: its folder goes back, and only then the copies are looked at (section 13) and runs are started. Everything
+else there is finished: its entries in `harness.json`, then from step 4 on. `/crew fire <name>` typed for such a one
+finishes it too, without a second question.
+
+A member that is off the team and has files in the office, because a Crew before 0.1.5 let it go, is asked about and
+deleted the same way: `orders was fired before. Delete what is left of it. Are you sure?`
+
+**Branches** in the boss's repository. Of `crew/<name>/…` a branch goes only when a ref that is not below
+`crew/<name>/` holds its last commit: another branch, a remote branch, a tag. Two branches of its with the same
+commits do not vouch for each other, and neither does a name that only stands for another ref (`git symbolic-ref`).
+Every other branch stays, and is named with the number of commits that are only there. All of them stay when a working
+tree outside the member's folder stands on one of them, or when another crew of this computer has a member of that
+name for that repository. No other ref, no file, no setting of the repository is touched, and git is never asked to
+delete a folder: a working tree is forgotten once its folder is gone.
+
+**A crew goes** (`src/host/remove.ts`). Typed by the boss, in a session that stands outside the office folder and was
+not loaded from it: no program can delete the folder it stands in, and Claude Code writes on in the conversation it is
+in. In the manager's terminal the answer is the line to run: `shop cannot be deleted from inside its own folder. Close
+this terminal, open a new one and run:` and `claude "/crew delete shop"`, with `--plugin-dir "<folder>"` where Crew is
+loaded from one, and with the folder in the place of the name where the name leads to another crew too. Refused:
+
+| Refused | Answer |
+|---|---|
+| Nobody knows such a crew | `no crew shop · crews: …`, and the folders of crews that are gone, when the registry still names one: `not there any more: <folder> · /crew delete <folder> clears up what is left` |
+| Two crews of this computer have the name. (The registry's rows by name hold the folder of the one registered last; the rows of the seats name the other) | `more than one crew is called shop: … · type /crew delete <folder>` |
+| Its terminal is open elsewhere, or was closed less than a minute ago; a window of a member is open; a conversation of any of its seats is open | One line that says which, and `close it, then type this again` |
+| Nobody could say whether one is open; `crew.json` cannot be read; a folder of the office cannot be looked into | One line that says which · `nothing was deleted` |
+| A place of Crew's in it is a link | `members in <folder> is a link, and what a link leads to is not looked at · delete it by hand first · nothing was deleted` |
+| The office is the folder that holds what all crews of this computer share (`<home>/.crew`), or lies in it. (`/crew init` makes none there since 0.1.5) | `<folder> holds what all your crews share (<folder>) · nothing was deleted` |
+
+Then:
+
+1. The beat of the office is taken (section 1), so that nobody opens the crew meanwhile. What its runs left running is
+   ended.
+2. What is Crew's in the folder is moved into `<office>/.crew-gone-<n>/`: `crew.bak.json` and `crew.json` first, so
+   from that step on this is no crew any more. One part is refused: all go back.
+3. For every member, and every former member with files, steps 5 and 6 above; then the manager's conversation. A
+   member whose letting go was cut off is among them: its note in `.crew/gone` still says which repository it worked
+   for.
+4. The trash is deleted; the office folder, when it is empty; `<home>/crew`, when it is empty.
+5. The rows `crew:<product>` and `crews` go last, each only when it leads to this folder. While a file of the crew is
+   left the name leads back here.
+
+*What is Crew's* (`sortOffice`): by name, at the top the files and folders of section 2; in `members`, `desks` and
+`cards` what bears the name of a present or a former member; in `work` the folders `W-<n>` and `onboard`; in `manager`
+a `.keep` and the settings file Claude Code writes there. What a system drops into any folder (`.DS_Store`,
+`Thumbs.db`, `desktop.ini`) is nobody's. All else is named in the question and in the answer, and stays; no answer
+deletes it.
+
+*What the end finds.* A file a program wrote there after step 2 is not the boss's as far as anybody knows, and is not
+deleted either: `some program wrote there again meanwhile, delete it by hand: <path>`. An empty folder that cannot be
+deleted, since a terminal stands in it: `the empty folder <folder> is still there: close the program that stands in
+it, then delete it by hand`. The crew is gone in both cases.
+
+*Cut off in the middle*: the folder holds `.crew-gone-<n>` and no `crew.json`. `/crew delete shop` goes on without a
+question, since he said yes to it; in a folder the registry of this computer does not name nobody did, and it asks
+`Delete what is left of the crew shop in <folder>. Are you sure?`. What is still in its place is moved into a trash of
+its own, and all of them are emptied. When the crew is there again by then, because he put `crew.json` back, nothing
+is done. `/crew init` and `/crew open` answer `shop is not deleted whole yet · /crew delete shop goes on`. What a note
+says is held against what a member can be: a name of that shape, no folder outside the office. No model of Crew's may
+write there (section 9).
+
+*Its folder is not there any more*: he deleted it by hand, or the disk it lies on is not connected, so the question
+names the folder first: `The folder of the crew shop is not there: <folder>` and `Delete what is left of it, its
+conversations and what Crew has noted? Are you sure?`. What the registry still knows of it goes, and the conversations
+of that folder. Which repositories its members worked for is known nowhere any more: `a repository of yours may still
+list a copy: git worktree list shows it`.
+
+**Claude Code's own data** of a folder goes by its command `claude project purge <folder>` (`claude purge` in newer
+ones), and only once the folder is gone: while a git working tree is there, the command also names the settings Claude
+Code keeps for its repository, which are the boss's. It is asked for the folder the sessions began in, for every
+folder below the member's that Claude Code keeps settings for (its settings file is read, never written), and last for
+the member's folder itself. Its dry run is read first, and is carried out only when it names something and every item
+is the folder's (`planFits`): conversations under the folder's name and no other folder's beside it, files that bear a
+conversation's id, the folder's entry in the settings, its lines in the history of prompts. Else the answer ends with
+what is still to do:
+
+| The dry run | The answer |
+|---|---|
+| No `claude` here, or one that does not know the command | `a conversation is still there. A newer Claude Code deletes it: claude purge <folder>` |
+| Names something that is not the folder's | `a conversation is still there. What would delete it names other things too, so look first: claude purge <folder> --dry-run` |
+| Fits, but the command ended with an error | `a conversation is still there: claude purge <folder>` |
+| The folder itself is still there | `the conversations of <folder> are still there`, with no command to run: it might name what is his |
+
+**Deleting** (`src/io/remove.ts`). Only below the office, and never through a link: whether the way to a folder leads
+through one is looked at first.
+
+- *On macOS and Linux* `rm -rf`, which takes a link away as a link. What it leaves is folders nobody may write in, or
+  look into: each gets that right, the outer ones first, and it runs again.
+- *On Windows* every link below the folder is taken away as a link first. While one stays, nothing else is done. Then
+  `rmdir /s /q` runs, then what is left goes file by file, and at the end the same command by a path Windows takes
+  letter for letter (`\\?\C:\…`), for names it finds in no other way (`nul`). Three tries, a second apart: a virus
+  scanner holds a file for a moment.
+- *Before the first deletion of a session on Windows* the computer has to show that this works: a link to a folder
+  with one file is made and taken away in the folder that goes, and the file has to be there still. When it is not,
+  nothing is deleted there, and the next deletion tries again. Where no link can be made, every folder is asked where
+  it really lies, and the system's own command is not used.
+
+What could not be deleted is named with the command that tries again.
+
+**Esc and long work.** The work after the yes runs in a loop that began with the session, since Esc ends every call a
+command made. The command waits six seconds for it and then answers `orders: not done yet · a line says how it ended`;
+the line comes when it is over. By then it may still have been refused, so the answer does not say that anything is
+deleted. The manager's model does not read that line, and is told so.
+
+**What stays on purpose.** Of a member: the texts of work items, its lines in the spend log, its name (section 1
+Names). Of a crew: the store with the boss's changes to Crew (section 18), which counts for all his crews. Of a member
+that works in the boss's own folder (an office from before copies): its conversation, which lies among his. Claude
+Code's own short-lived logs and backups are its own.
+
+**Run and not run.** In real sessions of Claude Code 2.1.358 on macOS, with git 2.50.1 and a stand-in for the model:
+both commands with the cases above (submodules, a second working tree, folders nobody may write in or look into, a
+link to a folder outside, a working tree of the boss's own on one of the branches, a name that stands for a branch, a
+copy that git watches, a file beside a copy, a copy without its `.git` in an office that lies in a repository), Esc
+and an end in the middle of each, and members that version 0.1.4 had let go. Not run: Windows and Linux. What Windows
+does with a folder in use and with a link is played in the tests as its manuals say.

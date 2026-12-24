@@ -83,11 +83,12 @@ Both lines were run on macOS (Claude Code 2.1.358, with the marketplace in a fol
 with this version, with the same members and conversations. They were not run on Windows yet. A clone is updated with
 `git pull` in its folder.
 
-This is version 0.1.4. It lets you say what each member may do, and which of your skills, MCP servers and plugins it
-uses ("What a member may do"). 0.1.3 was the first with a member that changes Crew itself ("Change Crew itself"), 0.1.2
-the first in which the manager runs `/crew` commands for you ("Commands in plain words"). After an update, a conversation
-of the manager that began before it is given the new rules once, with your next prompt. What an update changes for the
-members of an older office stands under "What a member may do".
+This is version 0.1.5. A member that you let go takes its files with it, `/crew delete` removes a whole crew, and every
+command that deletes something asks first ("Let a member go, or delete a crew"). 0.1.4 was the first in which you say
+what each member may do ("What a member may do"), 0.1.3 the first with a member that changes Crew itself ("Change Crew
+itself"), 0.1.2 the first in which the manager runs `/crew` commands for you ("Commands in plain words"). After an
+update, a conversation of the manager that began before it is given the new rules once, with your next prompt. What an
+update changes for the members of an older office stands under "What a member may do".
 
 **From a folder**, for one session, without installing anything. Most of Crew's real runs were made this way:
 
@@ -239,6 +240,96 @@ want:
 
 The file is copied, never linked, and its name is kept in `crew.json`, so a copy that has to be made again gets it
 again.
+
+## Let a member go, or delete a crew
+
+Both are for good: nothing brings the files back. To only stop a member for a while, type `/crew pause orders`.
+
+### One member
+
+`/crew fire orders` lets the member go and deletes its files. Crew looks first what would be lost, and asks:
+
+```
+Fire orders and delete its files. Are you sure?
+This deletes its copy of C:\code\shop-orders, its notes, its card and its conversation.
+Not committed, will be lost: c.txt, src/x.ts
+Ignored by git, lost too: data.db, node_modules/
+Branch crew/orders/W-3 stays in your repository: 2 commits are only there.
+Branch crew/orders/W-2 goes: its commits are also elsewhere.
+Your own folder is not touched.
+  Cancel / Fire
+```
+
+`Cancel` stands first, so Enter alone deletes nothing. Said to the manager ("let orders go") it is the same question. The
+answer is one line: `orders was let go · its files are deleted · branch crew/orders/W-3 stays in C:\code\shop-orders`. A
+large copy takes a while. Then the command answers `orders: not done yet · a line says how it ended`, and you can go on
+working.
+
+| Deleted | Stays |
+|---|---|
+| Its folder `members\orders`: the copy of your repository, `SERVICE.md`, whatever git ignores there, and anything else that lies in that folder | Your own folder of the repository with every file, branch, remote and setting in it |
+| The entry of its copy in your repository (`git worktree list`), and a branch of its whose commits are also somewhere else (in another branch of yours, on the server, in a tag) | A branch of its with commits that are nowhere else. The question and the answer name it |
+| Its card, its mail, its window script, the texts of its first order | The texts of work items, its lines in `/crew spend`, and its name: a name is not used twice |
+| Its conversation, with what Claude Code keeps for its folders | Your own conversations in your own folder |
+| Your instructions and hooks that are for this member alone | Those for several members, without its name |
+
+- The question has a line for everything that is nowhere else: files that are not committed, files git ignores, commits on
+  no branch or only in a submodule, files that somebody put beside the copy. Where Crew could not look, the line is
+  `What is not committed is not known.`
+- A member at work is stopped first; the question says so. A member whose window is open is not let go: close the window.
+- When something new would be lost since you were asked, nothing is deleted and you are asked again.
+- The folder is moved aside in one step before anything is deleted. When that is refused (on Windows a folder cannot be
+  moved while a program has something in it open), nothing was deleted, the member stays, and the answer says what to
+  close.
+- A deletion that is cut off in the middle, because the terminal was closed, is finished at the office's next start.
+- **A member you let go with version 0.1.4 or older** left all its files. Type `/crew fire <name>` once more: Crew finds
+  what is left, asks, and deletes it.
+- The conversation is deleted by Claude Code's own command. A Claude Code that does not know it yet leaves the
+  conversation, and the answer names the line to run after an update.
+
+### The whole crew
+
+`/crew delete shop` deletes the crew: every member as above, the conversation of the manager, the office folder, and what
+Crew itself has noted about it. You type it yourself, in a terminal that has nothing to do with that crew, with the crew
+closed. A program cannot delete the folder it stands in, so in the manager's terminal the answer is the line to run:
+
+```
+shop cannot be deleted from inside its own folder. Close this terminal, open a new one and run:
+claude "/crew delete shop"
+```
+
+There Crew looks what would be lost, and asks:
+
+```
+Delete the crew shop and all its files. Are you sure?
+This deletes C:\Users\you\crew\shop: 3 members (orders, payments, backlog), their copies and notes, all conversations,
+ARCHITECTURE.md, the work texts, your instructions and hooks, the cost history.
+orders · not committed, will be lost: c.txt · branch crew/orders/W-3 stays in your repository: 2 commits are only there
+Branches of members whose commits are also elsewhere go too.
+Other files in this folder stay: notes.txt
+Your own folders and branches are not touched.
+  Cancel / Delete
+```
+
+- Files in the office folder that Crew did not make are named, and stay where they are. There is no answer that deletes
+  them.
+- It is refused while the crew is open anywhere: its terminal (also for a minute after it was closed), a member's window,
+  or a conversation of the crew in any other terminal.
+- Cut off in the middle, `/crew delete shop` goes on, without a second question. Until then `/crew init` and `/crew open` do
+  nothing in that folder.
+- **You deleted the folder of a crew by hand?** Its conversations are still there, and Crew still knows where it was. Type
+  `/crew delete shop`: it says that the folder is not there, asks, and clears up what is left. When the name is not known
+  any more, the answer names the folders that are gone, and you give one of them in place of the name. Your repositories
+  may still list the copies then (`git worktree list`); `git worktree prune` in the repository takes them out.
+- Two crews can have the same name in different folders. Then the answer names both, and you give the folder:
+  `/crew delete C:\Users\you\crew\shop`.
+- What you had changed in Crew itself stays: it counts for all your crews ("Change Crew itself").
+
+**What was run.** All of this in real sessions on macOS (Claude Code 2.1.358, a stand-in for the model), with real
+repositories: submodules, a second working tree, folders without write permission, a link into a folder outside. Nothing of
+it was run on Windows or Linux. On Windows the danger is a link: a command that follows it would empty the folder it
+leads to. So the first deletion of a session tries a small one there, a link to a folder with one file in it, and
+looks whether that file is still there. When it is not, Crew deletes nothing on that computer and names the folder.
 
 ## What a member may do
 
@@ -723,9 +814,9 @@ act. What you can do in advance stands in the same open row:
 
 The manager's open row has `compact at:`, `limit:` and `[ compact ]`. The buttons `compact`, `clear` and `sync` ask
 first. The answer that does nothing stands first, so a second Enter by mistake changes nothing. The typed commands
-`/crew compact`, `/crew clear` and `/crew sync` do not ask, because typing the name is the confirmation. The same three
-asked of the manager in plain words ask first, like every command of the manager's that changes something ("Commands in
-plain words").
+`/crew compact` and `/crew sync` do not ask, because typing the name is the confirmation. `/crew clear` asks like its
+button: the chat history it deletes does not come back. The same three asked of the manager in plain words ask first,
+like every command of the manager's that changes something ("Commands in plain words").
 
 **Keys.** `/crew` gives the pane the keyboard, and so does Tab (while the prompt shows a suggestion, Tab takes the
 suggestion instead). The arrow keys move between rows, Enter opens a row, Tab then steps through its controls in the
@@ -758,7 +849,7 @@ sessions on macOS (Claude Code 2.1.357, a stand-in for the model). It was never 
 harness"): one row for each. An instruction's row has its id, whom it is for and the start of its text; a hook's row
 has its id, whom it is for, what it is (`guard before Bash`) and the start of its command. Enter on a row opens it:
 an instruction's whole text, or a hook's kind and time limit, its `match` when it has one and its whole command; and
-`[ drop ]`, which does what `/crew uninstruct <id>` or `/crew unhook <id>` does and does not ask first. One row is
+`[ drop ]`, which does what `/crew uninstruct <id>` or `/crew unhook <id>` does and asks first, as they do. One row is
 open at a time.
 
 ```
@@ -1363,7 +1454,7 @@ every other member read the first one. Nobody is woken for it.
 |---|---|
 | `/crew instruct <all\|manager\|name[,name]> <text>` | `instruction 3 · orders, payments · 40 tokens`: the id the office gave it, whom it is for, and what it costs each of those seats to read (the characters of the text divided by four, rounded up: an estimate that is too low for most languages other than English). The first word is whom: `all` is every seat, the manager too; several names are written with commas and no space. The text is the rest of the line as you typed it |
 | `/crew instructions` | One line for each instruction in force, `3 · orders, payments · Answer the boss in Turkish.`, or `no instructions` |
-| `/crew uninstruct <id>` | `instruction 3 dropped · orders, payments`. An id is never given a second time |
+| `/crew uninstruct <id>` | Shows you the instruction and asks `Drop instruction 3? Are you sure?`, then `instruction 3 dropped · orders, payments`. An id is never given a second time |
 
 A team has at most 20 instructions, and one has at most 600 characters. What a command can refuse with:
 `usage: /crew instruct <all|manager|name[,name]> <text>`, `no member billing` (a typed name has to be a seat),
@@ -1569,7 +1660,7 @@ you, whatever you say to it ("Commands in plain words").
 |---|---|
 | `/crew hook <all\|manager\|name[,name]> <guard\|help> <before\|after> <tool\|*> <command>` | `hook 2 · orders, payments · guard before Bash · node C:\tools\check-commit.js`: the id the office gave it, whom it is for, what it is, and the command. The first four words are whom (as for an instruction), the kind, when, and the tool; the rest of the line is the command |
 | `/crew hooks` | One line for each hook in force, `1 · orders, payments · guard before Bash · match "git commit" · 30s · node C:\tools\check-commit.js` (a `match` and a time limit are shown only when your file sets them), or `no hooks` |
-| `/crew unhook <id>` | `hook 2 dropped · orders, payments`. An id is never given a second time |
+| `/crew unhook <id>` | Shows you the hook and asks `Drop hook 2? Are you sure?`, then `hook 2 dropped · orders, payments`. An id is never given a second time |
 
 The command is stored as a list of words and started as it is on every system, so its typing rules are Crew's own
 and the same everywhere: spaces separate the words, and a pair of double quotes groups (`"C:\Program
@@ -1706,7 +1797,7 @@ history altogether.
 | Compact a member now | `/crew compact orders` or `[ compact ]` | `orders: compacting` (or `orders: compacts when its run ends`), then `orders: compacted, 12%` |
 | Compact the manager now | `/crew compact manager` or its `[ compact ]` | `manager: compacting`, then `manager: compacted, 9%` |
 | Compact a member by rule | `/crew set orders compactat=40` or the `compact at:` picker | `orders: compact at 40%` |
-| Clear a member | `/crew clear orders` or `[ clear ]` | `orders: cleared` |
+| Clear a member | `/crew clear orders` or `[ clear ]` | A question, since its history goes for good; then `orders: cleared` |
 | Clear the manager | Claude Code's own `/clear` in its terminal | its seat follows |
 
 A cleared member starts its next wake with an empty conversation and still knows who it is: the office gives it its
@@ -1841,7 +1932,7 @@ manager ran /crew limit orders 5 · orders: limit $5.00 a month · $1.20 spent
 
 | Runs at once | Asks you first | Typed by you only |
 |---|---|---|
-| `status`, `spend`, `changes`, `permissions`, `catalog`, `deny`, `pause <name>`, `stop <name>`, `close <work>` | `allow`, `hire`, `fire`, `bring`, `set`, `fetch`, `sync`, `pause all`, `resume`, `run`, `talk`, `compact <name>`, `clear`, `budget`, `limit`, `instruct`, `instructions`, `uninstruct`, `back`, `now` | `init`, `open`, `hook`, `hooks`, `unhook`, `compact manager`, and `/crew` alone (the pane) |
+| `status`, `spend`, `changes`, `permissions`, `catalog`, `deny`, `pause <name>`, `stop <name>`, `close <work>` | `allow`, `hire`, `fire`, `bring`, `set`, `fetch`, `sync`, `pause all`, `resume`, `run`, `talk`, `compact <name>`, `clear`, `budget`, `limit`, `instruct`, `instructions`, `uninstruct`, `back`, `now` | `init`, `open`, `delete`, `hook`, `hooks`, `unhook`, `compact manager`, and `/crew` alone (the pane) |
 
 - **Runs at once:** what loses no conversation, opens no door, removes no brake and starts no paid work. A pause or
   a stop of one member is undone with one `resume`. `deny` only takes something from a member, and giving it back asks.
@@ -1851,10 +1942,10 @@ manager ran /crew limit orders 5 · orders: limit $5.00 a month · $1.20 spent
   every seat, and `bring <name>` lists the files of your repository that git does not track. `pause all` asks
   because its undo, `resume all`, also lets go the members you paused yourself. `fetch` asks in every form: with no
   word it fetches also while you have turned fetching off. `talk` asks because it opens a window on your screen.
-- **Typed by you only:** `init` and `open` make an office or change which office a terminal is. A hook is a program
-  that runs as you around tool calls, so the three hook commands stay yours, and the manager's model cannot read
-  the list of your hooks either. The manager's own conversation cannot be compacted from inside its own turn. The
-  pane is opened by you. Asked for one of these, the manager tells you the line to type.
+- **Typed by you only:** `init` and `open` make an office or change which office a terminal is, and `delete` removes one.
+  A hook is a program that runs as you around tool calls, so the three hook commands stay yours, and the manager's model
+  cannot read the list of your hooks either. The manager's own conversation cannot be compacted from inside its own
+  turn. The pane is opened by you. Asked for one of these, the manager tells you the line to type.
 
 **Why it asks.** The manager's model reads text that you did not write: the members' reports and questions, files
 in the office, whatever a member copied out of a repository or a web page. A model that could raise a limit or
@@ -1863,8 +1954,8 @@ the model does the typing, and you say yes to the exact line that runs.
 
 **The question** is `Run /crew <the command>?`. It shows the command as Crew read it, not the text the model sent,
 so what you read is exactly what runs. Under the question for `allow` stand Crew's own lines about what the members may
-do then and what it costs. `Cancel` stands first. There is no time limit: the manager's turn waits for
-you.
+do then and what it costs. `fire` has a question of its own, which names what will be lost ("Let a member go, or delete a
+crew"). `Cancel` stands first. There is no time limit: the manager's turn waits for you.
 
 | You answer | What happens |
 |---|---|
@@ -2033,7 +2124,7 @@ a switch.
 command to the manager in place of typing it ("Commands in plain words", right above):
 
 ```
-init <product> [folder] · open <product|folder> · hire <path> [name] · hire --custom <name> <job> · fire · bring · set · permissions [name] · catalog [word] · allow <name> <item …> · deny <name> <item …> · fetch [on|off] · sync <name> [later|done|off] · pause · resume · run · stop · talk · compact · clear · budget · close · limit · spend · instruct · instructions · uninstruct · hook · hooks · unhook · changes · back · now · status
+init <product> [folder] · open <product|folder> · delete <product|folder> · hire <path> [name] · hire --custom <name> <job> · fire · bring · set · permissions [name] · catalog [word] · allow <name> <item …> · deny <name> <item …> · fetch [on|off] · sync <name> [later|done|off] · pause · resume · run · stop · talk · compact · clear · budget · close · limit · spend · instruct · instructions · uninstruct · hook · hooks · unhook · changes · back · now · status
 ```
 
 | Command | What it does | Said to the manager |
@@ -2042,9 +2133,10 @@ init <product> [folder] · open <product|folder> · hire <path> [name] · hire -
 | `/crew status` | The team and the open work items as text. A seat's line ends with its percentage and `warm` or `cold` (`orders · idle · sonnet·medium · $0.42 · 45% · cold`), and the manager's `status` tool answers the same text, so you can ask the manager which seats are cold | Runs at once |
 | `/crew init <product> [folder]` | Makes an office and starts its terminal | Typed by you |
 | `/crew open [product\|folder]` | Opens an office's terminal; with no name, lists the offices | Typed by you |
+| `/crew delete <product\|folder>` | Deletes a crew with all its files, after a question ("Let a member go, or delete a crew") | Typed by you, outside that crew |
 | `/crew hire <path> [name]` | Hires a service: a worktree and a member | Asks first |
 | `/crew hire --custom <name> <job>` | Hires a member with no repo | Asks first |
-| `/crew fire <name>` | Lets a member go. Its copy stays on disk; the answer gives the git command that removes it | Asks first |
+| `/crew fire <name>` | Lets a member go and deletes its files, after a question that names what will be lost ("Let a member go, or delete a crew") | Asks first, with that same question |
 | `/crew bring <name> [file]` | Lists, or copies, a file git does not track into the member's copy | Asks first |
 | `/crew set <name> key=value …` | `model=opus`, `effort=high`, `compactat=40`, `limit=5`, `tools=Read,Glob,Grep` (only these tools; `lean` is the list a member with a repo starts with, `full` is all of them), `mode=acceptEdits` (its permission mode, as in Claude Code). What the member may do is set with the next two. The older words `push=`, `mcp=` and `user=` are still understood, and the answer names the new one | Asks first |
 | `/crew allow <who> <item …>` | Gives a member permissions, skills, MCP servers and plugins: `/crew allow orders pr mcp:github`. `<who>` is a name, several with commas, or `all` ("What a member may do") | Asks first |
@@ -2062,17 +2154,17 @@ init <product> [folder] · open <product|folder> · hire <path> [name] · hire -
 | `/crew run <name>` | Tries it again now (after a failure; also makes a copy again that is gone) | Asks first |
 | `/crew stop <name>` | Ends its run and pauses it | Runs at once |
 | `/crew talk <name>` | Opens the member's own window | Asks first |
-| `/crew compact <name\|manager>` · `/crew clear <name>` | See above; typed, they do not ask | Ask first; `compact manager` is typed by you |
+| `/crew compact <name\|manager>` · `/crew clear <name>` | See above; typed, `compact` does not ask and `clear` does | Ask first; `compact manager` is typed by you |
 | `/crew budget <work> +20` | Gives a work item more messages | Asks first |
 | `/crew close <work>` | Closes a work item | Runs at once |
 | `/crew limit <name\|manager\|all> <usd\|none\|default>` | The spend limit for a month | Asks first |
 | `/crew spend [month\|last\|YYYY-MM\|all]` | What each seat and each work item cost | Runs at once |
 | `/crew instruct <all\|manager\|name[,name]> <text>` | Gives the seats named one more instruction of yours ("Your harness: instructions") | Asks first |
 | `/crew instructions` | Lists the instructions in force | Asks first |
-| `/crew uninstruct <id>` | Drops one | Asks first |
+| `/crew uninstruct <id>` | Drops one, after a question | Asks first |
 | `/crew hook <all\|manager\|name[,name]> <guard\|help> <before\|after> <tool\|*> <command>` | Gives the seats named one more hook of yours: a command that runs around their tool calls ("Your harness: hooks") | Typed by you |
 | `/crew hooks` | Lists the hooks in force | Typed by you |
-| `/crew unhook <id>` | Drops one | Typed by you |
+| `/crew unhook <id>` | Drops one, after a question | Typed by you |
 | `/crew changes` | The changes to Crew itself, newest first, the delivered version, and what waits ("A change of Crew, live and back") | Runs at once |
 | `/crew back` | Takes the last change to Crew out, at once, also beside members at work | Asks first; the question names the change and who is stopped |
 | `/crew now` | A change that waits goes in now; members at work are stopped and get their mail again | Asks first; the question names what goes in and who is stopped |
@@ -2099,6 +2191,7 @@ terminal window" below says why, and what was changed. No other row of the table
 | A member's push with the login of Git Credential Manager | Push once from your own folder and sign in there. If a member's push still fails with no login found, push its branch yourself: it is in your repository |
 | The two files a member is started with (`.crew\kit\`), and the copies of your skills under `members\<name>\.claude\skills` | When a member lacks a skill or a server you gave it: `/crew permissions <name>` shows whether it has it, and a new start is needed for most |
 | Crew's own fetch: its command, its variables (an empty `GIT_ASKPASS`), paths that git prints as `C:/…` | If a window asks you for something at every round, or `fetch failed` lines keep coming: `/crew fetch off`. The numbers then go by your own `git fetch` ("Fetching") |
+| Deleting a member's or a crew's files: the move aside (`move`), the look for links, the small trial before the first deletion, `rmdir` | The answer names what is still there. Close every window Crew opened for it, also one that shows only a prompt, and type the command again; or delete the folder it names by hand |
 | Long paths | Keep the office near the drive's root (`/crew init shop C:\crew\shop`): every copy is a full checkout under it |
 | The bar's block characters (`█`, `░`) and the colour of `cold` (`#5f87af`) in the pane | Nothing to set: the word `warm` or `cold` and the percentage are always written beside them, so nothing is lost when a terminal draws them badly |
 
@@ -2151,11 +2244,12 @@ A first session on Windows is best walked in this order, because each step stand
   filter of the repository (`filter.<name>.clean`, what Git LFS uses) runs with every `git status`, yours and Crew's;
   nothing switches filters off, and a member that gets one in by a script gets it run.
 - You can ask the manager to hire, fire, change a model, allow a member something, set a limit, raise a budget or give
-  an instruction: it runs the `/crew` command for you, and each of these first asks you `Run /crew …?` ("Commands in
-  plain words"). Yours alone stay: your hooks (`/crew hook`, `/crew hooks`, `/crew unhook`), `/crew init`, `/crew open`,
-  `/crew compact manager`, and every yes. The manager's model runs a command only in a turn that a prompt of your own
-  started, never in a turn that team mail started. It cannot edit the team file or the launcher, nor read or change your
-  `harness.json`, the office's copy of it, or the lines your hooks left.
+  an instruction: it runs the `/crew` command for you, and each of these asks you first: `Run /crew …?` ("Commands in
+  plain words"), and for a member that is let go the question that names what will be lost. Yours alone stay: your hooks
+  (`/crew hook`, `/crew hooks`, `/crew unhook`), `/crew init`, `/crew open`, `/crew delete`, `/crew compact manager`, and
+  every yes. The manager's model runs a command only in a turn that a prompt of your own started, never in a turn that
+  team mail started. It cannot edit the team file or the launcher, nor read or change your `harness.json`, the office's
+  copy of it, or the lines your hooks left.
 - A `/crew` command that you did not type (a schedule, a background task, another session or another plugin raised
   it) is not run.
 - A sync of a member's core is ordered by you: with the button, with the command, or with your `Run` when Crew
@@ -2167,6 +2261,8 @@ A first session on Windows is best walked in this order, because each step stand
 - Mail is typed and budgeted, so it cannot loop: a question gets exactly one reply, a reply can never be answered,
   each pair has a small budget per work item, and a work item pauses and tells you when it has used its messages. The
   spend limit is the last brake.
+- Crew trusts an office folder as you trust a program: its `crew.json` can name programs that Crew starts. Do not open or
+  delete an office that somebody else gave you.
 
 ## What it costs
 
@@ -2224,7 +2320,7 @@ the comment or in `docs/PROTOCOL.md`.
 git clone https://github.com/batucodein/claude-crew.git
 cd claude-crew
 claude --plugin-dir .           # once, then leave the session again
-npm run gates                   # claude plugin validate . && tsc -p . && claude plugin test .   (4799 tests)
+npm run gates                   # claude plugin validate . && tsc -p . && claude plugin test .   (4968 tests)
 python3 -I tests/e2e/run.py     # real sessions on three tiny services (they cost real tokens); rewritten for the current build, not run since
 ```
 

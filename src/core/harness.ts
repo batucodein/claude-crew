@@ -243,6 +243,30 @@ export function byName(harness: Harness): Harness {
   }
 }
 
+/**
+ * The harness once a seat is gone for good: what was for it alone goes, and its name goes out of what is for others too.
+ * `instructions` and `hooks`: how many went. Hooks that cannot be read stay as they are.
+ */
+export function withoutSeat(harness: Harness, seat: string): { harness: Harness; instructions: number; hooks: number; changed: boolean } {
+  const left = <T extends { for: Whom }>(all: T[]): T[] =>
+    all.flatMap(one => {
+      if (!Array.isArray(one.for) || !one.for.includes(seat)) return [one]
+
+      const others = one.for.filter(name => name !== seat)
+
+      return others.length === 0 ? [] : [{ ...one, for: whomFrom(others) ?? others }]
+    })
+  const instructions = left(harness.instructions)
+  const hooks = Array.isArray(harness.hooks) ? left(harness.hooks) : undefined
+
+  return {
+    harness: { ...harness, instructions, ...(hooks === undefined ? {} : { hooks }) },
+    instructions: harness.instructions.length - instructions.length,
+    hooks: hooks === undefined ? 0 : (harness.hooks ?? []).length - hooks.length,
+    changed: [...harness.instructions, ...(harness.hooks ?? [])].some(one => Array.isArray(one.for) && one.for.includes(seat)),
+  }
+}
+
 /** The seats an instruction names that are not on the team: `seats` is every seat's name, the manager's too. */
 export function noSuchSeats(whom: Whom, seats: readonly string[]): string[] {
   return Array.isArray(whom) ? whom.filter(name => !seats.includes(name)) : []

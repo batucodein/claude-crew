@@ -197,6 +197,50 @@ describe('rows an older Crew left in `$.store`', () => {
   })
 })
 
+describe('a row that is dropped (`storeDrop`)', () => {
+  test('its file goes, and no file is written for it', async () => {
+    const m = machine()
+    const { sys } = await copyOn(m)
+
+    await sys.storeSet(`seat:${SID}`, { office: OFFICE, seat: 'manager' })
+    expect(await sys.storeDrop(`seat:${SID}`)).toBe(true)
+    expect([...m.disk.files.keys()]).toEqual([])
+    expect([await sys.storeGet(`seat:${SID}`), await sys.storeKeys()]).toEqual([undefined, []])
+    // What was never there is gone too.
+    expect(await sys.storeDrop('seat:never')).toBe(true)
+  })
+
+  test('a row an older Crew still has in `$.store` does not come back: a file says that it is gone', async () => {
+    const m = machine()
+    const { sys, store } = await copyOn(m, { store: { 'crew:shop': { office: OFFICE } } })
+
+    expect(await sys.storeDrop('crew:shop')).toBe(true)
+    expect([await sys.storeGet('crew:shop'), await sys.storeKeys()]).toEqual([undefined, []])
+    expect(store.get('crew:shop')).toEqual({ office: OFFICE })
+  })
+
+  test('behind a write that is on its way; and where another process has the file open it is tried again, then said', async () => {
+    const m = machine()
+    const { sys } = await copyOn(m)
+    const written = sys.storeSet('crew:shop', { office: OFFICE })
+    const dropped = sys.storeDrop('crew:shop')
+
+    await written
+    expect(await dropped).toBe(true)
+    expect(await sys.storeGet('crew:shop')).toBeUndefined()
+
+    await sys.storeSet('crew:shop', { office: OFFICE })
+
+    const remove = m.disk.remove
+
+    m.disk.remove = async () => false
+    expect(await sys.storeDrop('crew:shop')).toBe(false)
+    expect(m.calls.filter(call => call === `remove ${pathOf('crew:shop')}`).length).toBeGreaterThan(2)
+    m.disk.remove = remove
+    expect(await sys.storeDrop('crew:shop')).toBe(true)
+  })
+})
+
 describe('a row that is being written', () => {
   test('half a file is read again about 50 ms later, until it is whole; the old row is not taken for it', async () => {
     const m = machine({ [pathOf('crews')]: '{"key":"crews","value":{"shop":"/new"}}\n' })

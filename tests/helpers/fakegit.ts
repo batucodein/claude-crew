@@ -110,6 +110,9 @@
 // branch holds; `worktree remove` takes the files away again.
 
 import { basename, dirname, isUnder, join, key, norm } from '../../src/core/paths'
+import type { ExecOpts } from '../../src/core/types'
+import { diskOf } from './disk'
+import type { Disk } from './disk'
 import type { FakeSys } from './fakesys'
 
 export type GitAnswer = { code: number; stdout: string; stderr: string }
@@ -126,6 +129,8 @@ export type FakeRepo = {
   untracked: string[]
   /** The same for any other working tree, by `key` of its folder. A tree that is not named here has nothing untracked. */
   others: Map<string, string[]>
+  /** What git is told to ignore in a working tree, by `key` of its folder: what `status --ignored` lists besides. */
+  ignored: Map<string, string[]>
   /** Entries of `git status --porcelain -z` for tracked files of the main working tree: ` M src/a.go`; a rename is two, `R  new` and then `old`. */
   changed: string[]
   /** Working trees whose checkout was cut off: git keeps them locked ("initializing") and never prunes them. */
@@ -151,6 +156,8 @@ export type FakeRepo = {
   scoped: { scope: 'system' | 'global' | 'local' | 'worktree' | 'command'; key: string; value: string | null }[]
   /** Refs that have no file of their own (they are packed), by full name, each with its commit. */
   refs: Map<string, string>
+  /** Names that only stand for another ref (`git symbolic-ref`), by full name. */
+  symrefs: Map<string, string>
   /** What each remote holds: the remote's name → a ref there (`refs/heads/main`) → its commit. */
   tips: Map<string, Map<string, string>>
   /** The answer of `rev-list --count <a>..<b> --`, by `<a>..<b>`. */
@@ -180,7 +187,9 @@ export type FakeGit = {
    */
   moved: (was: string, now: string) => void
   /** The answer to a command, or undefined when it is none of the programs played here. */
-  exec: (argv: string[]) => GitAnswer | undefined
+  exec: (argv: string[], opts?: ExecOpts) => GitAnswer | undefined
+  /** The programs that move and delete folders, and what stands in their way. */
+  disk: Disk
   /** Every command answered here, as it was run. */
   ran: string[][]
   /** The words after `git [-C <folder>] [-c <setting>]` of every git command, joined by spaces: `worktree list --porcelain -z`. */
@@ -299,6 +308,16 @@ export function fakeGit(fake: FakeSys): FakeGit {
 
     if (declared !== undefined) return declared
 
+    // A linked working tree's `.git` is a file that names its git folder; without one here, git's own naming.
+    const gitDir = (): string => {
+      const link = /^gitdir: (.+)$/m.exec(textAt(join(tree, '.git')) ?? '')?.[1]
+      const dir = link ?? (key(name) === key(repo.top) ? join(repo.top, '.git') : join(repo.top, '.git', 'worktrees', repo.dirs.get(name) ?? basename(name)))
+
+      return /^[A-Za-z]:/.test(dir) ? dir.replace(/\\/g, '/') : dir
+    }
+
+    if (verb === 'rev-parse' && rest.includes('--show-toplevel') && rest.includes('--absolute-git-dir')) return { code: 0, stdout: `${tree}\n${gitDir()}\n${rest.includes('--git-common-dir') ? `${/^[A-Za-z]:/.test(repo.top) ? join(repo.top, '.git').replace(/\\/g, '/') : join(repo.top, '.git')}\n` : ''}`, stderr: '' }
+
     if (verb === 'rev-parse' && rest.includes('--show-toplevel')) {
       const prefix = below(tree, dir)
 
@@ -308,13 +327,7 @@ export function fakeGit(fake: FakeSys): FakeGit {
     if (verb === 'rev-parse' && rest.includes('--git-common-dir')) return { code: 0, stdout: `${join(repo.top, '.git')}\n`, stderr: '' }
     if (verb === 'rev-parse' && rest.includes('--is-inside-work-tree')) return { code: 0, stdout: 'true\n', stderr: '' }
 
-    if (verb === 'rev-parse' && rest.includes('--absolute-git-dir')) {
-      // A linked working tree's `.git` is a file that names its git folder; without one here, git's own naming.
-      const link = /^gitdir: (.+)$/m.exec(textAt(join(tree, '.git')) ?? '')?.[1]
-      const dir = link ?? (key(name) === key(repo.top) ? join(repo.top, '.git') : join(repo.top, '.git', 'worktrees', repo.dirs.get(name) ?? basename(name)))
-
-      return { code: 0, stdout: `${/^[A-Za-z]:/.test(dir) ? dir.replace(/\\/g, '/') : dir}\n`, stderr: '' }
-    }
+    if (verb === 'rev-parse' && rest.includes('--absolute-git-dir')) return { code: 0, stdout: `${gitDir()}\n`, stderr: '' }
 
     // Recorded: the commit when the branch is there; nothing, and exit 1, when it is not.
     if (verb === 'rev-parse' && rest.includes('--verify')) return repo.branches.has((rest[rest.length - 1] ?? '').replace(/^refs\/heads\//, '')) ? { code: 0, stdout: `${HEAD}\n`, stderr: '' } : { code: 1, stdout: '', stderr: '' }
@@ -586,6 +599,30 @@ export function fakeGit(fake: FakeSys): FakeGit {
       return { code: 0, stdout: `${old === undefined ? '*' : ' '} ${old ?? '0'.repeat(40)} ${tip} ${to}\n`, stderr: asks(2) }
     }
 
+    // Of a member that is let go: its branches with their commits, and every ref that holds a commit. (A commit of the fake
+    // has no parents: a ref holds the one it stands on.) Recorded from git 2.50.1 on 2026-12-24, both forms.
+    if (verb === 'for-each-ref' && rest[0] === '--format=%(objectname) %(refname)') {
+      return { code: 0, stdout: [...repo.branches].sort().filter(branch => `refs/heads/${branch}`.startsWith(rest[1] ?? '')).map(branch => `${commitAt(`refs/heads/${branch}`) ?? HEAD} refs/heads/${branch}\n`).join(''), stderr: '' }
+    }
+
+    if (verb === 'for-each-ref' && rest[0] === '--contains') {
+      const top = join(repo.top, '.git')
+      const files = [...fake.files.keys()].filter(file => isUnder(join(top, 'refs'), file)).map(file => below(top, file))
+      const names = [...new Set([...repo.refs.keys(), ...files, ...[...repo.branches].map(branch => `refs/heads/${branch}`)])].sort()
+
+      // With `%09%(symref)`: a tab, and what the ref stands for where it is only a name for another one (recorded on 2026-12-24).
+      const line = (ref: string): string => (rest.some(word => word.includes('%(symref)')) ? `${ref}\t${repo.symrefs.get(ref) ?? ''}\n` : `${ref}\n`)
+
+      return { code: 0, stdout: [...names.filter(ref => commitAt(ref) === rest[1]), ...[...repo.symrefs].filter(([, target]) => commitAt(target) === rest[1]).map(([ref]) => ref)].map(line).join(''), stderr: '' }
+    }
+
+    // The commits of a branch that are nowhere else, and those of a repository that no remote has (`--all`): one, unless a
+    // test declares another number. The commits of a working tree that are on no branch: none, unless it does.
+    if (verb === 'rev-list' && rest[0] === '--count' && rest[2] === '--not') return { code: 0, stdout: rest[1] === 'HEAD' ? '0\n' : '1\n', stderr: '' }
+
+    // Git's own watcher of a working tree. None runs here.
+    if (verb === 'fsmonitor--daemon') return { code: 128, stdout: '', stderr: 'fatal: fsmonitor--daemon is not running\n' }
+
     if (verb === 'rev-list' && rest[0] === '--count') {
       const range = rest[1] ?? ''
       const [from = '', to = ''] = range.split('..')
@@ -642,7 +679,7 @@ export function fakeGit(fake: FakeSys): FakeGit {
       const branch = repo.trees.get(name) ?? ''
       const head = repo.empty ? `## No commits yet on ${branch}` : branch === '' ? '## HEAD (no branch)' : `## ${branch}`
 
-      return { code: 0, stdout: [...(rest.includes('--branch') ? [head] : []), ...(key(name) === key(repo.top) ? repo.changed : []), ...othersOf(repo, name).map(entry => `?? ${entry}`)].map(entry => `${entry}\0`).join(''), stderr: '' }
+      return { code: 0, stdout: [...(rest.includes('--branch') ? [head] : []), ...(key(name) === key(repo.top) ? repo.changed : []), ...othersOf(repo, name).map(entry => `?? ${entry}`), ...(rest.includes('--ignored') ? (repo.ignored.get(key(name)) ?? []).map(entry => `!! ${entry}`) : [])].map(entry => `${entry}\0`).join(''), stderr: '' }
     }
 
     // The short name of the newest commit; a repo without one has no log.
@@ -685,6 +722,7 @@ export function fakeGit(fake: FakeSys): FakeGit {
         empty: init.empty === true,
         untracked: init.untracked ?? [],
         others: new Map(),
+        ignored: new Map(),
         changed: init.changed ?? [],
         locked: new Set(),
         moved: new Map(),
@@ -695,6 +733,7 @@ export function fakeGit(fake: FakeSys): FakeGit {
         config: new Map(),
         scoped: [],
         refs: new Map(),
+        symrefs: new Map(),
         tips: new Map(),
         behind: new Map(),
         core: new Map(),
@@ -744,8 +783,13 @@ export function fakeGit(fake: FakeSys): FakeGit {
       throw new Error(`fake git: no working tree at ${now} or ${was}`)
     },
 
-    exec: argv => {
+    disk: diskOf(fake),
+
+    exec: (argv, opts) => {
       const [program = '', ...args] = argv
+      const onDisk = self.disk.exec(argv, opts)
+
+      if (onDisk !== undefined) return note(argv, onDisk)
 
       if (program === 'mkdir' && args[0] === '-p') return note(argv, OK)
 

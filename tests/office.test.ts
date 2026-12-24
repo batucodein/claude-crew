@@ -2627,8 +2627,8 @@ describe('registry', () => {
 
     await forgetSeat(sys, SID)
 
-    expect(sys.store.get(`seat:${SID}`)).toBeNull()
-    expect(sys.store.has(`seat:${SID}`)).toBe(true)
+    // Its file goes with it: nothing stays of a conversation that holds no seat any more.
+    expect(sys.store.has(`seat:${SID}`)).toBe(false)
     expect(await lookupSeat(sys, SID)).toBeUndefined()
 
     // Forgetting what was never there is fine.

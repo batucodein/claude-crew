@@ -18,7 +18,7 @@ export function isWindowsHome(home: string): boolean {
  * installer's place under home, then whatever `claude` is on the PATH. A candidate counts when `--version` answers like
  * the CLI within 5 s. The version is not compared: a long-lived manager session is often older than the installed CLI.
  */
-export async function resolveClaude(sys: Sys, crew: CrewFile): Promise<string[] | undefined> {
+export async function resolveClaude(sys: Sys, crew: Pick<CrewFile, 'claudePath'>): Promise<string[] | undefined> {
   const candidates: string[] = []
 
   // The boss types this path into crew.json by hand: `~/…` is read as in his commands (`/crew hire ~/code/x`). No shell

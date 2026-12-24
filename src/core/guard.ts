@@ -768,6 +768,9 @@ function officeOwn(g: Guard, abs: string, fixed: string, wild: boolean): boolean
   const at = cmp(fixed)
   const segs = segsOf(abs)
 
+  // Where a crew that is being deleted lies, with the note by which the deletion goes on (PROTOCOL 20).
+  if (above(cmp(g.ctx.office), at) && /^\.crew-gone-/.test(segsOf(fixed)[segsOf(g.ctx.office).length] ?? '')) return true
+
   return [...OWN_FILES.map(rel => join(g.ctx.office, rel)), ...(g.ctx.sealed ?? [])].some(own => above(cmp(own), at) || (wild && reaches(segs, segsOf(own)) === 'into'))
 }
 
@@ -800,7 +803,7 @@ function deskSettings(g: Guard, abs: string): boolean {
 }
 
 /** What lies directly in an office folder (PROTOCOL 2), in compared form. */
-const OFFICE_HOLDS = /^(?:crew(?:\.bak)?\.json|harness\.json|architecture\.md|claude(?:\.local)?\.md|\.mcp\.json|\.claude|\.crew|cards|work|manager|open-.*|crew-back\..*)$/
+const OFFICE_HOLDS = /^(?:crew(?:\.bak)?\.json|harness\.json|architecture\.md|claude(?:\.local)?\.md|\.mcp\.json|\.claude|\.crew(?:-gone-\d+)?|cards|work|manager|open-.*|crew-back\..*)$/
 
 /**
  * A path in the office zone that names something an office has. `../src/core/text`, an import in a script that a member

@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer, TurnUsage } from 'claude-code'
 
-import { ASK_ENDED, NO_AGAIN, NO_TERMINAL, askFailure, askLabels, clearAsk, commandAnswer, commandAsk, compactAsk, dismissed, ownAsk, syncLabels, syncPicked, unasked } from '../src/core/asks'
+import { ASK_ENDED, NO_AGAIN, NO_TERMINAL, askFailure, askLabels, clearAsk, commandAnswer, commandAsk, compactAsk, dismissed, dropAsk, ownAsk, syncLabels, syncPicked, unasked } from '../src/core/asks'
 import type { Ask } from '../src/core/asks'
 import { DUST, contextPercent } from '../src/core/books'
 import { CHANGE_REFUSALS, COMMAND_REFUSALS, TYPED_BY_BOSS, after, bringFile, commandFailed, modelsOwnCall, ranLine, readCommand, silentRun, typedByPerson } from '../src/core/commands'
@@ -12,13 +12,17 @@ import type { ToolSpec } from '../src/core/frames'
 import type { AllowAsked } from '../src/core/gear'
 import { changesFiles, guardTool } from '../src/core/guard'
 import { brokenLine, wayOut, withMail, withOrdered, withTurn, withTyped, withoutTyped } from '../src/core/golive'
+import { hookedLine, whomText } from '../src/core/harness'
 import { HOOKS_CLOSED, ownTool, whenBroken } from '../src/core/hooks'
 import { SHUT } from '../src/core/kit'
 import type { KitFile } from '../src/core/kit'
 import { isLiveFolder, rescueFile, shortId } from '../src/core/live'
+import { ownLoop } from '../src/core/loop'
+import type { OwnLoop } from '../src/core/loop'
 import { basename, dirname, join as joinPath, key } from '../src/core/paths'
 import { PERMISSION_IDS, startMay } from '../src/core/permissions'
-import { oneLine, uuid, words } from '../src/core/text'
+import { FIRE, pasteLine } from '../src/core/remove'
+import { clip, oneLine, uuid, words } from '../src/core/text'
 import { MANAGER, PLUGIN } from '../src/core/types'
 import type { GearRow, PaneUi, Reading, Sys, TurnNote, View } from '../src/core/types'
 import { OFFICE_ELSEWHERE, statusLine, statusText, windowText } from '../src/core/view'
@@ -28,6 +32,7 @@ import type { ChangeDeps } from '../src/host/change'
 import { createOffice } from '../src/host/host'
 import type { SessionGear } from '../src/io/gear'
 import type { Office } from '../src/host/host'
+import { callFor, changedSince, crewAsk, crewsText, deleteCrew, halfQuestion, isCrewName, lookAtCrew, resumeDelete } from '../src/host/remove'
 import { defaultOffice, initOffice, knownCrews, officeLauncher, openOffice } from '../src/host/setup'
 import { checksOf } from '../src/io/checks'
 import type { Checks } from '../src/io/checks'
@@ -40,7 +45,7 @@ import { liveOf } from '../src/io/live'
 import { appendHookLine, held, lookupSeat, newLoad, officePaths, registerSeat } from '../src/io/office'
 import { realPaths } from '../src/io/real'
 import { dropMemberEnv, giveMemberEnv, jobFolder, kitEnv, sysOf, takeSeatEnv } from '../src/io/sys'
-import { platformOf } from '../src/io/window'
+import { platformOf, pluginFlag } from '../src/io/window'
 import { heldServer, judgePlugin, listedSkills, takeKit } from '../src/member/kit'
 import { createMember } from '../src/member/member'
 import type { MemberSide } from '../src/member/member'
@@ -120,7 +125,7 @@ function specOf(tools: readonly ToolSpec[], name: string): { description: string
   return { description: spec?.description ?? name, inputSchema: spec?.inputSchema ?? { type: 'object', properties: {} } }
 }
 
-const HELP = 'init <product> [folder] · open <product|folder> · hire <path> [name] · hire --custom <name> <job> · fire · bring · set · permissions [name] · catalog [word] · allow <name> <item …> · deny <name> <item …> · fetch [on|off] · sync <name> [later|done|off] · pause · resume · run · stop · talk · compact · clear · budget · close · limit · spend · instruct · instructions · uninstruct · hook · hooks · unhook · changes · back · now · status'
+const HELP = 'init <product> [folder] · open <product|folder> · delete <product|folder> · hire <path> [name] · hire --custom <name> <job> · fire · bring · set · permissions [name] · catalog [word] · allow <name> <item …> · deny <name> <item …> · fetch [on|off] · sync <name> [later|done|off] · pause · resume · run · stop · talk · compact · clear · budget · close · limit · spend · instruct · instructions · uninstruct · hook · hooks · unhook · changes · back · now · status'
 
 const CLOSED = 'The crew guard could not check this call; nothing was run.'
 
@@ -128,6 +133,8 @@ const CLOSED = 'The crew guard could not check this call; nothing was run.'
 type State = {
   role: Role
   sys: Sys | undefined
+  /** Where work goes on that Esc in the prompt must not end: it began with the session. */
+  loop: OwnLoop
   office: Office | undefined
   member: MemberSide | undefined
   /** The boss's hooks for the seat this session holds (G8); undefined in a session that holds none: there no hook runs. */
@@ -476,6 +483,107 @@ async function asked($: EngineInterface, st: State, question: string, labels: st
  */
 async function confirmed($: EngineInterface, st: State, ask: Ask, undone: string): Promise<boolean> {
   return (await asked($, st, ask.question, askLabels(ask), undone)) === ask.yes
+}
+
+/**
+ * A typed command that deletes something asks first (PROTOCOL 10). Undefined for the positive label; else what the boss reads:
+ * `no`, with the reason where he could not be asked. Never rejects.
+ */
+async function sure($: EngineInterface, st: State, ask: Ask, no: string): Promise<string | undefined> {
+  try {
+    return (await whole(st, () => $.ui.ask(ask.question, askLabels(ask)))) === ask.yes ? undefined : no
+  } catch (error) {
+    return dismissed(error) ? no : `${no}: ${askFailure(error)}`
+  }
+}
+
+/** How long a command waits for work that may take minutes. The engine gives a command ten seconds of its own. */
+const SOON_MS = 6000
+
+/** The answer of such work when it is there soon; else `later`, and the answer as lines of its own when it comes. `work` never rejects. */
+async function soon($: EngineInterface, work: Promise<string>, later: string): Promise<string> {
+  const first = await Promise.race([work, $.clock.sleep(SOON_MS).then(() => undefined, () => undefined)])
+
+  if (first !== undefined) return first
+
+  void work.then(text => text.split('\n').forEach(line => $.ui.log(line))).catch(() => undefined)
+
+  return later
+}
+
+/** `/crew fire <name>` once he said yes. What is not over in time may still be refused, so nothing is said to be done. `model`: the manager's, which reads this answer and not the line that comes later. */
+function firing($: EngineInterface, st: State, name: string, go: () => Promise<string>, model = false): Promise<string> {
+  return soon($, whole(st, go), `${name}: not done yet · ${model ? 'the boss will see a line that says how it ended; you will not, so ask for the status before you count on it' : 'a line says how it ended'}`)
+}
+
+/**
+ * `/crew delete [<crew>]` (PROTOCOL 20), typed in a session that stands outside that crew: a program cannot delete the folder it
+ * stands in, and Claude Code would write on in the conversation that is being deleted.
+ */
+async function deleteTyped($: EngineInterface, st: State, sys: Sys, typed: string): Promise<string> {
+  const here = st.office?.view()
+  const word = typed.trim().replace(/^(["'])(.*)\1$/, '$2')
+  // In the manager's own terminal its name means this crew, whatever other crew bears it too.
+  const target = here !== undefined && (word === '' || word === here.product) ? here.office : word
+
+  if (target === '') return `usage: /crew delete <crew>${await crewsText(sys)}`
+
+  if (here?.rows.some(row => row.name === target) === true && !(await isCrewName(sys, target))) return `${target} is a member: /crew fire ${target}`
+
+  const code = codeOf(sys)
+  // The manager's own terminal holds the office, wherever its conversation was begun.
+  const asker = { cwd: st.cwd, places: [st.cwd, $.plugin.root, ...(here === undefined ? [] : [here.office])], ...(code === undefined ? {} : { code }) }
+  const before = await lookAtCrew(sys, target, asker)
+
+  if ('error' in before) return before.error
+
+  if ('here' in before) {
+    const call = await callFor(sys, before.here, here?.product ?? word)
+
+    return `${here?.product ?? word} cannot be deleted from inside its own folder. Close this terminal, open a new one and run:\n${pasteLine(call, pluginFlag(sys, { pluginRoot: $.plugin.root, ...st.origin }).plugin)}`
+  }
+
+  const later = (product: string): string => `${product}: not done yet · a line says how it ended`
+
+  if ('half' in before) {
+    const { half } = before
+    const ask = halfQuestion(half)
+    const no = ask === undefined ? undefined : await sure($, st, ask, `${half.product} is not deleted`)
+
+    return no ?? soon($, whole(st, () => st.loop(() => resumeDelete(sys, half, uuid()))), later(half.product))
+  }
+
+  const { product, office } = before.doomed
+  const no = await sure($, st, crewAsk(before.doomed), `${product} is not deleted`)
+
+  if (no !== undefined) return no
+
+  // The question may have stood for an hour.
+  const now = await lookAtCrew(sys, office, asker)
+
+  if ('error' in now) return now.error
+  if (!('doomed' in now) || changedSince(before.doomed, now.doomed)) return `${product} changed since you were asked · type this again`
+
+  return soon($, whole(st, () => st.loop(() => deleteCrew(sys, now.doomed, uuid()))), later(product))
+}
+
+/** What the boss reads of an instruction, or of a hook, before it is dropped; undefined for an id there is none of. */
+async function dropQuestion(office: Office, what: 'instruction' | 'hook', word: string): Promise<Ask | undefined> {
+  // His file is read for it: an entry he wrote there a moment ago is one too.
+  await office.instructions()
+
+  const harness = office.harness()
+  const id = /^\d{1,9}$/.test(word.trim()) ? Number(word) : undefined
+
+  if (what === 'hook') {
+    const hook = harness.hooks?.find(one => one.id === id)
+
+    return hook === undefined ? undefined : dropAsk('hook', hook.id, hookedLine(hook).replace(/^hook \d+ · /, ''))
+  }
+
+  const instruction = harness.instructions.find(one => one.id === id)
+
+  return instruction === undefined ? undefined : dropAsk('instruction', instruction.id, `${whomText(instruction.for)} · ${clip(oneLine(instruction.text), 200)}`)
 }
 
 /**
@@ -990,6 +1098,7 @@ function beneathStopped(st: State, id: string | undefined, failed: boolean): boo
 /** The start of a load of this code: whose session it is, and its office or its member's side. */
 async function begin($: EngineInterface, st: State): Promise<void> {
   st.sys = await sysOf($)
+  st.loop = ownLoop()
 
   // A run the office started names its seat in the environment; the variables are taken so no child inherits them.
   // Before anything that a slow disk can hold up: a call of such a run is never let go unjudged (`tooEarly`).
@@ -1266,6 +1375,7 @@ async function becomeManager($: EngineInterface, st: State, officeDir: string, m
     pluginRoot: $.plugin.root,
     nonce,
     load: st.load,
+    loop: st.loop,
     // The manager rules are a section of the system prompt (`prompt.compose` below). The engine sends a changed
     // system prompt only to a conversation that has not made a request yet (measured); to one that has, the office
     // gives the rules once as context of its next prompt.
@@ -1744,8 +1854,17 @@ async function crewCommand($: EngineInterface, st: State, office: Office, args: 
       return custom ? await office.hire({ custom: true, ...(rest[1] === undefined ? {} : { name: rest[1] }), job: after(args, 3), cwd: st.cwd }) : await office.hire({ ...(rest[0] === undefined ? {} : { path: rest[0] }), ...(rest[1] === undefined ? {} : { name: rest[1] }), cwd: st.cwd })
     }
 
-    case 'fire':
-      return office.fire(name)
+    // The tool has asked by now, and runs it itself (`commandCall`): this is the typed way alone.
+    case 'fire': {
+      const asked = await office.fire(name)
+
+      if ('said' in asked) return asked.said
+
+      // Of one that is off the team already only the files are left: "not fired" would sound as if it were still there.
+      const no = asked.ask === undefined ? undefined : await sure($, st, asked.ask, asked.ask.yes === FIRE ? `${name} is not fired` : `nothing of ${name} was deleted`)
+
+      return no ?? (await firing($, st, name, asked.go))
+    }
 
     case 'bring':
       // The file is the rest of the line as typed: a path may hold spaces. Quotes around it are dropped.
@@ -1792,12 +1911,16 @@ async function crewCommand($: EngineInterface, st: State, office: Office, args: 
     case 'talk':
       return office.open(name)
 
-    // Neither asks first, as the pane's buttons do: typing the name is the confirmation.
+    // Typing the name is the confirmation: nothing is deleted, the history becomes a summary.
     case 'compact':
       return name === MANAGER ? compactAsked($, st) : office.compact(name)
 
-    case 'clear':
-      return office.clear(name)
+    // What deletes something asks, as the pane's button does. A name that is no member's is the office's to answer.
+    case 'clear': {
+      const no = !model && name !== MANAGER && office.view().rows.some(row => row.name === name) ? await sure($, st, clearAsk(name), `${name}: not cleared`) : undefined
+
+      return no ?? (await office.clear(name))
+    }
 
     case 'budget':
       return office.budget(name, Number((rest[1] ?? '').replace('+', '')))
@@ -1819,8 +1942,12 @@ async function crewCommand($: EngineInterface, st: State, office: Office, args: 
     case 'instructions':
       return office.instructions()
 
-    case 'uninstruct':
-      return office.uninstruct(name)
+    case 'uninstruct': {
+      const ask = model ? undefined : await dropQuestion(office, 'instruction', name)
+      const no = ask === undefined ? undefined : await sure($, st, ask, `instruction ${name} is not dropped`)
+
+      return no ?? (await office.uninstruct(name))
+    }
 
     // G8. Everything after `hook` is the office's to read, as typed: the command keeps its quotes and its spaces.
     case 'hook':
@@ -1829,8 +1956,12 @@ async function crewCommand($: EngineInterface, st: State, office: Office, args: 
     case 'hooks':
       return office.hooks()
 
-    case 'unhook':
-      return office.unhook(name)
+    case 'unhook': {
+      const ask = await dropQuestion(office, 'hook', name)
+      const no = ask === undefined ? undefined : await sure($, st, ask, `hook ${name} is not dropped`)
+
+      return no ?? (await office.unhook(name))
+    }
 
     // A change to Crew itself (PROTOCOL 18). Typing it is the yes, as everywhere.
     case 'changes':
@@ -1926,15 +2057,24 @@ async function commandCall($: EngineInterface, st: State, e: object & { agentId?
 
     // What `allow` would open stands under the question. One that would change nothing, or that names what is not
     // there, is answered as the command would answer it, and nothing is asked.
-    // Under `set` it says the same of a setting that opens something.
+    // Under `set` it says the same of a setting that opens something. `fire` has a question of its own, the one it has typed.
     const [, name = '', ...rest] = words(read.args)
+    const leaving = read.sub === 'fire' ? await office.fire(name) : undefined
+
+    if (leaving !== undefined && 'said' in leaving) return leaving.said
+
+    // He said yes to it before, and something was in use then: it is only finished.
+    if (leaving !== undefined && leaving.ask === undefined) return await firing($, st, name, leaving.go, true)
+
+    const own = leaving?.ask
+
     const facts = read.sub === 'allow' ? await office.allowFacts(words(read.args).slice(1)) : { lines: read.sub === 'set' ? await office.setFacts(name, rest) : await office.changeFacts(read.sub) }
 
     if ('error' in facts) return facts.error
     // Looking a name up may take seconds.
     if (!stillAsking(st, turn)) return ASK_ENDED
 
-    const { question, labels } = commandAsk(read.shown, facts.lines)
+    const { question, labels } = own === undefined ? commandAsk(read.shown, facts.lines) : { question: own.question, labels: askLabels(own) }
     let picked: { picked: string } | { error: unknown }
 
     try {
@@ -1943,7 +2083,7 @@ async function commandCall($: EngineInterface, st: State, e: object & { agentId?
       picked = { error }
     }
 
-    const verdict = commandAnswer(picked, read.shown)
+    const verdict = commandAnswer(picked, read.shown, own?.yes)
 
     if (!verdict.run) {
       // A no of a turn that has ended is not carried into the next one.
@@ -1957,6 +2097,14 @@ async function commandCall($: EngineInterface, st: State, e: object & { agentId?
 
     if (!stillAsking(st, turn)) return ASK_ENDED
 
+    if (leaving !== undefined) {
+      const answer = await firing($, st, name, leaving.go, true)
+
+      $.ui.log(ranLine(read.shown, answer))
+
+      return answer
+    }
+
     return await ranForBoss($, st, office, read, 'asked' in facts ? facts.asked : undefined)
   } finally {
     answered()
@@ -1964,7 +2112,7 @@ async function commandCall($: EngineInterface, st: State, e: object & { agentId?
 }
 
 export const register: Register = on => {
-  const st: State = { role: 'inert', sys: undefined, office: undefined, member: undefined, hooks: undefined, hosted: false, cwd: '', mail: [], drawing: false, drawAgain: false, drawn: '', status: undefined, load: newLoad(), nonce: '', decidedFor: '', cleared: false, alone: false, worked: false, typed: [], stored: [], terminal: false, hiddenAt: undefined, meter: undefined, cut: false, costless: false, interactive: false, window: undefined, closing: undefined, his: false, turns: 0, saidNo: false, saidNoAt: 0, chain: undefined, rights: {}, open: 0, landed: undefined, midTurn: false, checks: undefined, origin: undefined, mine: undefined, starting: undefined, startedAt: 0, kit: undefined, taken: undefined, calls: { told: false, ran: new Set(), stopped: new Set(), judged: new Map() }, broken: undefined }
+  const st: State = { role: 'inert', sys: undefined, loop: work => work(), office: undefined, member: undefined, hooks: undefined, hosted: false, cwd: '', mail: [], drawing: false, drawAgain: false, drawn: '', status: undefined, load: newLoad(), nonce: '', decidedFor: '', cleared: false, alone: false, worked: false, typed: [], stored: [], terminal: false, hiddenAt: undefined, meter: undefined, cut: false, costless: false, interactive: false, window: undefined, closing: undefined, his: false, turns: 0, saidNo: false, saidNoAt: 0, chain: undefined, rights: {}, open: 0, landed: undefined, midTurn: false, checks: undefined, origin: undefined, mine: undefined, starting: undefined, startedAt: 0, kit: undefined, taken: undefined, calls: { told: false, ran: new Set(), stopped: new Set(), judged: new Map() }, broken: undefined }
 
   on('session.start', async ($, e, next) => {
     let over = (): void => undefined
@@ -2694,13 +2842,17 @@ export const register: Register = on => {
     // An answer is shown as transcript lines the model never reads. The command's own output row is emptied for the
     // model (`session.append` above), and an emptied row draws nothing on the terminal: without these lines the
     // boss would see no answer at all (seen in a real terminal).
+    // In a session without a seat that row is left as it is, and draws: there the lines would say everything twice.
     const say = (text: string): { text: string } => {
-      for (const line of text.split('\n')) $.ui.log(line)
+      if (st.office !== undefined || st.member !== undefined) for (const line of text.split('\n')) $.ui.log(line)
 
       return { text }
     }
 
     if (unsure !== undefined) return say(st.broken === undefined ? commandFailed(unsure.error, await wayOutOf($, st)) : brokenLine(st.broken, await wayOutOf($, st)))
+
+    // From anywhere: a seat's own session gets the line to run elsewhere.
+    if (sub === 'delete') return say(await deleteTyped($, st, st.sys, after(e.args, 1)))
 
     // A member's session shows the team and changes nothing of it (design E21): its own window prints what its pane
     // draws, and opens that pane when the boss asks for it.
@@ -2786,6 +2938,12 @@ export const register: Register = on => {
     // Read only where a list of it is drawn: it can be a few hundred names.
     const gear = ui.tab === 'permissions' && ui.list !== '' ? await read($, gearAtom) : null
     const tell = (line: Promise<string>): void => void line.then(text => $.ui.toast(text)).catch(() => undefined)
+    // `drop` asks what the typed command asks.
+    const droppable = async (what: 'instruction' | 'hook', id: number): Promise<boolean> => {
+      const ask = st.office === undefined ? undefined : await dropQuestion(st.office, what, String(id)).catch(() => undefined)
+
+      return ask !== undefined && (await confirmed($, st, ask, `${what} ${id} is not dropped`))
+    }
     // An answer about a sync or a permission: a toast, and a transcript line too where it names a command the boss can
     // type (a refusal with its step, as `… · /crew sync payments later rides its next mail`): a toast clips and leaves.
     const answered = (line: Promise<string>): void =>
@@ -2828,10 +2986,10 @@ export const register: Register = on => {
       // One row of the harness tab is open at a time, an instruction's or a hook's.
       pickInstruction: id => moved(was => ({ ...was, instruction: was.instruction === id ? 0 : id, hook: 0 }), now => opened('instruction', id, now.instruction === id)),
       // What `/crew uninstruct <id>` does (G7).
-      drop: id => st.office !== undefined && tell(st.office.uninstruct(String(id))),
+      drop: id => void droppable('instruction', id).then(yes => yes && st.office !== undefined && tell(st.office.uninstruct(String(id)))),
       pickHook: id => moved(was => ({ ...was, hook: was.hook === id ? 0 : id, instruction: 0 }), now => opened('hook', id, now.hook === id)),
       // What `/crew unhook <id>` does (G8).
-      dropHook: id => st.office !== undefined && tell(st.office.unhook(String(id))),
+      dropHook: id => void droppable('hook', id).then(yes => yes && st.office !== undefined && tell(st.office.unhook(String(id)))),
       set: (seat, key, value) => st.office !== undefined && tell(st.office.set(seat, [`${key}=${value}`])),
       run: seat => st.office !== undefined && tell(st.office.run(seat)),
       pause: (seat, held) => st.office !== undefined && tell(st.office.pause(seat, held)),

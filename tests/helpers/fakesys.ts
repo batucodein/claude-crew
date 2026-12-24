@@ -61,6 +61,8 @@ export type FakeSys = Sys & {
    * Those reads do not reach the `onRead` handler. A later call for the same path replaces the earlier one.
    */
   failRead: (path: string, text: string, count: number) => void
+  /** Paths the machine refuses to look at or into (`EACCES`): `look` and `there` answer undefined for them, `list` nothing. */
+  refused: Set<string>
   logs: string[]
   /** When each file was last changed, by `key` of its path; one that is not named has time 0. A test moves it as another program would. */
   written: Map<string, number>
@@ -186,6 +188,47 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
     return undefined
   }
 
+  const refused = new Set<string>()
+  const isRefused = (path: string): boolean => [...refused].some(one => key(one) === key(path))
+
+  // What a folder holds, links on the way followed.
+  const listed = (asked: string): DirEntry[] => {
+    const path = landed(asked)
+
+    if (path === undefined) return []
+
+    const depth = segments(path).length
+    // Under a drive letter two names that differ only in case are one entry (`key` compares them the same way).
+    const windows = /^[A-Za-z]:/.test(norm(path))
+    const same = (name: string): string => (windows ? name.toLowerCase() : name)
+    const entries = new Map<string, DirEntry>()
+
+    for (const [name, text] of files) {
+      if (!isUnder(path, name) || key(name) === key(path)) continue
+
+      const parts = segments(name)
+      const child = parts[depth]
+
+      if (child === undefined) continue
+
+      if (parts.length === depth + 1) entries.set(same(child), { name: child, kind: 'file', size: text.length, mtimeMs: written.get(key(name)) ?? 0 })
+      else if (!entries.has(same(child))) entries.set(same(child), { name: child, kind: 'dir', size: 0, mtimeMs: 0 })
+    }
+
+    for (const name of links.keys()) {
+      const parts = segments(name)
+      const child = parts[depth]
+
+      if (child === undefined || !isUnder(path, name)) continue
+
+      // The folders above a link are there, as those above a file are.
+      if (parts.length === depth + 1) entries.set(same(child), { name: child, kind: 'other', size: 0, mtimeMs: 0 })
+      else if (!entries.has(same(child))) entries.set(same(child), { name: child, kind: 'dir', size: 0, mtimeMs: 0 })
+    }
+
+    return [...entries.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  }
+
   const spawn = (req: SpawnRequest): Child => {
     const call: SpawnRequest = { argv: [...req.argv], cwd: req.cwd, env: { ...req.env }, input: req.input }
     const out = channel<Chunk>()
@@ -247,6 +290,7 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
     logs,
     written,
     ssh,
+    refused,
     onSpawn: handler => {
       spawnHandler = handler
     },
@@ -292,41 +336,14 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
       written.set(key(path), clock.now)
     },
 
-    list: async asked => {
-      const path = landed(asked)
+    list: async asked => (isRefused(asked) ? [] : listed(asked)),
 
-      if (path === undefined) return []
+    look: async asked => (isRefused(asked) ? undefined : listed(asked)),
 
-      const depth = segments(path).length
-      // Under a drive letter two names that differ only in case are one entry (`key` compares them the same way).
-      const windows = /^[A-Za-z]:/.test(norm(path))
-      const same = (name: string): string => (windows ? name.toLowerCase() : name)
-      const entries = new Map<string, DirEntry>()
+    there: async asked => {
+      if (isRefused(asked)) return undefined
 
-      for (const [name, text] of files) {
-        if (!isUnder(path, name) || key(name) === key(path)) continue
-
-        const parts = segments(name)
-        const child = parts[depth]
-
-        if (child === undefined) continue
-
-        if (parts.length === depth + 1) entries.set(same(child), { name: child, kind: 'file', size: text.length, mtimeMs: written.get(key(name)) ?? 0 })
-        else if (!entries.has(same(child))) entries.set(same(child), { name: child, kind: 'dir', size: 0, mtimeMs: 0 })
-      }
-
-      for (const name of links.keys()) {
-        const parts = segments(name)
-        const child = parts[depth]
-
-        if (child === undefined || !isUnder(path, name)) continue
-
-        // The folders above a link are there, as those above a file are.
-        if (parts.length === depth + 1) entries.set(same(child), { name: child, kind: 'other', size: 0, mtimeMs: 0 })
-        else if (!entries.has(same(child))) entries.set(same(child), { name: child, kind: 'dir', size: 0, mtimeMs: 0 })
-      }
-
-      return [...entries.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+      return storedName(asked) !== undefined || listed(asked).length > 0 || [...links.keys()].some(from => key(from) === key(asked))
     },
 
     remove: async asked => {
@@ -411,6 +428,12 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
     },
 
     storeKeys: async (prefix = '') => [...store.keys()].filter(name => name.startsWith(prefix)),
+
+    storeDrop: async name => {
+      store.delete(name)
+
+      return true
+    },
 
     classify: async (text, labels) => {
       try {

@@ -2503,6 +2503,9 @@ describe('the deny texts, word for word (docs/MODULES.md: the model acts on them
     expect(guardTool(manager(), 'SendMessage', { to: 'shop-qa', message: 'hi' })).toBe('Use the crew send tool to reach qa.')
     expect(guardTool(manager(), 'Write', { file_path: OFFICE + '/crew.json', content: '{}' })).toBe("That file is the office's own; the boss changes the team with /crew.")
     expect(guardTool(manager(), 'Bash', { command: `cat ${OFFICE}/.crew/host.json` })).toBe("That file is the office's own; the boss changes the team with /crew.")
+    // A crew that is being deleted: what its note says is acted on without a question (PROTOCOL 20).
+    expect(guardTool(manager(), 'Write', { file_path: `${OFFICE}/.crew-gone-1/note.json`, content: '{}' })).toBe("That file is the office's own; the boss changes the team with /crew.")
+    expect(guardTool(manager(), 'Bash', { command: `echo {} > ${OFFICE}/.crew-gone-12/note.json` })).toBe("That file is the office's own; the boss changes the team with /crew.")
   })
 })
 

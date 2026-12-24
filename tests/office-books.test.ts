@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import type { HostFile, Reading, SpendLine } from '../src/core/types'
 import { loadHost, readSpend } from '../src/io/office'
-import { HOME, MANAGER_SESSION, MINUTE, NOON, OFFICE, SECOND, latch, simOf as wired } from './helpers/sim'
+import { fire, HOME, latch, MANAGER_SESSION, MINUTE, NOON, OFFICE, SECOND, simOf as wired } from './helpers/sim'
 import type { MemberRun, Sim } from './helpers/sim'
 import { SLOW } from './helpers/slow'
 
@@ -1549,7 +1549,7 @@ describe('/crew spend and the manager’s spend tool: what the log says a period
       return { costUsd: 0.5 }
     })
     await order(sim)
-    expect(await sim.office.fire('orders')).toBe('orders was let go')
+    expect(await fire(sim.office, 'orders')).toBe('orders was let go · its files are deleted · its conversation stays with yours of /code/orders')
     await sim.settle()
 
     expect(sim.host().spend).toEqual({ month: '2026-11', seats: { orders: 0.5 } })

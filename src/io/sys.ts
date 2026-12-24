@@ -24,6 +24,8 @@ const RUN_MS = 30_000
  * never measured on a real system.
  */
 const LIMIT_SLACK_MS = 50
+/** How the engine ends its error for a path that is not there. A refusal ends with another code (`EACCES`), so the two can be told apart (both were seen on macOS). */
+const NOT_THERE = /failed: ENOENT$/
 
 function reason(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -145,7 +147,8 @@ function childOf($: EngineInterface, req: { argv: string[]; cwd: string; env: Re
  * `$.process.spawn`: chunks until the child ends, `exit` with its code (-1 when it could not start, null when it was
  * stopped), `stop()` = the stream's `return()`; `real` = `$.fs.stat(path, { resolve: true })` as `{ path: realPath ??
  * path, kind }`, undefined when nothing is there; `remove` answers false where `$.fs.remove` rejects and `rename` =
- * `$.fs.rename`; `sleep` = `$.clock.sleep`; `sshEnv` reads the two variables that name git's ssh program, and one that
+ * `$.fs.rename`; `look` and `there` say undefined where the engine refuses, which `list` and `real` answer like a path
+ * that is not there; `sleep` = `$.clock.sleep`; `sshEnv` reads the two variables that name git's ssh program, and one that
  * cannot be read counts as unset. The `store…` calls are the registry (src/io/registry.ts): files below the home
  * folder, with the engine's `$.store` behind them for the rows an older Crew wrote.
  */
@@ -156,7 +159,7 @@ export async function sysOf($: EngineInterface): Promise<Sys> {
   // With the variable the file lies in the folder; without it, beside the folder.
   const claude = config !== undefined ? { folder: config, file: join(config, '.claude.json') } : home !== undefined ? { folder: join(home, '.claude'), file: join(home, '.claude.json') } : undefined
 
-  const machine: Omit<Sys, 'storeGet' | 'storeSet' | 'storeEnsure' | 'storeKeys'> = {
+  const machine: Omit<Sys, 'storeGet' | 'storeSet' | 'storeEnsure' | 'storeKeys' | 'storeDrop'> = {
     now: () => $.clock.now(),
 
     read: async path => {
@@ -176,6 +179,24 @@ export async function sysOf($: EngineInterface): Promise<Sys> {
         return entries.map((entry): DirEntry => ({ name: entry.name, kind: entry.kind, size: entry.size, mtimeMs: entry.mtimeMs }))
       } catch {
         return []
+      }
+    },
+
+    look: async path => {
+      try {
+        return (await $.fs.list(path)).map((entry): DirEntry => ({ name: entry.name, kind: entry.kind, size: entry.size, mtimeMs: entry.mtimeMs }))
+      } catch (error) {
+        return NOT_THERE.test(reason(error)) ? [] : undefined
+      }
+    },
+
+    there: async path => {
+      try {
+        await $.fs.stat(path)
+
+        return true
+      } catch (error) {
+        return NOT_THERE.test(reason(error)) ? false : undefined
       }
     },
 

@@ -654,6 +654,10 @@ export type Sys = {
   write: (path: string, text: string) => Promise<void>
   /** Entries of a folder; empty when it is missing. */
   list: (path: string) => Promise<DirEntry[]>
+  /** The same for a caller that may not take a refusal for an empty folder (one that deletes): undefined for a folder that is there and cannot be listed. */
+  look: (path: string) => Promise<DirEntry[] | undefined>
+  /** Whether something lies at a path. Undefined when the machine refuses to say, which is not the same as nothing. */
+  there: (path: string) => Promise<boolean | undefined>
   /** Removes one file or one empty folder. False when it could not (nothing is there, a folder that holds something, a file another process has open). Never rejects. */
   remove: (path: string) => Promise<boolean>
   /** Moves one regular file in one step, over a file that is at `to` already: a reader finds the old file or the new one, never half of one. Rejects when it cannot. */
@@ -680,6 +684,8 @@ export type Sys = {
   storeEnsure: (key: string, value: unknown) => Promise<boolean>
   /** Every key the registry holds; with `prefix`, those that start with it. */
   storeKeys: (prefix?: string) => Promise<string[]>
+  /** Takes a row away, its file too. False when the file is still there. */
+  storeDrop: (key: string) => Promise<boolean>
   /** One small-model classification; undefined when it could not be made. */
   classify: (text: string, labels: string[]) => Promise<string | undefined>
   /** A line for the debug log. */

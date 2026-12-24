@@ -43,7 +43,7 @@ export const NOT_HIS = "NOT RUN: this turn was not started by a prompt of the bo
 export const UNSEEN_TEXT = 'NOT RUN: a crew command is one line of visible characters. The boss types this one himself.'
 export const TOO_LONG = 'NOT RUN: too long to show the boss in one question (400 characters at most). He types this one himself.'
 export const BUDGET_DIGITS = 'NOT RUN: a budget amount is digits only.'
-export const OFFICE_TYPED = 'NOT RUN: /crew init and /crew open are typed by the boss.'
+export const OFFICE_TYPED = 'NOT RUN: /crew init, /crew open and /crew delete are typed by the boss.'
 export const HOOKS_TYPED = "NOT RUN: hooks are the boss's own programs: he types /crew hook, /crew hooks and /crew unhook himself."
 export const OWN_COMPACT = 'NOT RUN: your own conversation cannot be compacted from inside its turn. The boss types /crew compact manager.'
 export const SPACED_NAME = 'NOT RUN: a name before the text holds a space. Write several names as orders,payments, with no space.'
@@ -139,7 +139,7 @@ export const FORMS = [
   'uninstruct <id>',
   'back',
   'now',
-  'typed by the boss himself: /crew alone, init, open, hook, hooks, unhook, compact manager',
+  'typed by the boss himself: /crew alone, init, open, delete, hook, hooks, unhook, compact manager',
 ].join('\n')
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -176,7 +176,7 @@ const READS: ReadonlyMap<string, number> = new Map([
 ])
 
 const ALL_THAT_FOLLOWS: ReadonlySet<string> = new Set(['set', 'sync', 'bring', 'instruct', 'allow', 'deny'])
-const TYPED_ONLY: ReadonlySet<string> = new Set(['init', 'open', 'hook', 'hooks', 'unhook'])
+const TYPED_ONLY: ReadonlySet<string> = new Set(['init', 'open', 'delete', 'hook', 'hooks', 'unhook'])
 
 // What is no visible character, or a space other than the plain one: control and format characters (zero width,
 // direction marks, the soft hyphen, tag characters), lone surrogates, private-use and unassigned code points, the line
@@ -273,7 +273,7 @@ export function readCommand(command: unknown): CommandRead {
 
   if (UNSEEN.test(command)) return { kind: 'refused', text: UNSEEN_TEXT }
 
-  if (sub === 'init' || sub === 'open') return { kind: 'refused', text: OFFICE_TYPED }
+  if (sub === 'init' || sub === 'open' || sub === 'delete') return { kind: 'refused', text: OFFICE_TYPED }
   if (TYPED_ONLY.has(sub)) return { kind: 'refused', text: HOOKS_TYPED }
   if (sub === 'compact' && rest[0] === MANAGER) return { kind: 'refused', text: OWN_COMPACT }
   // Neither can be shown so that the boss reads the words that run: a word the question shows with both kinds of

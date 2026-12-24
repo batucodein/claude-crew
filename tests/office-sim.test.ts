@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { newLoad } from '../src/io/office'
 import { createMember } from '../src/member/member'
-import { DAY, HOME, MINUTE, NOON, OFFICE, PLUGIN_ROOT, SECOND, latch, simOf } from './helpers/sim'
+import { DAY, fire, HOME, latch, MINUTE, NOON, OFFICE, PLUGIN_ROOT, SECOND, simOf } from './helpers/sim'
 import type { MemberRun, Sim } from './helpers/sim'
 import { SLOW } from './helpers/slow'
 import { wake } from './helpers/wake'
@@ -1451,16 +1451,21 @@ describe('one office per office folder (PROTOCOL 1)', () => {
       expect(store.get(`seat:${before}`)).toEqual({ office: OFFICE, seat: 'orders' })
     })
 
-    test('it lets somebody go: what that member left running is not its to end any more', async () => {
-      const { sim } = await between(path => path === `${OFFICE}/.crew/outbox/office/${DAY}.jsonl`)
+    test('it lets somebody go, and the new load begins as the run ends: what that member left running is not its to end any more, and nobody goes', async () => {
+      const sim = await simOf({ members: ['orders'], load: OLD })
+      const row = sim.sys.store.get(`office:${OFFICE}`) as object
 
-      sim.script('orders', async run => void (await run.stopped))
+      sim.script('orders', async run => {
+        await run.stopped
+        sim.sys.store.set(`office:${OFFICE}`, { ...row, load: NEW })
+      })
       await feature(sim, ['orders'])
       sim.left.set(9002, sim.member('orders').sessionId)
-      await sim.office.fire('orders')
+      expect(await fire(sim.office, 'orders')).toBe('orders is not fired: its run could not be ended · type /crew fire orders again')
       await sim.rest()
       expect(sim.sys.store.get(`office:${OFFICE}`)).toMatchObject({ load: NEW })
       expect(sim.ended).toEqual([])
+      expect(sim.sys.files.get(`${OFFICE}/crew.json`)).toContain('"orders"')
     })
   })
 
@@ -1628,13 +1633,13 @@ describe('the boss’s hand on the team (PROTOCOL 6 Roster, PROTOCOL 10 Commands
     expect(sim.open()).toEqual(['m1', 'm2', 'or1'])
     expect(sim.pending('payments')).toEqual(['m2', 'or1'])
 
-    expect(await sim.office.fire('payments')).toBe('payments was let go')
+    expect(await fire(sim.office, 'payments')).toBe('payments was let go · its files are deleted · its conversation stays with yours of /code/payments')
     await sim.settle()
 
     expect(sim.crew().members.map(member => member.name)).toEqual(['orders'])
     expect(sim.crew().retired).toEqual([{ name: 'payments', tag: 'pa' }])
     expect(sim.host().pending.payments).toBeUndefined()
-    expect(sim.sys.store.get(`seat:${session}`)).toBeNull()
+    expect(sim.sys.store.has(`seat:${session}`)).toBe(false)
     expect(await wrote(sim)).toEqual(['notice office→orders', 'notice office→manager (urgent)', 'notice office→manager'])
     // The manager hears of the order that is gone at once, and with it that the team changed.
     expect(sim.handed[0]?.ids).toEqual(['o2', 'o3'])
@@ -1647,7 +1652,7 @@ describe('the boss’s hand on the team (PROTOCOL 6 Roster, PROTOCOL 10 Commands
     // PROTOCOL 1 Names: a fired member's name is not used again.
     expect(await sim.office.hire({ path: '/code/payments', name: 'payments', cwd: HOME })).not.toStartWith('hired')
     expect(sim.crew().members.map(member => member.name)).toEqual(['orders'])
-    expect(await sim.office.fire('payments')).toBe('no member payments')
+    expect(await fire(sim.office, 'payments')).toBe('no member payments')
   })
 
   test('fire ends the member’s run', async () => {
@@ -1656,7 +1661,7 @@ describe('the boss’s hand on the team (PROTOCOL 6 Roster, PROTOCOL 10 Commands
     sim.script('orders', async run => void (await run.stopped))
     await feature(sim, ['orders'])
     expect(sim.runs[0]?.ended).toBe('running')
-    expect(await sim.office.fire('orders')).toBe('orders was let go')
+    expect(await fire(sim.office, 'orders')).toBe('orders was let go · its files are deleted · its conversation stays with yours of /code/orders')
     await sim.settle()
 
     expect(sim.runs[0]?.ended).toBe('stopped')
@@ -1820,8 +1825,8 @@ describe('crew.json edited by hand (PROTOCOL 2 Files, PROTOCOL 6 Roster)', () =>
     expect(sim.pending('payments')).toEqual(['m2'])
     expect(sim.open()).toContain('m2')
     expect(sim.shown.toasts).toEqual([
-      'payments is missing from crew.json, or its entry there is not valid: kept. /crew fire payments lets it go.',
-      'inventory is missing from crew.json, or its entry there is not valid: kept. /crew fire inventory lets it go.',
+      'payments is missing from crew.json, or its entry there is not valid: kept. /crew fire payments lets it go and deletes its files.',
+      'inventory is missing from crew.json, or its entry there is not valid: kept. /crew fire inventory lets it go and deletes its files.',
     ])
 
     // A setting changed in the same edit still holds.
@@ -2431,7 +2436,7 @@ describe('what a run left running (PROTOCOL 6 Leftovers)', () => {
     await sim.rest()
     expect(sim.ended).toEqual([9001])
 
-    expect(await sim.office.fire('payments')).toBe('payments was let go')
+    expect(await fire(sim.office, 'payments')).toBe('payments was let go · its files are deleted · its conversation stays with yours of /code/payments')
     await sim.rest()
     expect(sim.ended).toEqual([9001, 9002])
     expect([...sim.left.keys()]).toEqual([9003])

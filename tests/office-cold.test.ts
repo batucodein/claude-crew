@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { MINUTE, SECOND, latch, simOf } from './helpers/sim'
+import { fire, latch, MINUTE, SECOND, simOf } from './helpers/sim'
 import type { MemberRun, Sim } from './helpers/sim'
 import { SLOW } from './helpers/slow'
 import { wake } from './helpers/wake'
@@ -92,7 +92,7 @@ describe('whatever becomes of the first run of a cold start, the runs it held ba
 
     sim.knobs.slowAnswer.set('orders', latch().opened)
     await feature(sim, TEAM)
-    expect(await sim.office.fire('orders')).toBe('orders was let go')
+    expect(await fire(sim.office, 'orders')).toBe('orders was let go · its files are deleted · its conversation stays with yours of /code/orders')
     await sim.settle()
     await sim.pass(30 * SECOND)
     expect(ran(sim)).toEqual(['inventory', 'payments'])

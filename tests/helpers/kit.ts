@@ -223,10 +223,12 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
   for (const [key, value] of Object.entries(init.store ?? {})) sys.store.set(key, value)
 
   sys.onExec((argv, opts) => {
-    const played = git.exec(argv) ?? m.answers(argv, { ...opts })
+    const played = git.exec(argv, opts) ?? m.answers(argv, { ...opts })
 
     if (played !== undefined) return played
     if (argv.includes('--version')) return { code: 0, stdout: '2.1.319 (Claude Code)\n', stderr: '' }
+    // `claude project purge <folder>`: Claude Code holds no conversation of a folder, unless a test says otherwise.
+    if (argv.includes('purge')) return { code: 1, stdout: '', stderr: `No Claude Code project data found for ${argv[argv.indexOf('purge') + 1] ?? ''} under /.claude.\n` }
     if (argv.includes('agents')) return { code: 0, stdout: JSON.stringify(m.live.map((sessionId, at) => ({ sessionId, kind: 'interactive', pid: 4000 + at }))), stderr: '' }
 
     return { code: -1, stdout: '', stderr: `no such command: ${argv[0] ?? ''}` }
@@ -282,7 +284,7 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
   on('fs.list', async (_, e) => {
     tick('fs.list', e.path)
 
-    if ((await sys.real(e.path))?.kind !== 'dir') return { deny: `ENOENT: no such file or directory, scandir '${e.path}'` }
+    if ((await sys.real(e.path))?.kind !== 'dir') return { deny: `$.fs.list(${e.path}) failed: ENOENT` }
 
     return { value: (await sys.list(e.path)).map(entry => ({ ...entry, isLink: false })) }
   })
@@ -291,7 +293,7 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
 
     const found = await sys.real(e.path)
 
-    if (found === undefined) return { deny: `ENOENT: no such file or directory, stat '${e.path}'` }
+    if (found === undefined) return { deny: `$.fs.stat(${e.path}) failed: ENOENT` }
 
     const size = found.kind === 'file' ? ((await sys.read(found.path)) ?? '').length : 0
 

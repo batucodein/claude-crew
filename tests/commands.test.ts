@@ -78,15 +78,15 @@ describe('what answers the list of forms: nothing runs, no pane opens', () => {
     for (const form of ['hire <path> [name]', 'hire --custom <name> <job>', 'fire <name>', 'bring <name> [file]', 'set <name> key=value …', 'set <name> base=<branch>', 'fetch [on|off]', 'sync <name> [later|done|off]', 'pause all', 'resume <name|all>', 'run <name>', 'talk <name>', 'compact <name>', 'clear <name>', 'budget <work|today> +<n>', 'limit <name|manager|all> <usd|none|default>', 'instruct <all|manager|name[,name]> <text>', 'instructions', 'uninstruct <id>', 'back', 'now']) {
       expect(lines.indexOf(form)).toBeGreaterThan(5)
     }
-    expect(lines.at(-1)).toBe('typed by the boss himself: /crew alone, init, open, hook, hooks, unhook, compact manager')
+    expect(lines.at(-1)).toBe('typed by the boss himself: /crew alone, init, open, delete, hook, hooks, unhook, compact manager')
     expect(lines.every(line => line.trim() === line && line !== '')).toBe(true)
   })
 })
 
 describe('typed by the boss only, whatever the turn', () => {
-  test('`init` and `open`', () => {
-    for (const command of ['init', 'init shop', 'init shop /home/b/crew/shop', 'open', 'open shop', '/crew open shop', '"init" shop', "'open'"]) expect([command, text(command)]).toEqual([command, OFFICE_TYPED])
-    expect(OFFICE_TYPED).toBe('NOT RUN: /crew init and /crew open are typed by the boss.')
+  test('`init`, `open` and `delete`', () => {
+    for (const command of ['init', 'init shop', 'init shop /home/b/crew/shop', 'open', 'open shop', '/crew open shop', '"init" shop', "'open'", 'delete', 'delete shop', '/crew delete shop', 'delete "shop"', "'delete' shop"]) expect([command, text(command)]).toEqual([command, OFFICE_TYPED])
+    expect(OFFICE_TYPED).toBe('NOT RUN: /crew init, /crew open and /crew delete are typed by the boss.')
   })
 
   test('`hook`, `hooks` and `unhook`, also in quotes', () => {

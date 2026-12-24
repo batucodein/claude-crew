@@ -1263,19 +1263,24 @@ describe('the boss’s commands reach the office and print its answer (PROTOCOL 
     expect(m.sys.files.get(PATHS.kitSettings('orders', 'window'))).not.toContain('disableClaudeAiConnectors')
   })
 
-  session('/crew fire <name>: off the roster, its name retired, its registry row gone', async ($, on) => {
+  session('/crew fire <name>: after a yes off the roster, its name retired, its registry row gone', async ($, on) => {
     const m = await managed(on)
 
     await boot($, m)
-    expect(await crew($, 'fire orders')).toContain('orders')
+    expect(await crew($, 'fire orders')).toBe('orders is not fired')
+    expect(teamOf(await roster(m)).map(one => one.name)).toEqual(['orders', 'payments'])
+    m.pick = () => 'Fire'
+    expect(await crew($, 'fire orders')).toBe(`orders was let go · its files are deleted · its conversation stays with yours of ${CODE}/orders`)
+    expect(m.dialogs.map(one => [one.question.split('\n')[0], one.labels])).toEqual(Array.from({ length: 2 }, () => ['Fire orders and delete its files. Are you sure?', ['Cancel', 'Fire']]))
 
     const left = await roster(m)
 
     expect(teamOf(left).map(one => one.name)).toEqual(['payments'])
     expect(left.retired.map(one => one.name)).toEqual(['orders'])
-    expect(m.registry.get(`seat:${SID_ORDERS}`) ?? null).toBeNull()
+    expect(m.registry.has(`seat:${SID_ORDERS}`)).toBe(false)
     expect(names(await crew($, 'status'))).toEqual(['manager', 'payments', 'crew-dev'])
-    expect(await crew($, 'fire orders')).toContain('orders')
+    expect(await crew($, 'fire orders')).toBe('no member orders')
+    expect(m.dialogs).toHaveLength(2)
     expect((await hired(m)).map(one => one.name)).toEqual(['payments'])
   })
 

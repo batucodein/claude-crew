@@ -129,16 +129,21 @@ describe('/crew instruct, /crew instructions, /crew uninstruct as the boss types
     expect(await crew($, 'instruct orders,payments Answer the boss in Turkish.')).toBe('instruction 2 · orders, payments · 7 tokens')
     expect(await crew($, `instruct manager ${PLAN}`)).toBe('instruction 3 · manager · 8 tokens')
     expect(await crew($, 'instructions')).toBe('1 · all · Never change a file under migrations/.\n2 · orders, payments · Answer the boss in Turkish.\n3 · manager · Write a plan before every order.')
+    // What he wrote goes for good, so he is asked. An id there is none of is said at once.
+    expect(await crew($, 'uninstruct 2')).toBe('instruction 2 is not dropped')
+    m.pick = () => 'Drop'
     expect(await crew($, 'uninstruct 2')).toBe('instruction 2 dropped · orders, payments')
     expect(await crew($, 'uninstruct 2')).toBe('no instruction 2')
+    expect(m.dialogs).toEqual(Array.from({ length: 2 }, () => ({ question: 'Drop instruction 2? Are you sure?\norders, payments · Answer the boss in Turkish.', labels: ['Cancel', 'Drop'] })))
 
-    expect(m.lines.slice(-8)).toEqual([
+    expect(m.lines.slice(-9)).toEqual([
       'instruction 1 · all · 10 tokens',
       'instruction 2 · orders, payments · 7 tokens',
       'instruction 3 · manager · 8 tokens',
       '1 · all · Never change a file under migrations/.',
       '2 · orders, payments · Answer the boss in Turkish.',
       '3 · manager · Write a plan before every order.',
+      'instruction 2 is not dropped',
       'instruction 2 dropped · orders, payments',
       'no instruction 2',
     ])
@@ -232,14 +237,18 @@ describe('/crew hook, /crew hooks, /crew unhook as the boss types them (G8 Comma
     expect(await crew($, 'hook orders,payments guard before Bash node check-commit.js')).toBe('hook 1 · orders, payments · guard before Bash · node check-commit.js')
     expect(await crew($, 'hook all help after * node log.js')).toBe('hook 2 · all · help after * · node log.js')
     expect(await crew($, 'hooks')).toBe('1 · orders, payments · guard before Bash · node check-commit.js\n2 · all · help after * · node log.js')
+    expect(await crew($, 'unhook 2')).toBe('hook 2 is not dropped')
+    m.pick = () => 'Drop'
     expect(await crew($, 'unhook 2')).toBe('hook 2 dropped · all')
     expect(await crew($, 'unhook 2')).toBe('no hook 2')
+    expect(m.dialogs).toEqual(Array.from({ length: 2 }, () => ({ question: 'Drop hook 2? Are you sure?\nall · help after * · node log.js', labels: ['Cancel', 'Drop'] })))
 
-    expect(m.lines.slice(-6)).toEqual([
+    expect(m.lines.slice(-7)).toEqual([
       'hook 1 · orders, payments · guard before Bash · node check-commit.js',
       'hook 2 · all · help after * · node log.js',
       '1 · orders, payments · guard before Bash · node check-commit.js',
       '2 · all · help after * · node log.js',
+      'hook 2 is not dropped',
       'hook 2 dropped · all',
       'no hook 2',
     ])
@@ -329,6 +338,7 @@ describe('the manager reads the boss’s instructions as context beside a prompt
     expect(m.prompts.at(-1)?.context).toEqual([harnessText([{ id: 1, for: 'manager', text: PLAN }, { id: 3, for: 'all', text: 'Never change a file under migrations/.' }])])
     await m.clock.settle()
 
+    m.pick = () => 'Drop'
     await crew($, 'uninstruct 1')
     await crew($, 'uninstruct 3')
     await typed($, 'And now?')

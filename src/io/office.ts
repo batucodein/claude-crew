@@ -1185,9 +1185,9 @@ export async function lookupSeat(sys: Sys, sessionId: string): Promise<{ office:
   return office === undefined || seat === undefined ? undefined : { office, seat, ...(from.length === 0 ? {} : { from }), ...(moved === undefined ? {} : { moved }) }
 }
 
-/** Stores null: `Sys` has no call that removes a key, and null reads as "not registered". */
-export function forgetSeat(sys: Sys, sessionId: string): Promise<void> {
-  return sys.storeSet(`seat:${sessionId}`, null)
+/** The conversation holds no seat any more: its row goes, its file too. */
+export async function forgetSeat(sys: Sys, sessionId: string): Promise<void> {
+  await sys.storeDrop(`seat:${sessionId}`)
 }
 
 /**
@@ -1224,6 +1224,51 @@ export async function registeredCrews(sys: Sys): Promise<string[]> {
 
     return []
   }
+}
+
+/**
+ * The folders the rows of the seats name, each once. A name leads to one folder alone (`crew:<product>`, `crews`), so of two
+ * crews that bear one name only the one registered last is found by it; its seats still name the other. Never rejects.
+ */
+export async function seatedOffices(sys: Sys): Promise<string[]> {
+  const found = new Map<string, string>()
+
+  for (const name of await sys.storeKeys('seat:').catch(() => [])) {
+    const row = await lookupSeat(sys, name.slice('seat:'.length))
+
+    if (row !== undefined && !found.has(key(row.office))) found.set(key(row.office), row.office)
+  }
+
+  return [...found.values()]
+}
+
+/** An office that is gone is no crew any more: the rows that name it go. Two crews may bear one name, and then the rows can be another folder's: those stay. */
+export async function forgetCrew(sys: Sys, office: string): Promise<void> {
+  try {
+    for (const [name, folder] of Object.entries(await crewRows(sys))) if (key(folder) === key(office)) await sys.storeDrop(`crew:${name}`)
+
+    const crews = await storedCrews(sys)
+    const left = Object.entries(crews).filter(([, folder]) => key(folder) !== key(office))
+
+    if (left.length === 0) await sys.storeDrop('crews')
+    else if (left.length < Object.keys(crews).length) await sys.storeSet('crews', Object.fromEntries(left))
+  } catch (error) {
+    sys.log(`${office} was not taken off the list of crews: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+/** Every conversation the registry gives a seat of an office to, with the ones it had before. */
+export async function seatRows(sys: Sys, office: string): Promise<{ id: string; seat: string; from: string[] }[]> {
+  const rows: { id: string; seat: string; from: string[] }[] = []
+
+  for (const name of await sys.storeKeys('seat:').catch(() => [])) {
+    const id = name.slice('seat:'.length)
+    const row = await lookupSeat(sys, id)
+
+    if (row !== undefined && key(row.office) === key(office)) rows.push({ id, seat: row.seat, from: [...(row.from ?? []), ...(row.moved === undefined ? [] : [row.moved])] })
+  }
+
+  return rows
 }
 
 /** Every row `crew:<product>` as name → folder. Rejects when the registry's keys cannot be listed. */

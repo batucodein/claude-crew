@@ -7,7 +7,7 @@ import type { WindowLine } from '../src/core/types'
 import type { HookLine } from '../src/core/hooks'
 import { appendHookLine, loadHarness, loadHost } from '../src/io/office'
 import { appendWindow, writeBeat } from '../src/io/window'
-import { HOME, MANAGER_SESSION, MINUTE, OFFICE, SECOND, latch, simOf } from './helpers/sim'
+import { fire, HOME, latch, MANAGER_SESSION, MINUTE, OFFICE, SECOND, simOf } from './helpers/sim'
 import type { MemberRun, Sim } from './helpers/sim'
 import { wake } from './helpers/wake'
 
@@ -574,14 +574,29 @@ describe('/crew instruct, /crew instructions, /crew uninstruct (G7 Commands)', (
     expect(await sim.office.instructions()).toBe(`1 · all · ${MIGRATIONS}\n2 · orders, payments · Before a commit: run the tests\n3 · manager · Plan first.`)
   })
 
-  test('a member that was let go stays named in its instructions: the list marks it', async () => {
+  test('a name that is on no member is marked in the list', async () => {
     const sim = await simOf({ members: ['orders', 'payments'] })
 
     await sim.office.instruct('orders,payments', TURKISH)
-    expect(await sim.office.fire('payments')).toStartWith('payments was let go')
+    await sim.sys.write(sim.paths.harness, `${JSON.stringify({ v: 1, instructions: [{ id: 1, for: ['orders', 'search'], text: TURKISH }] })}\n`)
+    await sim.tick(5 * SECOND)
 
-    expect(await sim.office.instructions()).toBe(`1 · orders, payments (no such seat) · ${TURKISH}`)
-    expect(fileOf(sim)).toEqual({ v: 1, instructions: [{ id: 1, for: ['orders', 'payments'], text: TURKISH }] })
+    expect(await sim.office.instructions()).toBe(`1 · orders, search (no such seat) · ${TURKISH}`)
+  })
+
+  test('a member that is let go takes what was for it alone with it, and its name goes out of what is for others too', async () => {
+    const sim = await simOf({ members: ['orders', 'payments'] })
+
+    await sim.office.instruct('orders,payments', TURKISH)
+    await sim.office.instruct('payments', 'Amounts are in cents.')
+    await sim.office.instruct('all', MIGRATIONS)
+
+    const asked = await sim.office.fire('payments')
+
+    expect('go' in asked && asked.ask?.question).toContain('\nYour 1 instruction for payments alone goes too.\n')
+    expect('go' in asked && (await asked.go())).toStartWith('payments was let go')
+    expect(await sim.office.instructions()).toBe(`1 · orders · ${TURKISH}\n3 · all · ${MIGRATIONS}`)
+    expect(fileOf(sim)).toEqual({ v: 1, instructions: [{ id: 1, for: ['orders'], text: TURKISH }, { id: 3, for: 'all', text: MIGRATIONS }] })
   })
 })
 

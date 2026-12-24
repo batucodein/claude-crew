@@ -8,7 +8,7 @@ import { guardTool } from '../src/core/guard'
 import type { TypedPrompt } from '../src/core/types'
 import { codeOf } from '../src/io/code'
 import { loadCrew, loadHost, lookupSeat, saveCrew } from '../src/io/office'
-import { HOME, MANAGER_SESSION, OFFICE, PLUGIN_ROOT, SECOND, latch, simOf } from './helpers/sim'
+import { fire, HOME, latch, MANAGER_SESSION, OFFICE, PLUGIN_ROOT, SECOND, simOf } from './helpers/sim'
 import type { MemberRun, Sim } from './helpers/sim'
 import { SLOW } from './helpers/slow'
 import { wake } from './helpers/wake'
@@ -108,7 +108,7 @@ describe('the member that changes Crew comes with every office', () => {
   test('it cannot be let go; `all` means the others', SLOW, async () => {
     const sim = await office()
 
-    expect(await sim.office.fire(DEV)).toBe('crew-dev comes with Crew · /crew pause crew-dev')
+    expect(await fire(sim.office, DEV)).toBe('crew-dev comes with Crew · /crew pause crew-dev')
     await sim.office.pause('all', true)
     expect(sim.crew().members.map(one => one.paused)).toEqual([true, true, false])
     await sim.office.pause(DEV, true)

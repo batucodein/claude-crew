@@ -5,11 +5,13 @@
 // The engine runs git with the repo's hooks off, so no hook of the boss's repo runs for a command of the office.
 // Nothing here is fast enough to stand under the office's mutex: the callers run it outside (docs/HOST.md).
 
-import { branchPrefix, changedCount, copied, copyArgv, gitError, homeBranch, parseBranches, parseLocate, parseStatus, parseTrees, parseUntracked, sourceOf, standing } from '../core/copies'
+import { branchPrefix, changedCount, copied, copyArgv, gitError, homeBranch, parseBranches, parseLocate, parseStatus, parseTrees, parseUnsaved, parseUntracked, sourceOf, standing } from '../core/copies'
 import type { Tree } from '../core/copies'
 import { gitDirOf, parseHead } from '../core/head'
 import type { Head } from '../core/head'
-import { join, key } from '../core/paths'
+import { isUnder, join, key } from '../core/paths'
+import { OWN_CLONE } from '../core/remove'
+import type { Kept } from '../core/remove'
 import type { Sys } from '../core/types'
 import { statusCount } from '../core/window'
 import { isWindowsHome } from './claude'
@@ -56,6 +58,13 @@ export function sameFolder(a: string, b: string): boolean {
   const form = (path: string): string => key(path).normalize('NFC').toLowerCase()
 
   return form(a) === form(b)
+}
+
+/** Whether a folder is another one or lies below it, in the spellings `sameFolder` takes for one. */
+function insideFolder(parent: string, child: string): boolean {
+  const form = (path: string): string => key(path).normalize('NFC').toLowerCase()
+
+  return isUnder(form(parent), form(child))
 }
 
 /**
@@ -453,4 +462,133 @@ export async function copyFile(sys: Sys, from: string, to: string): Promise<bool
   }
 
   return (await sys.real(to))?.kind === 'file'
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// A member that is let go (PROTOCOL 20): what would be lost, and what git keeps of it in the boss's repository
+// ---------------------------------------------------------------------------------------------------------------
+
+/** What these questions may take in a big repository. */
+const LOSS_MS = 60_000
+/** What git may take to end its watcher. */
+const WATCH_MS = 10_000
+/** A submodule's name may hold `/`: how deep its folder is looked for. */
+const MODULE_DEPTH = 6
+
+/**
+ * What would go with a working tree: what is not committed in it and what git ignores there, by name, and the commits no
+ * branch, no remote branch and no tag holds: its own, and those of its submodules, whose repositories git keeps with the
+ * working tree and not with the repository. `partly`: some of it could not be found out. Undefined when git does not know
+ * the folder as a working tree (a git asked in such a folder answers for whatever repository lies above it).
+ */
+export async function unsavedIn(sys: Sys, folder: string): Promise<{ changed: string[]; ignored: string[]; loose: { where: string; commits: number }[]; partly: boolean } | undefined> {
+  const at = await git(sys, folder, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--absolute-git-dir', '--git-common-dir'], LOSS_MS)
+  const [top = '', dir = '', common = ''] = at.stdout.split(/\r?\n/)
+  const real = (await sys.real(folder))?.path
+
+  if (at.code !== 0 || real === undefined || !sameFolder(top, real)) return undefined
+
+  // Whatever the boss set for his own `git status` (new files or submodules left out) does not hold for this question.
+  const status = await git(sys, folder, [...LOOK, '-c', 'core.longpaths=true', '--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=normal', '--ignored', '--ignore-submodules=none'], LOSS_MS)
+
+  if (status.code !== 0) return undefined
+
+  const loose: { where: string; commits: number }[] = []
+  let partly = 'cut' in status || /^warning:/im.test(status.stderr)
+  // Somebody cloned the repository into the member's folder: its branches lie in the folder that goes, not in the boss's.
+  const clone = common !== '' && insideFolder(real, common)
+  const alone = async (words: string[], where: string): Promise<void> => {
+    // The whole repository goes with a clone and with a submodule: every ref of it counts, what was stashed too.
+    const out = await sys.exec([GIT, ...words, 'rev-list', '--count', ...(where === '' ? ['HEAD', '--not', '--branches', '--remotes', '--tags'] : ['--all', '--not', '--remotes'])], { timeoutMs: LOSS_MS })
+    const commits = Number(out.stdout.trim())
+
+    // A repository without a commit has nothing to lose, and says so with an error.
+    if (out.code === 0 && Number.isInteger(commits)) loose.push(...(commits > 0 ? [{ where, commits }] : []))
+    else if (where !== '' || out.code === -1) partly = true
+  }
+  const modules = async (path: string, name: string, depth: number): Promise<void> => {
+    const entries = await sys.look(path)
+
+    if (entries === undefined) partly = true
+    else if (entries.some(entry => entry.name === 'HEAD') && entries.some(entry => entry.name === 'objects')) await alone(['--git-dir', path], name)
+    else if (depth < MODULE_DEPTH) for (const entry of entries) if (entry.kind === 'dir') await modules(join(path, entry.name), name === '' ? entry.name : `${name}/${entry.name}`, depth + 1)
+  }
+
+  await alone(['-C', folder], clone ? OWN_CLONE : '')
+  if (dir !== '') await modules(join(dir, 'modules'), '', 0)
+
+  return { ...parseUnsaved(status.stdout), loose, partly }
+}
+
+/** The working trees of a repository that lie in a folder of an office, as git names them. Undefined when git could not say. */
+export async function treesIn(sys: Sys, source: string, folder: string): Promise<Tree[] | undefined> {
+  const trees = await treesOf(sys, source)
+  const real = (await realOf(sys, folder)) ?? folder
+
+  return Array.isArray(trees) ? trees.filter(tree => insideFolder(folder, tree.path) || insideFolder(real, tree.path)) : undefined
+}
+
+/**
+ * Which branches of a member go and which stay (PROTOCOL 20). `go`: another ref holds the branch's last commit, so nothing is
+ * lost with it; a ref below the member's own `crew/<name>/` does not count, or two branches with the same commits would each
+ * be safe for the other. `kept`: the rest. `shared`: a working tree outside `folder` stands on one of them, so somebody else
+ * uses these names; nothing goes then. Undefined when git could not say.
+ */
+export async function branchesOf(sys: Sys, source: string, name: string, folder: string): Promise<{ go: string[]; kept: Kept[]; shared: boolean } | undefined> {
+  const own = `refs/heads/${branchPrefix(name)}`
+  const trees = await treesOf(sys, source)
+  const mine = await treesIn(sys, source, folder)
+  const listed = await git(sys, source, ['for-each-ref', '--format=%(objectname) %(refname)', own], LOSS_MS)
+
+  if (!Array.isArray(trees) || mine === undefined || listed.code !== 0) return undefined
+  if (trees.some(tree => tree.branch.startsWith(own) && !mine.some(one => one.path === tree.path))) return { go: [], kept: [], shared: true }
+
+  const go: string[] = []
+  const kept: Kept[] = []
+
+  for (const line of listed.stdout.split(/\r?\n/)) {
+    const [, tip, ref] = /^([0-9a-f]{40,64}) (refs\/heads\/.+)$/.exec(line) ?? []
+
+    if (tip === undefined || ref === undefined) continue
+
+    const branch = ref.slice('refs/heads/'.length)
+    // A name that only stands for another ref (`git symbolic-ref`) holds nothing itself: where that one goes, it leads nowhere.
+    const holders = await git(sys, source, ['for-each-ref', '--contains', tip, '--format=%(refname)%09%(symref)', 'refs/heads', 'refs/remotes', 'refs/tags'], LOSS_MS)
+
+    const others = holders.stdout.split(/\r?\n/).map(line => line.split('\t')).filter(([ref = '', stands = '']) => ref !== '' && stands === '' && !ref.startsWith(own))
+
+    if (holders.code === 0 && others.length > 0) {
+      go.push(branch)
+      continue
+    }
+
+    // With `--branches` the pattern is read below `refs/heads/`: written with it, it would leave nothing out.
+    const count = await git(sys, source, ['rev-list', '--count', tip, '--not', `--exclude=${branchPrefix(name)}*`, '--branches', '--remotes', '--tags'], LOSS_MS)
+    const commits = Number(count.stdout.trim())
+
+    kept.push({ branch, ...(count.code === 0 && Number.isInteger(commits) ? { commits } : {}) })
+  }
+
+  return { go, kept, shared: false }
+}
+
+/**
+ * Ends the program with which git watches a working tree when the boss set `core.fsmonitor`: a member's own `git status` starts
+ * one for its copy. It outlives the run, and on Windows no folder can be moved that it has open. Nothing happens where none runs.
+ */
+export async function unwatch(sys: Sys, folder: string): Promise<void> {
+  if ((await sys.there(folder)) === true) await git(sys, folder, [...LOOK, 'fsmonitor--daemon', 'stop'], WATCH_MS)
+}
+
+/** Takes one branch away. False when git refuses: a working tree stands on it. */
+export async function dropBranch(sys: Sys, source: string, branch: string): Promise<boolean> {
+  return (await git(sys, source, ['branch', '-D', branch], LOSS_MS)).code === 0
+}
+
+/**
+ * Makes a repository forget a working tree whose folder is gone. Only then: with the folder there git would delete it, and on
+ * Windows it is reported to empty what a folder link in it leads to. Never `git worktree prune` (`makeCopy` says why).
+ */
+export async function forgetTree(sys: Sys, source: string, path: string): Promise<boolean> {
+  return (await sys.there(path)) === false && (await git(sys, source, ['worktree', 'remove', '--force', '--force', path], LOSS_MS)).code === 0
 }

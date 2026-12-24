@@ -611,7 +611,7 @@ describe('a member’s own window moves', () => {
     await pass(sys, 10_000, [office, own, moved])
     expect((await crewOf(sys)).members[0]).toMatchObject({ sessionId: NEXT, started: true })
     expect(row(sys, `seat:${NEXT}`)).toEqual({ office: OFFICE, seat: 'orders' })
-    expect(row(sys, `seat:${SID_ORDERS}`)).toBe(null)
+    expect(sys.files.has(rowPath(`seat:${SID_ORDERS}`))).toBe(false)
     expect(main.shown.join('\n')).not.toContain('cleared')
 
     const books = await loadHost(sys, OFFICE)

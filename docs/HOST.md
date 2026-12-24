@@ -461,7 +461,8 @@ Telling the boss, three ways:
       `noteSeen` for what headed the frame, save, `kick()`; rejected → log, count it (`handFails`) and set `handAt = now + retryDelay(handFails)`; at the
       third in a row tell the boss (`handover`). The mail stays pending.
     - `run` / `compact` → skipped when the seat is already running. Held back (`heldBack`) while the seat's copy has
-      not been looked at since the office's start (`copiesDue`) or git is making it (`making`), and while a cold start
+      not been looked at since the office's start (`copiesDue`) or git is making it (`making`), while its files are being
+      deleted (`going`) or a folder may still have to come back from the trash (`trashDue`), and while a cold start
       holds it (`cold`, below). Else set `runtime.running[seat]` = `{ startedAt: now, activity: 'starting', compact,
       batch: ids, asked? }` now (before any await); a run records `host.inflight[seat]` = batch ids, a compaction adds
       the seat to `host.compacting`; remember them as launches.
@@ -473,8 +474,9 @@ Telling the boss, three ways:
     made `sent` for one of those runs is `ordered` again (`againSync`): nothing was started, and without this they
     would read "working" for good, and the sync `syncing` with no run at work and `off` refused.
 18. **Launch** the remembered runs (not awaited).
-19. **The copies check**, once per office that took the folder: when `copiesDue` and not yet asked, `checkCopies()` is
-    started and not awaited (below, "Copies").
+19. **The trash**, when `.crew/gone` held something as the office took the folder (`trashDue`): `finishWaiting()` is
+    started once and not awaited (below, `fire`). **The copies check**, once per office that took the folder, behind it:
+    when `copiesDue` and not yet asked, `checkCopies()` is started and not awaited (below, "Copies").
 
 `cold(team)`: no member's `lastRunAt` lies within `WARM_MS` (55 min; the constant lives in `src/core/books.ts`, where
 a seat's own word `warm` or `cold` is judged by it too, from `lastRequestAt`), and no mail run in progress has begun to be
@@ -503,7 +505,7 @@ timer may be in the middle of a 15 s sleep, and a first run that gets no answer 
 | The switch of the office's fetches, what each base follows and when it was fetched, each seat's number, the copy of each member's marks and the answers of the last look at its core | `.crew/sync.json` | By `saveSync()` (cycle step 4a): after a look that changed something, after a fetch was taken in, at `fetch on`, `fetch off` and `set <name> base=`. Whole, and only when its text differs. Not in `save()`, no `.bak`. Only by the office that holds the folder |
 | Window scripts, the launcher, the rescue script | `.crew/open/…`, `<office>/open-<product>.*`, `<office>/crew-back.*` | Cycle step 8, and at hire, `set`, `clear`, and before `open` starts one; only when the text differs |
 | The heartbeat | registry `office:<office>` | In a cycle, at most every 10 s; at once by an office that begins; by `stop()` |
-| Seat rows | registry `seat:<id>` | At hire, clear, a followed `/clear`, fire, and when the manager's id changed; when the office takes the folder, the ones that are missing or wrong, with `crew:<product>` and the product in `crews` |
+| Seat rows | registry `seat:<id>` (one that ends loses its file) | At hire, clear, a followed `/clear`, fire, and when the manager's id changed; when the office takes the folder, the ones that are missing or wrong, with `crew:<product>` and the product in `crews` |
 
 New fields of `host.json` (each is read field by field in `hostOf`, `src/io/office.ts`; a field that is written and
 not read there is gone at the next load): `spend` (`{ month, seats }`), `windows` (seat → the highest `n` of its
@@ -647,7 +649,8 @@ launch({ seat, batch, again, compact, asked }):
   { argv, env } = launchArgv({ claude, crew, member, pluginRoot, office, fresh, kit })
   another office took the folder meanwhile (`hostLoaded` is false) → failed end "stopped": the run is that office's
   the member was let go meanwhile, or what it may do is not what the start was made ready with → failed end "stopped":
-      the next look starts it anew, with the kit and the login of now; the kit of one that was let go is taken away
+      the next look starts it anew, with the kit and the login of now; the kit of one that was let go is taken away.
+      The same for one that is being let go right now (`going`)
   sys.log("run <seat> " + argv.join(" "))            ← the end-to-end test reads this line from the debug log
   handle = startRun(sys, { argv, env, cwd: member.root, input, pluginName: 'crew',
                            onActivity: line → runtime.running[seat].activity = line; ui.changed(),
@@ -1165,11 +1168,11 @@ is true, else undefined: then nothing of this section happens.
 `launchArgv` puts `CREW_RUN=<session id>` in every run's environment; whatever the run starts inherits it.
 `sweep(sessionIds)` = `endLeftovers`: one `ps axeww -o pid=,command=`, every line that holds ` CREW_RUN=<id>` followed
 by a space or the line's end is a process of that seat, and those pids get one `kill` (never pid 0 or 1). It never
-rejects and is never awaited by its caller. Called with: every member's id at `stop()` (an office that holds the
-folder); the seat's id at `halt` and `fire`; the old id at `clear` and at a followed `/clear`; and at `close` of a
-work item the ids of the members that have no run in progress and no open order left (`onboard` aside) — a run in
-progress carries the mark too, so its seat is left out. Where `ps` cannot show environments (Windows) nothing is
-found. A window's script sets no mark: what a member starts in its window is not found.
+rejects, and only a fire waits for it: what still runs in a folder can stop its move. Called with: every member's id at
+`stop()` (an office that holds the folder); the seat's id at `halt` and `fire`; the old id at `clear` and at a followed
+`/clear`; and at `close` of a work item the ids of the members that have no run in progress and no open order left
+(`onboard` aside) — a run in progress carries the mark too, so its seat is left out. Where `ps` cannot show environments
+(Windows) nothing is found. A window's script sets no mark: what a member starts in its window is not found.
 
 ## Tools and actions (each through `act` unless it says otherwise: under the mutex, then `kick()`)
 
@@ -1235,17 +1238,42 @@ found. A window's script sets no mark: what a member starts in its window is not
   `name` and `job` required (`usage: /crew hire --custom <name> <job>`); root = `officePaths.member(name)`;
   `addMember({ kind: 'custom', job, … })`; write `<desk>/JOB.md`; `seated(made)`. `protect = [pluginRoot,
   <home>/.claude]` and `home = sys.home` for `addMember` in both.
-- `fire(name)` — the member with the mark `dev` is refused (`crew-dev comes with Crew · /crew pause crew-dev`). Else
-  end its run (`stopped`). From the open items addressed to it (`letGo`): one `notice` to every seat
-  with an open ask (`<name> was let go; decide without it.`; never to `office`) and, when it has open orders other
-  than `onboard`, one urgent `notice` to the manager (`<name> was let go. Its open orders: <work> #<id>, ….`). Then
-  delete `pending[name]`, `inflight[name]`, its entry in `compacting` and its compact mark — not `outgoing[name]`:
-  what it had already sent leaves with the flush once the stopped run has settled —; `ledger.dropSeat`; take it out
-  of `onboardPending`; `directory += 1`; `removeMember`; `forgetSeat`; save; `sweep` its session id. The marks of
-  its core and an open sync leave the books with it (`coreMarks`, `coreSync`, `confirmMissAt`, `seeded`), so a
-  member hired under the name later starts with none; the copy in `.crew/sync.json` goes at the next look.
-  Of the disk only its kit and its file of refusals are removed (`dropKit`). Answers `<name> was let go`, for a member
-  with a copy `<name> was let go · its copy stays: git -C <source> worktree remove <path>`.
+- `fire(name)` — PROTOCOL 20; the files are `src/host/remove.ts`'s. It only looks, and answers either `{ said }` or `go`,
+  the work after a yes, with the question (`ask`). An office that only looks on, or does not hold the folder yet, answers
+  as every action does then.
+  - *Without a question.* The name is off the team and lies in the trash since an earlier try, to which he said yes: `go`
+    finishes it (`gone`, below), and nothing is asked.
+  - *The look* (`fireLook`), before the question and again in `go`. Refused: `no member <name>`, the member with the mark
+    `dev` (`crew-dev comes with Crew · /crew pause crew-dev`), a copy that is being made, a window that is open or
+    opening (from the window's own beat too), a conversation another process holds, or that nobody could say of. Then
+    `lossOf`. A name that is off the team and has files in the office is a former member (`formerOf`); so is one that
+    only `harness.json` still names, since that file could not be written at the time.
+  - *After the yes* (`fired`), in the loop `deps.loop`. `going` holds the name from the first moment: no run of it is
+    started (`heldBack`; a start that is still being prepared ends as `stopped`), no window opened, no copy made again,
+    no second fire begun (`<name>: its files are being deleted already`), and new code waits (`inTheWay().busy`). The
+    look again; its run ended (`endedRun`: `stop`, then a cycle, every 100 ms and 15 s at most (`END_LOOKS`), until the
+    run is settled and its last mail taken in; then `sweep`); what is lost compared with what he was told
+    (`lostMore`). Under the mutex: `asideMember`, then off the team (`offTheTeam`, below). Outside it: `gone`. A
+    refused move leaves everything as it was. When a newer load of the code took the office over between the two
+    (`outdated`), the folder goes back: the member is on that office's team.
+  - *`gone(trash, who)`*, for every member that is off the team, now or at a later start: his instructions and hooks for
+    it (`outOfHarness`, under the mutex), then `finishMember`. Where `harness.json` still names it afterwards, because an
+    editor held the file or it could not be read, the file is among what is left, and `/crew fire <name>` tries again.
+  - *The trash at the office's start* (`finishWaiting`): `trashDue` is set in the cycle that takes the folder when
+    `.crew/gone` holds something. Until every member of the team has its folder back (`givenBack`, then `allHome`) nobody
+    is started and the copies are not looked at. Then the rest is finished with `gone`, but for a name in `going`, and
+    what is still in use is said in a line. A trash without a note that can be one goes as it is.
+- `offTheTeam` — in this order, each step for the case that the session ends behind it. `removeMember` and `saveCrew`,
+  the roster first and alone: cut off before it, nobody was told anything and the folder goes back; cut off behind it,
+  the next start finds a seat that is gone and tells whoever waits for it (`reconcile`). When the disk refuses that
+  write, the member stays on the team in memory too. Then the notices, from the open items addressed to the member
+  (`letGo`): one `notice` to every seat with an open ask (`<name> was let go; decide without it.`; never to `office`)
+  and, when it has open orders other than `onboard`, one urgent `notice` to the manager (`<name> was let go. Its open
+  orders: <work> #<id>, ….`). Then the books: `pending[name]`, `inflight[name]`, its entry in `compacting` and its
+  compact mark go — not `outgoing[name]`: what it had already sent was taken in when its run was settled —;
+  `ledger.dropSeat`; out of `onboardPending`; `directory += 1`; `forgetSeat`; save. The marks of its core and an open
+  sync leave the books with it (`coreMarks`, `coreSync`, `confirmMissAt`, `seeded`), and so does what was refused to it;
+  the copy in `.crew/sync.json` goes at the next look.
 - `bring(name, file)` — `unlocked`; see Copies.
 - `set(name, words)` — `parseSet` → `setMember` → save → `syncScripts(name)` (a window starts with the flags of the
   runs). Answers `<name>: <model>·<effort> from its next wake`, `<name>: compact at 40%` when only `compactat` was

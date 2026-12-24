@@ -14,7 +14,7 @@ import { loadHost, saveHost } from '../src/io/office'
 import { syncPath } from '../src/io/refs'
 import { writeBeat } from '../src/io/window'
 import type { GitAnswer } from './helpers/fakegit'
-import { HOME, MINUTE, OFFICE, SECOND, latch, simOf } from './helpers/sim'
+import { fire, HOME, latch, MINUTE, OFFICE, SECOND, simOf } from './helpers/sim'
 import type { MemberRun, Sim } from './helpers/sim'
 import { SLOW } from './helpers/slow'
 
@@ -256,7 +256,7 @@ describe('the marks of a core, in the books and in `.crew/sync.json`', () => {
 
     expect(w.stored().seats.orders?.marks).toEqual({ seen: [F] })
     expect(await w.office.coreSync('orders', ['later'])).toBe('orders: sync ordered for its next mail')
-    expect(await w.office.fire('orders')).toStartWith('orders was let go')
+    expect(await fire(w.office, 'orders')).toStartWith('orders was let go')
     await w.settle()
     expect(w.host().seats.orders?.coreMarks).toBeUndefined()
     expect(w.host().seats.orders?.coreSync).toBeUndefined()
@@ -1299,7 +1299,7 @@ describe('the record of a sync: no end of a run loses it, keeps it for good, or 
     })
     expect(await w.office.coreSync('orders', [])).toStartWith('orders: sync ordered')
     await w.until(() => n === 1 && w.stats().coreSync?.state === 'sent', 'the run is at work')
-    expect(await w.office.fire('orders')).toStartWith('orders was let go')
+    expect(await fire(w.office, 'orders')).toStartWith('orders was let go')
     await w.settle()
     await w.pass(2 * MINUTE)
     expect(w.host().seats.orders?.coreSync).toBeUndefined()
