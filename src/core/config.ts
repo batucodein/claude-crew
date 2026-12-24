@@ -658,7 +658,7 @@ export function normalizeCrew(raw: unknown, office?: string): CrewFile | undefin
     v: 1,
     product,
     createdAt: num(source.createdAt, 0) ?? 0,
-    manager: { sessionId: text(manager.sessionId), readRepos: manager.readRepos === true, ...('value' in managerLimit && managerLimit.value !== null ? { limit: managerLimit.value } : {}), ...('value' in managerAt && managerAt.value !== null ? { compactAt: managerAt.value } : {}) },
+    manager: { sessionId: text(manager.sessionId), readRepos: manager.readRepos === true, ...('value' in managerLimit && managerLimit.value !== null ? { limit: managerLimit.value } : {}), ...('value' in managerAt && managerAt.value !== null ? { compactAt: managerAt.value } : {}), ...(manager.ask === true ? { ask: true as const } : {}) },
     defaults: {
       service: { ...SERVICE_DEFAULTS, ...settingsFrom(onOnly(defaults.service)) },
       custom: { ...CUSTOM_DEFAULTS, ...settingsFrom(onOnly(defaults.custom), { mcp: true, userSettings: true }) },
@@ -1388,11 +1388,18 @@ export function setCompactAt(crew: CrewFile, who: string, word: string): CrewFil
   return { ...crew, manager: 'value' in read && read.value !== null ? { ...manager, compactAt: read.value } : manager }
 }
 
+/** `/crew set manager ask=on|off`: whether the manager's commands are put to the boss first. Kept only where it is on. */
+export function setAsk(crew: CrewFile, on: boolean): CrewFile {
+  const { ask: _was, ...manager } = crew.manager
+
+  return { ...crew, manager: on ? { ...manager, ask: true } : manager }
+}
+
 /** The settings as the line about an unknown one names them. */
 const SET_NAMES: readonly string[] = ['model', 'effort', 'mode', 'tools', 'autocompact', 'limit', 'compactat', 'paused']
 
 /** The settings `/crew set` knows by the word typed, lower-cased and without leading dashes, so `--model` works too. The three switches from before there was a catalog are read as what they gave (`switched`). */
-const SET_KEYS = new Map<string, keyof MemberSettings | 'paused' | 'push' | 'mcp' | 'userSettings'>([
+const SET_KEYS = new Map<string, keyof MemberSettings | 'paused' | 'ask' | 'push' | 'mcp' | 'userSettings'>([
   ['model', 'model'],
   ['effort', 'effort'],
   ['tools', 'tools'],
@@ -1413,6 +1420,8 @@ const SET_KEYS = new Map<string, keyof MemberSettings | 'paused' | 'push' | 'mcp
   ['compact-at', 'compactAt'],
   ['paused', 'paused'],
   ['pause', 'paused'],
+  // The manager's alone (`setAsk`), so it is not in a member's patch.
+  ['ask', 'ask'],
 ])
 
 /** What one of the three older switches gives or takes, as a patch; undefined for another key. */
@@ -1436,9 +1445,9 @@ function switched(key: string, value: unknown): { patch: MemberPatch } | { error
  * A value of `none` (model, effort, autocompact) is null: leave that flag out. `tools=lean` is the lean list,
  * `tools=full` the engine's own set. A setting named twice keeps its last value. `push`, `mcp` and `user` are the
  * switches from before there was a catalog of permissions: on gives what `/crew allow` with that word gives, off shuts
- * all that the switch had stood for.
+ * all that the switch had stood for. `ask` is the manager's own switch and stands beside the patch.
  */
-export function parseSet(words: string[]): { patch: MemberPatch } | { error: string } {
+export function parseSet(words: string[]): { patch: MemberPatch; ask?: boolean } | { error: string } {
   const raw: Raw = {}
 
   for (let i = 0; i < words.length; i++) {
@@ -1462,6 +1471,10 @@ export function parseSet(words: string[]): { patch: MemberPatch } | { error: str
   if (errors[0] !== undefined) return { error: errors[0] }
   if (paused !== undefined && !('value' in paused)) return { error: 'paused is on or off.' }
 
+  const ask = raw.ask === undefined ? undefined : readSwitch('ask')(raw.ask)
+
+  if (ask !== undefined && 'error' in ask) return ask
+
   const patch: MemberPatch = { ...set }
 
   for (const key of reset) patch[key] = 'default'
@@ -1479,7 +1492,8 @@ export function parseSet(words: string[]): { patch: MemberPatch } | { error: str
     if (drop !== undefined) patch.drop = [...(patch.drop ?? []), ...drop]
   }
 
-  return { patch: paused === undefined ? patch : { ...patch, paused: paused.value } }
+  // `ask=default` is off, as a crew starts.
+  return { patch: paused === undefined ? patch : { ...patch, paused: paused.value }, ...(ask === undefined ? {} : { ask: 'value' in ask && ask.value }) }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

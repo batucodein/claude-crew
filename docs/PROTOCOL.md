@@ -1556,11 +1556,16 @@ text (section 16, Failing closed by kind).
   ride his own prompts too; files in the office; whatever a member copied out of a repository or a web page). A
   model that can raise a limit or let a member push without the boss can be talked into it by such a text. The
   question keeps the last step his: the model does the typing, he says yes to the exact line that runs.
+  - *Off unless set.* `crew.manager.ask` (`/crew set manager ask=on|off`, `default` = off; absent = off) says
+    whether that question is put. Off: a command that passed the checks below runs at once, one at a time in call
+    order, also in a `-p` run, and leaves its transcript line. `fire` asks all the same, with the question of the
+    typed `/crew fire`: it deletes files. What is said below of a question holds with `ask=on`, and for `fire`.
+    `set orders ask=on` answers `ask is the manager's: /crew set manager ask=on|off`.
   - *The tool.* `command` is the manager's; a member has no such tool. It has one field, `command`: one command as
     the boss types it after `/crew`, on one line (`limit orders 5`). A leading word `/crew` is dropped. Its
     description tells the model, on one line of fewer than 60 words: that it runs one `/crew` command for the boss,
-    only in a turn his prompt started; that `help` lists the forms; that a change first asks him to confirm; to
-    write full paths; and to put no quotes around the text of an instruction or of a job. The field's description,
+    at once, only in a turn his prompt started; that `help` lists the forms; that `fire` first asks him to confirm
+    and that `set manager ask=on` makes every change ask; to write full paths; and to put no quotes around the text of an instruction or of a job. The field's description,
     fewer than 25 words, gives the form with one example.
   - *It runs what the typed command runs.* The typed command and the tool call one function of the text after
     `/crew`: the same splitting into words, the same rest of the line kept as typed (above), the same actions of

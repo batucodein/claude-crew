@@ -127,8 +127,10 @@ export type CrewFile = {
    * `limit`: what the manager's own session may spend in one calendar month, in US dollars; absent = no limit.
    * `compactAt`: a whole percentage (10 to 95) of its window; a turn that ends at or above it is followed by a
    * compaction. Absent = the engine's own autocompact decides.
+   * `ask`: a `/crew` command the manager runs for the boss that changes something is put to him first. Absent = it
+   * runs at once.
    */
-  manager: { sessionId: string; readRepos: boolean; limit?: number; compactAt?: number }
+  manager: { sessionId: string; readRepos: boolean; limit?: number; compactAt?: number; ask?: true }
   defaults: { service: MemberSettings; custom: MemberSettings }
   policy: Policy
   /** Path of a service's own document, relative to its root. */

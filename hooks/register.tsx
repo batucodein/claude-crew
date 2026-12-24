@@ -2013,10 +2013,11 @@ function hisTurn(st: State, agentId: string | undefined, raisedBy: string): { of
 
 /**
  * The manager's tool `command` (PROTOCOL 10 Commands through the manager): one `/crew` command for the boss. Open
- * only on his word (`hisTurn`). Then the command is read (src/core/commands.ts):
- * the forms that change nothing that matters run at once; every other one is put to him first, `Run /crew <command>?`,
- * one question at a time, and none after a no until his next prompt. A command that ran after its question is run
- * only while the turn that asked is still running.
+ * only on his word (`hisTurn`). Then the command is read (src/core/commands.ts)
+ * and runs at once, `fire` excepted, which has the question it has typed. With `/crew set manager ask=on` only the
+ * forms that change nothing that matters do; every other one is put to him first, `Run /crew <command>?`. One command
+ * at a time, one question at a time, and none after a no until his next prompt. A command is run only while the turn
+ * that called it is still running.
  */
 async function commandCall($: EngineInterface, st: State, e: object & { agentId?: string | undefined }, raisedBy: string): Promise<string> {
   const proof = hisTurn(st, e.agentId, raisedBy)
@@ -2052,6 +2053,8 @@ async function commandCall($: EngineInterface, st: State, e: object & { agentId?
 
     if (!stillAsking(st, turn)) return ASK_ENDED
     if (st.saidNo) return NO_AGAIN
+    // His word is enough unless he set `ask=on`. `fire` deletes a member's files: it asks as the typed one does.
+    if (read.sub !== 'fire' && office.input().crew.manager.ask !== true) return await ranForBoss($, st, office, read)
     // A `-p` run has nobody to ask (measured: the question rejects at once there); it is known from the session's start.
     if (!st.interactive) return unasked(NO_TERMINAL, read.shown)
 

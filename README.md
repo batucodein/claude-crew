@@ -420,7 +420,7 @@ every prompt of the member, so a server costs tokens also while it is not used.
 - `everything` is the whole list and every skill, server and plugin: `/crew allow orders everything`. `/crew deny orders
   everything` takes all the member has beyond its start, and the answer names it. It gives nothing back: an `edit` you
   had taken stays off.
-- You typed `/crew allow` yourself: nothing is asked. Said to the manager, `allow` asks first and `deny` runs at once,
+- You typed `/crew allow` yourself: nothing is asked. Said to the manager with `ask=on`, `allow` asks first and `deny` runs at once,
   because it opens no door.
 - **When it holds.** What you take away is refused within 30 seconds, also in a run that is under way. Your settings and
   the hooks of a plugin stay in a session until it ends. What you give often needs a new start of the member: a tool, a
@@ -1912,13 +1912,14 @@ a prompt in a member's own window; a piece of context near 100,000 characters.
 ## Commands in plain words
 
 Most `/crew` commands can also be said to the manager. Its model has a tool for it, `command`, that runs one `/crew`
-command for you. A command that changes something asks you first.
+command for you, at once. `fire` asks you first, and after `/crew set manager ask=on` so does every command that changes
+something. `ask=off` is how a crew starts.
 
 **One example.** You type to the manager: *"raise the limit of orders to 5 dollars"*.
 
 1. The manager's model calls its tool with the command `limit orders 5`.
-2. Crew shows you a question: `Run /crew limit orders 5?`, with the answers `Cancel` and `Run`.
-3. You choose `Run`. The office runs what the typed `/crew limit orders 5` runs.
+2. With `ask=on`, Crew shows you a question: `Run /crew limit orders 5?`, with the answers `Cancel` and `Run`.
+3. The office runs what the typed `/crew limit orders 5` runs: at once, or with `ask=on` when you choose `Run`.
 4. The model reads the answer you would have read, `orders: limit $5.00 a month · $1.20 spent`, and tells you.
 5. The transcript gets one line of Crew's own:
 
@@ -1928,7 +1929,7 @@ manager ran /crew limit orders 5 · orders: limit $5.00 a month · $1.20 spent
 
 *"Pause orders"* goes the same way without steps 2 and 3: a pause of one member asks nothing.
 
-**Which command does what** when you say it to the manager:
+**Which command does what** when you say it to the manager with `ask=on` (with `ask=off` only `fire` asks):
 
 | Runs at once | Asks you first | Typed by you only |
 |---|---|---|
@@ -1947,10 +1948,11 @@ manager ran /crew limit orders 5 · orders: limit $5.00 a month · $1.20 spent
   cannot read the list of your hooks either. The manager's own conversation cannot be compacted from inside its own
   turn. The pane is opened by you. Asked for one of these, the manager tells you the line to type.
 
-**Why it asks.** The manager's model reads text that you did not write: the members' reports and questions, files
+**Why there is `ask=on`.** The manager's model reads text that you did not write: the members' reports and questions, files
 in the office, whatever a member copied out of a repository or a web page. A model that could raise a limit or
-allow a member to push without you could be talked into it by such a text. The question keeps the last step yours:
-the model does the typing, and you say yes to the exact line that runs.
+allow a member to push without you could be talked into it by such a text. With `ask=on` the last step is yours:
+the model does the typing, and you say yes to the exact line that runs. With `ask=off` the line is in the transcript
+after it ran.
 
 **The question** is `Run /crew <the command>?`. It shows the command as Crew read it, not the text the model sent,
 so what you read is exactly what runs. Under the question for `allow` stand Crew's own lines about what the members may
@@ -2138,7 +2140,7 @@ init <product> [folder] · open <product|folder> · delete <product|folder> · h
 | `/crew hire --custom <name> <job>` | Hires a member with no repo | Asks first |
 | `/crew fire <name>` | Lets a member go and deletes its files, after a question that names what will be lost ("Let a member go, or delete a crew") | Asks first, with that same question |
 | `/crew bring <name> [file]` | Lists, or copies, a file git does not track into the member's copy | Asks first |
-| `/crew set <name> key=value …` | `model=opus`, `effort=high`, `compactat=40`, `limit=5`, `tools=Read,Glob,Grep` (only these tools; `lean` is the list a member with a repo starts with, `full` is all of them), `mode=acceptEdits` (its permission mode, as in Claude Code). What the member may do is set with the next two. The older words `push=`, `mcp=` and `user=` are still understood, and the answer names the new one | Asks first |
+| `/crew set <name> key=value …` | `model=opus`, `effort=high`, `compactat=40`, `limit=5`, `tools=Read,Glob,Grep` (only these tools; `lean` is the list a member with a repo starts with, `full` is all of them), `mode=acceptEdits` (its permission mode, as in Claude Code). `manager` takes `compactat=` and `ask=on` or `ask=off` (whether the manager's commands are put to you first). What the member may do is set with the next two. The older words `push=`, `mcp=` and `user=` are still understood, and the answer names the new one | Asks first |
 | `/crew allow <who> <item …>` | Gives a member permissions, skills, MCP servers and plugins: `/crew allow orders pr mcp:github`. `<who>` is a name, several with commas, or `all` ("What a member may do") | Asks first |
 | `/crew deny <who> <item …>` | Takes them away: `/crew deny orders push` | Runs at once |
 | `/crew permissions [name]` | What each member has beyond its start and what it was refused, one line each; with a name everything about that member | Runs at once |

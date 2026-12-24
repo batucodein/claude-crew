@@ -124,6 +124,7 @@ export const FORMS = [
   'allow <name[,name]|all> <item …> [/ <name> <item …>] (a name with a space in quotes: "mcp:claude.ai Gmail")',
   'set <name> key=value …',
   'set <name> base=<branch>',
+  'set manager ask=on|off',
   'fetch [on|off]',
   'sync <name> [later|done|off]',
   'pause all',

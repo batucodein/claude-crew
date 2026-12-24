@@ -75,7 +75,7 @@ describe('what answers the list of forms: nothing runs, no pane opens', () => {
     const lines = FORMS.split('\n')
 
     expect(lines.slice(0, 6)).toEqual(['status', 'spend [month|last|YYYY-MM|all]', 'changes', 'pause <name>', 'stop <name>', 'close <work>'])
-    for (const form of ['hire <path> [name]', 'hire --custom <name> <job>', 'fire <name>', 'bring <name> [file]', 'set <name> key=value …', 'set <name> base=<branch>', 'fetch [on|off]', 'sync <name> [later|done|off]', 'pause all', 'resume <name|all>', 'run <name>', 'talk <name>', 'compact <name>', 'clear <name>', 'budget <work|today> +<n>', 'limit <name|manager|all> <usd|none|default>', 'instruct <all|manager|name[,name]> <text>', 'instructions', 'uninstruct <id>', 'back', 'now']) {
+    for (const form of ['hire <path> [name]', 'hire --custom <name> <job>', 'fire <name>', 'bring <name> [file]', 'set <name> key=value …', 'set <name> base=<branch>', 'set manager ask=on|off', 'fetch [on|off]', 'sync <name> [later|done|off]', 'pause all', 'resume <name|all>', 'run <name>', 'talk <name>', 'compact <name>', 'clear <name>', 'budget <work|today> +<n>', 'limit <name|manager|all> <usd|none|default>', 'instruct <all|manager|name[,name]> <text>', 'instructions', 'uninstruct <id>', 'back', 'now']) {
       expect(lines.indexOf(form)).toBeGreaterThan(5)
     }
     expect(lines.at(-1)).toBe('typed by the boss himself: /crew alone, init, open, delete, hook, hooks, unhook, compact manager')

@@ -676,10 +676,10 @@ const MANAGER_SPEND: ToolSpec = {
 }
 
 // One `/crew` command of the boss's, run for him (PROTOCOL 10 Commands through the manager): the wiring opens it only in
-// a turn his own prompt is in, and asks him first for every command that changes something.
+// a turn his own prompt is in, and asks him first for `fire`, and with `ask=on` for every command that changes something.
 const MANAGER_COMMAND: ToolSpec = {
   name: 'command',
-  description: 'Runs one /crew command for the boss, only in a turn his own prompt started. command=help lists the forms. A command that changes something first asks him to confirm; deny does not. Give full paths; no quotes around the text of an instruction or of a job.',
+  description: 'Runs one /crew command for the boss, at once, only in a turn his own prompt started. command=help lists the forms. Fire first asks him to confirm; set manager ask=on makes every change ask. Give full paths; no quotes around the text of an instruction or of a job.',
   inputSchema: { type: 'object', properties: { command: { type: 'string', description: 'One /crew command as the boss types it after /crew, on one line: limit orders 5' } }, required: ['command'] },
 }
 

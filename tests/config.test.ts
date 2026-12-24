@@ -2006,3 +2006,10 @@ test('a window that may push lets git ask the boss, who sits there; one that may
   expect(envOf(crew)).toEqual({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'push.default', GIT_CONFIG_VALUE_0: 'nothing' })
   expect(envOf(shop())).toEqual({ ...UNASKED, ...NO_PUSH })
 })
+
+test('`ask` stands beside the patch: the manager’s own switch', () => {
+  expect(parseSet(['ask=on'])).toEqual({ patch: {}, ask: true })
+  expect(parseSet(['ask', 'off'])).toEqual({ patch: {}, ask: false })
+  expect(parseSet(['ask=default'])).toEqual({ patch: {}, ask: false })
+  expect(parseSet(['ask=maybe'])).toEqual({ error: 'ask is on or off.' })
+})

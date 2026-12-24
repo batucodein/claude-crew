@@ -263,8 +263,10 @@ export function setBase(crew: CrewFile, name: string, base: string): CrewFile | 
 export function setLimit(crew: CrewFile, who: string, word: string): { crew: CrewFile; kept: string[] } | { error: string }
 /** `/crew set <name|manager> compactat=<n|default>`: a member's own value (`default` removes it), or `crew.manager.compactAt` (`default` and `none`: the engine's own autocompact decides). Not a whole percentage from 10 to 95: `compactAt is a whole percentage from 10 to 95, or default.` */
 export function setCompactAt(crew: CrewFile, who: string, word: string): CrewFile | { error: string }
+/** Whether the manager's commands are put to the boss first (`/crew set manager ask=on|off`): `crew.manager.ask`, there only where it is on. */
+export function setAsk(crew: CrewFile, on: boolean): CrewFile
 /** `model=opus effort=high`, `model opus`, `mode=acceptEdits`, `tools=default`, `autocompact=150k`, `limit=5` (`none`, `default`), `compactat=40` (also `compact-at`, `40%`, `none`, `default`), `paused=true` → a patch. `compact` and `autocompact` mean the engine's flag. The switches from before the catalog are still read: `push=on` gives `may.push`, `push=off` shuts all nine permissions of the remote side, `mcp=` is `servers`, `user=` is `may.settings`. */
-export function parseSet(words: string[]): { patch: MemberPatch } | { error: string }
+export function parseSet(words: string[]): { patch: MemberPatch; ask?: boolean } | { error: string }
 export function openWork(crew: CrewFile, title: string, now: number): { crew: CrewFile; work: Work } // id `W-<nextWork>`
 export function closeWork(crew: CrewFile, id: string, now: number): CrewFile | { error: string }
 export function workOf(crew: CrewFile, id: string): Work | undefined

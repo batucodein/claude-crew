@@ -18,7 +18,8 @@ import type { Machine } from './helpers/kit'
 // is open (the manager's seat, the main loop's own call, a turn that holds a prompt of the boss's), what asks him
 // first and what he answers, one question at a time, and what he sees; and the typed `/crew`, which runs as before
 // for what he typed and runs nothing that another origin raised. Which commands ask, and the texts as shown, are in
-// tests/commands.test.ts.
+// tests/commands.test.ts. A crew asks only with `ask=on`, so that is how the shop here stands; `quiet` is a crew as it
+// starts.
 
 const CODE = `${HOME}/code`
 const OFFICE = `${HOME}/crew/shop`
@@ -54,14 +55,14 @@ function shop(): CrewFile {
     made = added.crew
   }
 
-  return { ...made, members: made.members.map(member => ({ ...member, started: true })) }
+  return { ...made, manager: { ...made.manager, ask: true }, members: made.members.map(member => ({ ...member, started: true })) }
 }
 
 /** A machine that holds the shop's office, with this session as its manager. */
-async function managed(on: On): Promise<Machine> {
-  const m = machine(on, { files: REPOS, store: { 'crew:shop': { office: OFFICE }, [`seat:${SID}`]: { office: OFFICE, seat: 'manager' } } })
+async function managed(on: On, crew: CrewFile = shop()): Promise<Machine> {
+  const m = machine(on, { files: REPOS, store: { 'crew:shop': { office: OFFICE }, [`seat:${SID}`]: { office: OFFICE, seat: 'manager' } }, anyDrive: true })
 
-  await saveCrew(m.sys, OFFICE, shop())
+  await saveCrew(m.sys, OFFICE, crew)
 
   return m
 }
@@ -300,6 +301,102 @@ describe('what a member may do, through the manager', () => {
     await mailTurn($, m, 't1')
     for (const text of ['allow orders merge', 'deny orders run', 'permissions']) expect(await command($, text)).toBe(MAIL_TURN)
     expect(await on(m, 'orders')).toEqual(['edit', 'run'])
+  })
+})
+
+/** The shop as a crew starts: nothing set for asking. */
+function quiet(): CrewFile {
+  const made = shop()
+  const { ask: _on, ...manager } = made.manager
+
+  return { ...made, manager }
+}
+
+describe('with nothing set, his word is enough', () => {
+  session('a change runs at once, several in a row, with no question and a line in the transcript each', async ($, on) => {
+    const m = await managed(on, quiet())
+
+    await started($, m)
+    await his($, 'pause everybody and raise the limit', 't1')
+
+    expect(await command($, 'pause all')).not.toContain('NOT RUN')
+    await command($, 'limit orders 5')
+
+    expect(m.dialogs).toEqual([])
+    expect(await paused(m, 'payments')).toBe(true)
+    expect(limitOf(await roster(m), 'orders')).toBe(5)
+    expect(ran(m)).toHaveLength(2)
+  })
+
+  session('`allow` and `clear`, which changed only after a yes, run at once too', async ($, on) => {
+    const m = await managed(on, quiet())
+
+    await started($, m)
+    await his($, 'let orders open pull requests, and clear payments', 't1')
+    await command($, 'allow orders pr')
+    await command($, 'clear payments')
+
+    expect(m.dialogs).toEqual([])
+    expect(rightsOf(await roster(m), findMember(await roster(m), 'orders')!).may.pr).toBe(true)
+  })
+
+  session('a `-p` run has nobody to ask, and runs it', async ($, on) => {
+    const m = await managed(on, quiet())
+
+    await started($, m, false)
+    await his($, 'pause everybody', 't1', 'sdk')
+    await command($, 'pause all')
+
+    expect(await paused(m, 'orders')).toBe(true)
+  })
+
+  session('a turn that is not his still runs nothing', async ($, on) => {
+    const m = await managed(on, quiet())
+
+    await started($, m)
+    await $.turn.start({ text: 'pause everybody', turnId: 't1' })
+
+    expect(await command($, 'pause all')).toBe(NOT_HIS)
+    expect(await paused(m, 'orders')).not.toBe(true)
+  })
+
+  session('`fire` deletes files: it asks as the typed one does', async ($, on) => {
+    const m = await managed(on, quiet())
+
+    await started($, m)
+    await his($, 'let payments go', 't1')
+    await command($, 'fire payments')
+
+    expect(m.dialogs).toHaveLength(1)
+  })
+
+  session('`set manager ask=on` brings the question back at once, and `ask=off` asks before it takes it away', async ($, on) => {
+    const m = await managed(on, quiet())
+
+    await started($, m)
+    await his($, 'ask me from now on', 't1')
+
+    expect(await command($, 'set manager ask=on')).toBe('manager: ask on')
+    expect(m.dialogs).toEqual([])
+    expect((await roster(m)).manager.ask).toBe(true)
+
+    await command($, 'set manager ask=off')
+
+    expect(m.dialogs).toHaveLength(1)
+  })
+
+  session('typed: on, off, and no other seat has the switch', async ($, on) => {
+    const m = await managed(on, quiet())
+
+    await started($, m)
+
+    expect(await crew($, 'set manager ask=on')).toBe('manager: ask on')
+    expect(await crew($, 'set manager compactat=40 ask=off')).toBe('manager: compact at 40% · ask off')
+    expect('ask' in (await roster(m)).manager).toBe(false)
+    expect((await roster(m)).manager.compactAt).toBe(40)
+    expect(await crew($, 'set orders ask=on')).toBe("ask is the manager's: /crew set manager ask=on|off")
+    expect(await crew($, 'set manager ask=maybe')).toBe('ask is on or off.')
+    expect(m.dialogs).toEqual([])
   })
 })
 
