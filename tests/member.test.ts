@@ -4,7 +4,7 @@ import { addMember, newCrew, openWork, removeMember, setMember } from '../src/co
 import { MEMBER_RULES, NOT_SENT } from '../src/core/frames'
 import { fold } from '../src/core/ledger'
 import { NO_CARD_REFUSAL, TRIAGE_LABELS, TRIAGE_REFUSAL } from '../src/core/policy'
-import type { CrewFile, Envelope, HostFile, Kind } from '../src/core/types'
+import type { CrewFile, Envelope, HostFile, Kind, Sys } from '../src/core/types'
 import { appendOutbox, newHost, officePaths, readOutbox, saveCrew, saveHost } from '../src/io/office'
 import { createMember } from '../src/member/member'
 import type { MemberSide } from '../src/member/member'
@@ -56,7 +56,7 @@ async function officeOf(envs: Envelope[] = [], change: (host: HostFile) => void 
   return { sys, crew, host }
 }
 
-function memberOf(sys: FakeSys, seat = 'orders', more: { hosted?: boolean; sessionId?: string; cwd?: string } = {}): MemberSide {
+function memberOf(sys: Sys, seat = 'orders', more: { hosted?: boolean; sessionId?: string; cwd?: string } = {}): MemberSide {
   return createMember({
     sys,
     office: OFFICE,
@@ -68,7 +68,7 @@ function memberOf(sys: FakeSys, seat = 'orders', more: { hosted?: boolean; sessi
   })
 }
 
-async function started(sys: FakeSys, seat = 'orders', more: { hosted?: boolean } = {}): Promise<MemberSide> {
+async function started(sys: Sys, seat = 'orders', more: { hosted?: boolean } = {}): Promise<MemberSide> {
   const side = memberOf(sys, seat, more)
 
   if (!(await side.start())) throw new Error(`${seat} did not start`)
@@ -107,6 +107,56 @@ describe('start (PROTOCOL 1 Role of a session)', () => {
 })
 
 describe('guard (PROTOCOL 9: member guards fail closed)', () => {
+  test('Claude Code’s own folder where CLAUDE_CONFIG_DIR puts it is closed like the one at home; one that holds the office too closes its file alone', async () => {
+    const CLOSED = "That is the team's office or the crew tool itself; use the crew tools."
+    const { sys } = await officeOf()
+    const side = await started({ ...sys, claude: { folder: '/code/claude', file: '/code/claude/.claude.json' } })
+
+    for (const path of ['/code/claude/.claude.json', '/code/claude/settings.json', '/code/claude/skills/looks/SKILL.md', '~/.claude/settings.json']) expect(await side.guard('Read', { file_path: path })).toBe(CLOSED)
+    expect(await side.guard('Bash', { command: 'cat /code/claude/.claude.json' })).toBe(CLOSED)
+    expect(await side.guard('Write', { file_path: '/code/claude/CLAUDE.md', content: 'x' })).toBe(CLOSED)
+    // The boss's own instructions, which its session is started with anyway.
+    expect(await side.guard('Read', { file_path: '/code/claude/CLAUDE.md' })).toBeUndefined()
+
+    const wide = await started({ ...sys, claude: { folder: HOME, file: `${HOME}/.claude.json` } })
+
+    expect(await wide.guard('Read', { file_path: `${HOME}/notes/todo.md` })).toBeUndefined()
+    for (const name of ['.claude.json', '.credentials.json', 'settings.json', 'skills/looks/SKILL.md', 'plugins/cache/x.json', 'commands/ship.md']) expect([name, await wide.guard('Read', { file_path: `${HOME}/${name}` })]).toEqual([name, CLOSED])
+    expect(await wide.guard('Write', { file_path: `${HOME}/CLAUDE.md`, content: 'x' })).toBe(CLOSED)
+    expect(await wide.guard('Read', { file_path: `${HOME}/CLAUDE.md` })).toBeUndefined()
+  })
+
+  test('the same where a link leads to it, at home and where the variable points, and for a name that is no whole path', async () => {
+    const CLOSED = "That is the team's office or the crew tool itself; use the crew tools."
+    const { sys } = await officeOf()
+
+    for (const path of ['/dotfiles/claude/settings.json', '/dotfiles/claude/CLAUDE.md', '/dotfiles/servers.json', '/other/claude/settings.json', '/dotfiles/zshrc']) sys.files.set(path, 'x')
+    sys.links.set(`${HOME}/.claude`, '/dotfiles/claude')
+    sys.links.set(`${HOME}/.claude.json`, '/dotfiles/servers.json')
+    sys.links.set('/code/claude', '/other/claude')
+
+    const side = await started({ ...sys, claude: { folder: '/code/claude', file: '/code/claude/.claude.json' } })
+
+    for (const path of ['/dotfiles/claude/settings.json', '/dotfiles/servers.json', '/other/claude/settings.json', '/code/claude/settings.json', '~/.claude/settings.json']) expect([path, await side.guard('Read', { file_path: path })]).toEqual([path, CLOSED])
+    expect(await side.guard('Bash', { command: 'cat /dotfiles/servers.json' })).toBe(CLOSED)
+    // The boss's own instructions there, and what is no part of it.
+    for (const path of ['/dotfiles/claude/CLAUDE.md', '/dotfiles/zshrc']) expect([path, await side.guard('Read', { file_path: path })]).toEqual([path, undefined])
+
+    // A folder of its own with a link for each file, as some programs lay them.
+    sys.links.delete(`${HOME}/.claude`)
+    sys.files.set(`${HOME}/.claude/history.jsonl`, 'x')
+    sys.links.set(`${HOME}/.claude/settings.json`, '/dotfiles/claude/settings.json')
+
+    const each = await started({ ...sys, claude: { folder: `${HOME}/.claude`, file: `${HOME}/.claude.json` } })
+
+    expect(await each.guard('Write', { file_path: '/dotfiles/claude/settings.json', content: '{}' })).toBe(CLOSED)
+    expect(await each.guard('Read', { file_path: '/dotfiles/zshrc' })).toBeUndefined()
+
+    const near = await started({ ...sys, claude: { folder: 'cfg', file: 'cfg/.claude.json' } })
+
+    expect(await near.guard('Read', { file_path: '/code/orders/cfg/.claude.json' })).toBe(CLOSED)
+  })
+
   test('its own repo passes; a colleague’s root, the office and the crew tool are refused with the words of the guard', async () => {
     const { sys } = await officeOf()
     const side = await started(sys)
@@ -120,7 +170,7 @@ describe('guard (PROTOCOL 9: member guards fail closed)', () => {
     expect(await side.guard('Read', { file_path: '~/.claude/settings.json' })).toBe("That is the team's office or the crew tool itself; use the crew tools.")
     expect(await side.guard('Read', { file_path: '~/crew/shop/cards/payments.json' })).toBe("That is the team's office or the crew tool itself; use the crew tools.")
     expect(await side.guard('Read', { file_path: '~/notes/todo.md' })).toBeUndefined()
-    expect(await side.guard('Bash', { command: 'git push origin main' })).toBe('Local commits only; the boss pushes and opens pull requests.')
+    expect(await side.guard('Bash', { command: 'git push origin main' })).toBe('You may not push to another branch, with force or tags, or delete branches here. Do the rest, and say in your report what is left for the boss.')
     expect(await side.guard('SendMessage', { to: 'shop-payments', message: 'hi' })).toBe('Use the crew send tool to reach payments.')
   })
 
@@ -150,9 +200,9 @@ describe('guard (PROTOCOL 9: member guards fail closed)', () => {
     const { sys, crew } = await officeOf()
     const side = await started(sys)
 
-    expect(await side.guard('Bash', { command: 'git commit -m x && git push' })).toBe('Local commits only; the boss pushes and opens pull requests.')
+    expect(await side.guard('Bash', { command: 'git commit -m x && git push' })).toBe('You may not push here. Do the rest, and say in your report what is left for the boss.')
 
-    const allowed = setMember(crew, 'orders', { push: true })
+    const allowed = setMember(crew, 'orders', { may: { push: true, 'push-any': true, 'read-remote': true, pr: true } })
 
     if ('error' in allowed) throw new Error(allowed.error)
 
@@ -163,7 +213,7 @@ describe('guard (PROTOCOL 9: member guards fail closed)', () => {
     expect(await side.guard('Bash', { command: 'gh pr create --fill' })).toBeUndefined()
     expect(await side.guard('Bash', { command: 'git -C /code/payments push' })).toBe('/code/payments belongs to payments. Ask payments with the crew send tool (kind=ask).')
     // The colleague's setting is its own.
-    expect(await (await started(sys, 'payments')).guard('Bash', { command: 'git push' })).toBe('Local commits only; the boss pushes and opens pull requests.')
+    expect(await (await started(sys, 'payments')).guard('Bash', { command: 'git push' })).toBe('You may not push here. Do the rest, and say in your report what is left for the boss.')
   })
 
   test('a file tool’s path is resolved through links first: a link in its own repo that leads into a colleague’s is refused', async () => {

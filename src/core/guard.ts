@@ -1,24 +1,52 @@
 // What a seat may touch (PROTOCOL 9). Pure: a tool call in, a deny reason or undefined out. Undefined means "no
-// objection from Crew", never "allowed": the hooks that call this only ever tighten.
+// objection from Crew", never "allowed": the hooks that call this only ever tighten. The one exception has a function of
+// its own, `granted`: a call that is exactly what the boss gave this member (PROTOCOL 19).
+//
+// What a member may do on the remote side, and which skills, MCP servers and tools are its own, comes with the context
+// (`GuardCtx.rights`). Which command needs which permission is src/core/remote.ts; here every command that is found in a
+// line, however deep it stands, is held against what the member has. No permission opens anything else in this file.
 //
 // File tools are checked exactly, because their path arguments are data; when the caller hands in the link-resolved
 // form of a path, both spellings are judged. Every other tool is checked by what it is given: a `command` argument by
 // the command rules, every string argument that has the shape of a path by the path rule.
 //
 // A shell command is checked best effort: it is cut into commands and words the way its shell would (POSIX for the Bash
-// tool, PowerShell for the PowerShell tool; the two differ on `\` and on the backtick), every word that can be a path is
+// tool, src/core/lines.ts; PowerShell for the PowerShell tool, src/core/windows.ts), every word that can be a path is
 // resolved against the folder the command is in at that point (`cd`, `pushd`, `Set-Location`, `git -C`, a subshell),
-// and a quoted string or heredoc that holds a command line of its own (`bash -c "…"`, `"$(…)"`, `python -c "…"`,
-// `bash <<EOF`) is read the same way, three levels deep. For a member every such word is a search: a folder above a
-// colleague's root, the office or the crew tool is refused like the place itself.
+// and a quoted string or heredoc that holds a command line of its own (`bash -c "…"`, `eval "…"`, `python -c "…"`,
+// `cmd /c "…"`, `bash <<EOF`, `cat <<EOF | sh`, `echo "…" | sh`, `bash <(…)`, the `system("…")` of an awk program) is
+// read the same way, three levels deep. A command that goes on behind a `$(…)` is judged as a whole: `git -C $(pwd) push`. For a member every such word
+// is a search: a folder above a colleague's root, the office or the crew tool is refused like the place itself.
+//
+// A command also carries text: a commit message, a search pattern, a file's content in a heredoc or in a here-string of
+// PowerShell's, a script for Python. Three kinds, judged apart:
+// - what the shell itself runs in it (`$(…)` and backticks between double quotes or in a heredoc whose mark is not
+//   quoted) is a command like any other, wherever it stands;
+// - what no shell and no interpreter gets is text (`proseOf`, a heredoc that feeds neither): it is not read at all;
+// - a script for an interpreter, and any other string with more than one word in it, is only maybe a command line. It is
+//   judged for the places and the commands it names. What only looks like a path there (`loose`), a place in the office
+//   that no office has (`officeHolds`) and a write beside the member's own copy pass, and the refusal of an
+//   interpreter's script says what to do when the words only stand in text (`TEXT_HINT`).
+//
+// What a line puts into its own variables is read where a command or its verb stands (src/core/held.ts): `G=git; $G push`.
+// It counts alone only where it surely ran before the command, in the same shell; else the command is judged without it too.
 //
 // What the command check cannot catch:
-// - variables and computed text: `$DIR/x` where DIR is a colleague's root, `cat ../pay${X}ments/y`, `cd "$X" && cat y`.
+// - other variables and computed text: `$DIR/x` where DIR is a colleague's root, `cat ../pay${X}ments/y`, `cd "$X" && cat y`.
 //   Only the home spellings (`~`, `$HOME`, `${HOME}`, `$env:USERPROFILE`, `%USERPROFILE%`) are resolved, and only when
 //   the home folder is known or can be read off the crew's own paths; any other variable or substitution at the
 //   start of a path is taken to hold the folder the line is in (`$PWD/../payments`, `"$(pwd)/.."`), which is a guess;
-// - scripts that build or hold paths: a script file, a heredoc piped on to a shell (`cat <<EOF | sh`), names that reach
-//   `xargs` or `find -exec` at run time, aliases and shell functions (`alias gp='git push'`), encoded or printf-built text;
+// - scripts that build or hold paths: a script file, a text that reaches a shell by another way than the ones named
+//   above (`(bash) <<E`, `{ bash; } <<E`, the `e` of GNU sed), a text more than three deep, a quote in a `${…}` or a
+//   figure of more than 300 characters, names that reach `xargs` or `find -exec` at run time, aliases and shell functions
+//   (`alias gp='git push'`, `sal g git`), encoded or printf-built text, a text put together of pieces (`'git pu' + 'sh'`,
+//   `bash -c $x'git push'`);
+// - a heredoc in a `$(…)` whose mark no line repeats: bash ends it with the brackets, and here it may reach further; and
+//   `$'…'` in `dash`, which does not know it;
+// - PowerShell before version 7 where it cuts a line in another way than 7.7.1, which was watched. Nothing is known but
+//   `` `e ``, which is a letter there;
+// - in a script for an interpreter: a folder above it by its dots alone (`os.listdir('../..')`), a whole root (`'/'`),
+//   a pattern that starts at the root (`glob('/*/x')`);
 // - links: a command's words are judged as written. Only the file tools get the link-resolved form of their path, so
 //   `cat link/x` passes where `link` is a symlink or junction in the member's own repo that leads into a colleague's;
 // - a command that reaches a place without naming it or a folder above it: a tool that reads its targets from a config
@@ -53,25 +81,39 @@
 //   machine other than `\\localhost\c$`, a WSL distribution's own files seen from Windows (`\\wsl$\…`), a second name
 //   of the boot volume (`/Volumes/Macintosh HD/…`), `/proc/self/cwd/…`. Letter case, `/c/x` and `/mnt/c/x` are not
 //   among them: every comparison goes through `cmp` (PROTOCOL 9);
-// - prose is not read as paths: what `echo` and `printf` print, a grep/sed/awk pattern, a commit message, and a heredoc
-//   body unless it feeds a shell or an interpreter;
+// - prose is not read: what `echo` and `printf` print, a grep/sed pattern (`git grep` too), an awk program but for the
+//   strings it can hand to a shell, a commit message, and a heredoc or here-string unless it feeds a shell or an
+//   interpreter. So a file that such a text names is not seen: the `r` and `w` of a sed script, the `import` of jq;
 // - other ways to end processes by name than `pkill`, `killall`, `taskkill /IM`, `Stop-Process -Name` and
 //   `kill $(pgrep …)`: `pgrep node | xargs kill`, `Get-Process node | Stop-Process`, a script. Ending one by its port
 //   (`lsof -ti tcp:4003 | xargs kill`) passes, though the port may be a colleague's;
-// - other ways to publish than the ones read here (`git push`, `git send-pack`, `git subtree push`, `gh pr create`,
-//   `gh pr merge`, `gh api`, `gh release`, `gh repo`) and other ways to take the push block off than naming one of its
-//   variables or a url/credential key of git: an alias, a script that builds the words, another tool that pushes. The
-//   block is a seat belt (PROTOCOL 8): the wall is the credentials a member's run can reach.
-// - other ways to change what the office's fetch runs by than a `git config` command that names the key and a `git
-//   remote` command (`fetchSettings`): an editor or a script on the repository's `config` file, a key held in a
-//   variable, `git branch --set-upstream-to` (which points a base at another branch and starts no program). That
-//   rule is a seat belt too. What holds behind it is the office's fetch itself (src/core/fetch.ts): a word of its
-//   command switches off the repository's hooks, `core.fsmonitor`, `core.alternateRefsCommand`, the `ext`
-//   transport, a remote's `uploadpack` and the saving of cookies, and no fetch is made where a helper program
-//   reaches the remote (by its address, by its `vcs` setting, or by a proxy program of the repository's own config
-//   for a `git://` address, which no word switches off), where the repository's own config names a credential
-//   helper, and where the repository's own config names an ssh command that is not a plain one (an ssh command
-//   of the boss's own config is his, like the one of his environment, and is kept as it is). It does not close a
+// - other ways to the remote side than the ones read (src/core/remote.ts: git, gh, az, the package tools), and other ways
+//   to take the push block off than naming one of its variables or a url/credential key of git: an alias of the shell, a
+//   script that builds the words, another tool that pushes, a login a program finds by itself, `env -i`. The block is a
+//   seat belt (PROTOCOL 8): the wall is the credentials a member's run can reach. With one permission of the remote side
+//   on, those are within reach, and this guard alone keeps the others apart;
+// - what a file sends that a command names, where the command does not say of what kind it is: the need is read from the
+//   resource, not from the file (`--in-file` of `az devops invoke`, `--input` of `gh api`);
+// - the text of a heredoc in `"$(cat <<'E' … E)"` that the bash of macOS (3.2) ends at a `)` of its own, running what
+//   stands behind: every newer shell takes it as the text it is, and so does this file. `granted` says yes to none of
+//   those (src/core/shapes.ts);
+// - other ways to write git's settings than a `git config` command and a `git remote` command (`writesSettings`): an
+//   editor or a script on the repository's `config` file, a key that a variable or another command holds, `git branch
+//   --set-upstream-to` (which points a base at another branch and starts no program), an alias made for one command
+//   (`git -c alias.x=config x …`), a tool that sets some for its own work (`git lfs install`), and a member at a desk of its own
+//   that goes into a repository of the boss's that is no part of this crew. That rule is a seat belt too: a
+//   program that such a setting names for the files (`filter.<name>.clean`) is started by any `git status`, the
+//   office's own among them, and nobody can switch the filters off without breaking the repositories that need them
+//   (Git LFS). What the office does close is the program that watches a folder for git: every command of its own that
+//   looks through a working tree says `core.fsmonitor=false` (src/io/git.ts).
+// - other ways to change what the office's fetch runs by: the same ones. What holds behind the rule there is the
+//   office's fetch itself (src/core/fetch.ts): a word of its command switches off the repository's hooks,
+//   `core.fsmonitor`, `core.alternateRefsCommand`, the `ext` transport, a remote's `uploadpack` and the saving of
+//   cookies, and no fetch is made where a helper program reaches the remote (by its address, by its `vcs` setting, or
+//   by a proxy program of the repository's own config for a `git://` address, which no word switches off), where the
+//   repository's own config names a credential helper, and where the repository's own config names an ssh command
+//   that is not a plain one (an ssh command of the boss's own config is his, like the one of his environment, and is
+//   kept as it is). It does not close a
 //   setting that sends the fetch somewhere else or through something else (`url.<base>.insteadOf`, `http.proxy`,
 //   `remote.<name>.proxy`, `http.sslVerify`, `http.sslCAInfo`, `fetch.bundleURI`, and `HostName` or `Port` in a
 //   plain ssh command): that starts no program, but it can make the number wrong or show a password to another
@@ -79,9 +121,18 @@
 //   own files outside the repository (his global git config with its ssh command among them) are his and are
 //   trusted, and whoever can write files as the boss needs no fetch for any of this.
 
+import { NO_VARS, fillings, heldIn, lookedUp } from './held'
+import { cutSh } from './lines'
 import { basename, isAbs, join, key, norm, resolve } from './paths'
-import { clean, parseJson } from './text'
+import { REMOTE_IDS, TOOL_IDS, mayUseServer, mayUseSkill, permissionOf, reachesRemote, serverInTool, serverOfTool, startRights } from './permissions'
+import type { Asks } from './held'
+import type { Item, Word } from './lines'
+import type { Need, PermissionId, RemoteHost, Rights } from './permissions'
+import { GH_VALUED, GIT_VALUED, REMOTE_PROGRAMS, commandName, needsOf, toolNeeds } from './remote'
+import { knownLine } from './shapes'
+import { clean, oneLine, parseJson } from './text'
 import { MANAGER, PLUGIN } from './types'
+import { cutCmd, cutPs } from './windows'
 
 export type GuardCtx = {
   role: 'member' | 'manager'
@@ -90,7 +141,16 @@ export type GuardCtx = {
   office: string
   /** The user's home folder (`Sys.home`). Without it home is read off the office, cwd, plugin folder and roots when they have a home's shape; a `~` path is ignored when that fails too. */
   home?: string
+  /** Where Claude Code keeps what is the boss's own, in every spelling (`claudePlaces`, src/io/real.ts): closed as `<home>/.claude` is, which stays closed without it. */
+  claude?: readonly string[]
   pluginRoot: string
+  /**
+   * The folder of somebody's own that Crew is delivered from, when it is known: what is written there comes in as a new
+   * version of Crew. `pluginRoot` names another one in a session that runs from the office's live folder.
+   */
+  delivered?: string
+  /** The member that changes Crew itself: its clone of Crew's code. In it the three commands that check a version pass, though they start Claude. */
+  clone?: string
   /**
    * A member's own root (a custom member's desk lies inside the office and is still its own). For a service that
    * works in a copy of the boss's repo it is the member's folder in the office, `<office>/members/<name>`.
@@ -120,28 +180,43 @@ export type GuardCtx = {
   mailTurn: boolean
   /** Session names of crew seats (`<product>-<name>`), for the native SendMessage rule. */
   sessionNames: string[]
-  /** Member only: the boss lets this member push and open pull requests (its `push` setting), so that rule is not applied. */
-  push?: boolean
+  /** Member only: what it may do and what is assigned to it (PROTOCOL 19). Absent: nothing beyond the start of a member with a repository. */
+  rights?: Rights
+  /** Member only: what the names of its own branches start with (`crew/orders/`). Absent: `crew/<seat>/`. */
+  own?: string
+  /** Member only: the kind whose start it has: what it had from the start is Claude Code's own check to judge, as before (`granted`). Absent: `service`. */
+  start?: 'service' | 'custom'
+  /** Member only: the assigned servers that are GitHub's or Azure DevOps' own, by the name in their tools: only there are tools told apart by what they publish. */
+  hosts?: Readonly<Record<string, RemoteHost>>
   /**
-   * Manager only: what else in the office only the boss may change, as full paths: the launchers, and `CLAUDE.md`,
-   * `CLAUDE.local.md`, `.claude` and `.mcp.json` where a session started in the office would load them.
+   * Manager only: what else in the office only the boss may change, as full paths: the launchers and the rescue
+   * script, and `CLAUDE.md`, `CLAUDE.local.md`, `.claude` and `.mcp.json` where a session started in the office would load them.
    */
   sealed?: string[]
 }
 
 // The deny texts are read and acted on by a model: exact, as in docs/MODULES.md.
 const OFFICE_DENY = "That is the team's office or the crew tool itself; use the crew tools."
+/** Beside its copy, in the member's own folder: many a model puts a helper script there. */
+const BESIDE_DENY = "In your folder of the office you change repo/ and SERVICE.md, nothing else. A scratch file belongs in the system's temp folder."
 const SETTINGS_DENY = "Ask the boss to change this repo's Claude settings."
 const MAIL_DENY = 'This turn was started by team mail. In it only the crew tools work, and Read, Glob, Grep, Edit and Write inside the office (writes: work/ and ARCHITECTURE.md). Anything else only the boss can ask for: say so in your last line.'
-const PUSH_DENY = 'Local commits only; the boss pushes and opens pull requests.'
 const KILL_DENY = "That ends every process of that name: a colleague's and the boss's too. End your own by its pid (keep $! when you start it) or by the port it listens on."
 const SESSION_DENY = "Starting a session is the office's job."
+/**
+ * What the member that changes Crew reads when a check of its clone has something beside it. It was run with a real
+ * model: the output of all tests is long, so it wanted the end of it (`… | tail`) or a file, and `SESSION_DENY` told it
+ * nothing it could do.
+ */
+const CHECK_DENY = 'release runs these checks and names what fails. By hand each is a command of its own, nothing beside it: claude plugin validate --strict . or claude plugin test .'
 const OWN_DENY = "That file is the office's own; the boss changes the team with /crew."
 const SOURCE_DENY = "That folder is the owner's own copy."
 const SOURCE_HINT = 'Work in your worktree.'
 const STASH_DENY = 'Commit to your branch instead.'
 const FETCH_DENY = "These git settings are the boss's: remotes, and what a fetch runs by."
+const CONFIG_DENY = "Git's settings are the boss's: his own folder reads them too. For one command: git -c <key>=<value> <command>."
 const GLOB_DENY = 'The crew guard cannot read ( ) inside a path. Spell the path out, or quote the text.'
+const QUOTE_DENY = "The crew guard cannot tell where a ${…} or a ((…)) with a ' in it ends. Put that text into a variable first."
 
 /**
  * PROTOCOL 9: what the manager's model may read and never change, in any turn: the roster and settings, the office's
@@ -150,10 +225,11 @@ const GLOB_DENY = 'The crew guard cannot read ( ) inside a path. Spell the path 
  */
 const OWN_FILES = ['crew.json', 'crew.bak.json', 'harness.json', '.crew', 'cards']
 /**
- * A bare word that names one of them (`jq . crew.json` typed in the office folder), the office's launcher, or the
- * instructions a session started there would load (`sed -i … CLAUDE.md`).
+ * A bare word that names one of them (`jq . crew.json` typed in the office folder), one of the two scripts the boss
+ * starts there (the launcher, `crew-back`), or the instructions a session started there would load (`sed -i …
+ * CLAUDE.md`).
  */
-const OWN_WORD = /^(?:crew(?:\.bak)?\.json|harness\.json|cards|open-[^\\/]*\.(?:cmd|command|sh)|CLAUDE(?:\.local)?\.md)$/i
+const OWN_WORD = /^(?:crew(?:\.bak)?\.json|harness\.json|cards|(?:open-[^\\/]*|crew-back)\.(?:cmd|command|sh)|CLAUDE(?:\.local)?\.md)$/i
 /**
  * G7: the boss's own instructions and hooks for the seats, `harness.json`, and the office's checked copy of it. The
  * manager's model reads the rest of the office; these two it does not read either. An instruction is the boss's
@@ -238,8 +314,10 @@ function strings(value: unknown, depth = 0): string[] {
   return Object.values(value).flatMap(inner => strings(inner, depth + 1))
 }
 
-/** `a/{b,c}/d` → `a/b/d`, `a/c/d`. A group without a comma is ordinary text. At most 64 results. */
-function braces(text: string): string[] {
+/** `a/{b,c}/d` → `a/b/d`, `a/c/d`. A group without a comma is ordinary text. At most 64 results, and the first six groups. */
+function braces(text: string, groups = 6): string[] {
+  if (groups === 0) return [text]
+
   let depth = 0
   let open = -1
   let commas: number[] = []
@@ -265,7 +343,7 @@ function braces(text: string): string[] {
       const out: string[] = []
 
       for (let k = 0; k + 1 < cuts.length && out.length < 64; k++) {
-        out.push(...braces(text.slice(0, open) + text.slice((cuts[k] ?? 0) + 1, cuts[k + 1]) + text.slice(i + 1)))
+        out.push(...braces(text.slice(0, open) + text.slice((cuts[k] ?? 0) + 1, cuts[k + 1]) + text.slice(i + 1), groups - 1))
       }
 
       return out.slice(0, 64)
@@ -393,13 +471,28 @@ export function toolPaths(tool: string, input: Record<string, unknown>, cwd: str
 /**
  * `root`: a colleague's repo, desk or folder in the office. `office`, `tool`: the office; the plugin folder and Claude's
  * own files under home. `source`: a repo of the boss's own that copies are made of. `own`: the seat's. `reads`: the
- * seat may read there and change nothing (the manager with `readRepos`, in a member's folder).
+ * seat may read there and change nothing (the manager in `<home>/.crew`, and with `readRepos` in a member's folder).
  */
 type Zone = { kind: 'root' | 'office' | 'tool' | 'own' | 'source'; owner: string; root: string; at: string; segs: string[]; reads?: boolean }
 /** `shell`: whose rules a command line is cut by; both readings when the tool is not known. */
-type Guard = { ctx: GuardCtx; zones: Zone[]; homes: string[]; shell?: 'sh' | 'ps' }
-/** `named`: a command names the path, and what a command does with a file is a guess. */
-type Mode = { write: boolean; search: boolean; named?: boolean }
+type Guard = {
+  ctx: GuardCtx
+  zones: Zone[]
+  homes: string[]
+  shell?: Shell
+  /** What this text prints goes to a shell (`bash -c "$(cat <<'E' … E)"`, `bash <(cat <<'E' … E)`): a heredoc in it is a script, whatever command it feeds. */
+  handed?: boolean
+  /** The command that is judged goes on behind a `$(…)`, and is judged as a whole where it ends. */
+  cut?: boolean
+  /** Where a refusal says what of the catalog would have opened it: the last one is the one that is answered with. */
+  mark?: { need?: Need; what?: string }
+}
+/**
+ * `named`: a command names the path, and what a command does with a file is a guess. `maybe`: it stands in a text that a
+ * shell may never see (a script for Python), where a word with a slash in it is as often no path of this machine.
+ * `vague`: no shell expands it, so a `.*` in it is part of a regular expression: `go test -run 'TestOrders/.*'`.
+ */
+type Mode = { write: boolean; search: boolean; named?: boolean; maybe?: boolean; vague?: boolean }
 
 /** `/Users/x`, `/home/x`, `/root`, `C:\Users\x`: the start of a path that lies in somebody's home. */
 const HOME_SHAPE = /^(?:\/(?:Users|home)\/[^/]+|\/root(?=\/|$)|[A-Za-z]:[\\/]Users[\\/][^\\/]+)/
@@ -409,7 +502,7 @@ function homesOf(ctx: GuardCtx): string[] {
 
   const homes: string[] = []
 
-  for (const p of [ctx.office, ctx.cwd, ctx.pluginRoot, ctx.ownRoot ?? '', ...ctx.roots.map(r => r.root)]) {
+  for (const p of [ctx.office, ctx.cwd, ctx.pluginRoot, ctx.delivered ?? '', ctx.ownRoot ?? '', ...ctx.roots.map(r => r.root)]) {
     const found = HOME_SHAPE.exec(p)?.[0]
 
     if (found !== undefined && !homes.some(home => cmp(home) === cmp(found))) homes.push(found)
@@ -418,12 +511,24 @@ function homesOf(ctx: GuardCtx): string[] {
   return homes
 }
 
+/**
+ * What Claude Code keeps in its folder and reads from there. Closed by its name where that folder holds the office too
+ * (`CLAUDE_CONFIG_DIR` set to the home folder): there it is no folder of Claude's alone, and `projects` may be a person's.
+ */
+export const CLAUDE_KEEPS: readonly string[] = ['.claude.json', '.credentials.json', 'settings.json', 'settings.local.json', 'CLAUDE.md', 'skills', 'plugins', 'agents', 'commands', 'hooks', 'rules', 'output-styles']
+
+/** The places of Claude Code's own that no member may touch, and none can be hired in. */
+export function claudeClosed(places: readonly string[], office: string): string[] {
+  return places.flatMap(place => (above(cmp(place), cmp(office)) ? CLAUDE_KEEPS.map(name => join(place, name)) : [place]))
+}
+
 // A member's zones are every other member's root, the office, the plugin folder, `<home>/.claude` and
-// `<home>/.claude.json` (settings, plugins and the plugin's store live there; only the boss's own Markdown files
-// directly in `<home>/.claude` may be read), and its own root. The manager's are the
-// service roots (unless it may read repos) and the office as its own; a custom member's desk is part of the office and
-// the manager's to read. The deepest zone around a path decides, so a desk inside the office belongs to its member
-// and not to the office.
+// `<home>/.claude.json` (settings and plugins live there; only the boss's own Markdown files directly in
+// `<home>/.claude` may be read), the folder `CLAUDE_CONFIG_DIR` names in its place, where a link of these leads,
+// `<home>/.crew` (Crew's registry: which session holds which seat), and its own root.
+// The manager's are the service roots (unless it may read repos), `<home>/.crew` and the folder Crew is delivered from,
+// which it may read, and the office as its own; a custom member's desk is part of the office and the manager's to read. The deepest zone around a path
+// decides, so a desk inside the office belongs to its member and not to the office.
 //
 // A service's folder inside the office (`<office>/members/<name>`, with its copy of the boss's repo in it) is its
 // owner's in every turn of the manager; `readRepos` only lets the manager read it, and only in a turn the boss
@@ -431,6 +536,7 @@ function homesOf(ctx: GuardCtx): string[] {
 function guardOf(ctx: GuardCtx, shell?: 'sh' | 'ps'): Guard {
   const zone = (kind: Zone['kind'], owner: string, root: string): Zone => ({ kind, owner, root: norm(root), at: cmp(root), segs: segsOf(root) })
   const homes = homesOf(ctx)
+  const delivered = ctx.delivered ?? ''
   const zones: Zone[] = []
 
   if (ctx.role === 'manager') {
@@ -449,6 +555,11 @@ function guardOf(ctx: GuardCtx, shell?: 'sh' | 'ps'): Guard {
     for (const source of ctx.sources ?? []) if (source !== '') zones.push(zone('source', 'the owner', source))
 
     if (ctx.office !== '') zones.push(zone('own', MANAGER, ctx.office))
+
+    // Read, never changed: a search of the boss's home folder has to pass over it.
+    for (const home of homes) zones.push({ ...zone('tool', 'the crew tool', join(home, '.crew')), reads: true })
+
+    if (delivered !== '') zones.push({ ...zone('tool', 'the crew tool', delivered), reads: true })
   } else {
     const named = ctx.ownRoot ?? ctx.roots.find(r => r.name === ctx.seat)?.root
     const own = named === '' ? undefined : named
@@ -460,9 +571,12 @@ function guardOf(ctx: GuardCtx, shell?: 'sh' | 'ps'): Guard {
     }
 
     if (ctx.office !== '') zones.push(zone('office', 'the office', ctx.office))
-    if (ctx.pluginRoot !== '') zones.push(zone('tool', 'the crew tool', ctx.pluginRoot))
 
-    for (const home of homes) zones.push(zone('tool', 'the crew tool', join(home, '.claude')), zone('tool', 'the crew tool', join(home, '.claude.json')))
+    for (const root of [ctx.pluginRoot, delivered]) if (root !== '') zones.push(zone('tool', 'the crew tool', root))
+
+    for (const home of homes) zones.push(zone('tool', 'the crew tool', join(home, '.claude')), zone('tool', 'the crew tool', join(home, '.claude.json')), zone('tool', 'the crew tool', join(home, '.crew')))
+    for (const place of claudeClosed(ctx.claude ?? [], ctx.office)) zones.push(zone('tool', 'the crew tool', place))
+
     for (const source of ctx.sources ?? []) if (source !== '') zones.push(zone('source', 'the owner', source))
 
     if (own !== undefined) zones.push(zone('own', ctx.seat, own))
@@ -573,6 +687,11 @@ function spellings(written: string, windows: boolean, cwd: string): string[] {
   return /^[\\/]\.\.(?=[\\/]|$)/.test(p) ? [p, p.slice(1)] : [p]
 }
 
+/** How many levels of a climb are tried one by one from this folder: above its root there is nothing more. */
+function levelsOf(climb: string, from: string): number {
+  return Math.min(climb.split('..').length - 2, segsOf(from).length + 1)
+}
+
 // The absolute paths a path as written can stand for. Usually one. A home spelling gives one per known home (none when
 // home is unknown: the path is then ignored). On Windows `\x` and `/x` are on the drive of the folder we are in, and
 // Git Bash writes `C:\x` as `/c/x`, WSL as `/mnt/c/x`. Elsewhere `//x` is `/x`, not a network path. A path that climbs
@@ -603,7 +722,7 @@ function meanings(g: Guard, base: string, written: string): string[] {
       for (const from of g.ctx.cwd === '' || g.ctx.cwd === base ? [base] : [base, g.ctx.cwd]) {
         out.push(windowsName(resolve(from, relative === '' ? '.' : relative)))
 
-        for (let ups = climb.split('..').length - 2; ups >= 1; ups--) out.push(windowsName(resolve(from, '../'.repeat(ups) + relative.slice(climb.length))))
+        for (let ups = levelsOf(climb, from); ups >= 1; ups--) out.push(windowsName(resolve(from, '../'.repeat(ups) + relative.slice(climb.length))))
       }
     } else if (drive !== undefined && /^[\\/](?![\\/])/.test(p)) {
       const mount = /^\/(?:mnt\/)?([A-Za-z])(?:\/(.*))?$/.exec(p)
@@ -614,18 +733,32 @@ function meanings(g: Guard, base: string, written: string): string[] {
 
       out.push(windowsName(resolve(base, p)))
 
-      for (let ups = climb.split('..').length - 2; ups >= 1; ups--) out.push(windowsName(resolve(base, '../'.repeat(ups) + p.slice(climb.length))))
+      for (let ups = levelsOf(climb, base); ups >= 1; ups--) out.push(windowsName(resolve(base, '../'.repeat(ups) + p.slice(climb.length))))
     }
   }
 
   return out.filter((abs, i) => out.indexOf(abs) === i)
 }
 
-/** PROTOCOL 9: a member does not change Claude's settings for its repo. A wildcard name that starts with a dot and fits `.claude` counts (a shell's `*` skips dot names). */
-function inSettings(zone: Zone, abs: string): boolean {
+/** What lies in `.claude`: behind a `.*` one of these names, or a pattern that says a part of it, tells which folder is meant. */
+const SETTINGS_HOLD = ['settings.json', 'settings.local.json', 'hooks', 'skills', 'agents', 'commands', 'rules', 'output-styles']
+
+/**
+ * PROTOCOL 9: a member does not change Claude's settings for its repo. A wildcard name that starts with a dot and fits
+ * `.claude` counts (a shell's `*` skips dot names). In a text that no shell expands (`vague`) a bare `.*` does only in
+ * front of a name that lies in `.claude`, with `**` between them or not: it is in every other regular expression.
+ */
+function inSettings(zone: Zone, abs: string, vague: boolean): boolean {
   return segsOf(abs)
     .slice(zone.segs.length)
-    .some(seg => seg === '.claude' || (seg.startsWith('.') && /[*?[]/.test(seg) && segMatch(seg, '.claude')))
+    .some((seg, i, all) => {
+      if (seg === '.claude') return true
+      if (!seg.startsWith('.') || !/[*?[]/.test(seg) || !segMatch(seg, '.claude')) return false
+
+      const inside = all.slice(i + 1, i + 9).find(one => one !== '**') ?? ''
+
+      return !vague || !/^[.*?+]+$/.test(seg) || (/\p{L}/u.test(inside) && SETTINGS_HOLD.some(name => segMatch(inside, name)))
+    })
 }
 
 /** The path is one of the office's own files or lies under one; a wildcard path counts when it can expand into one. */
@@ -666,6 +799,20 @@ function deskSettings(g: Guard, abs: string): boolean {
   })
 }
 
+/** What lies directly in an office folder (PROTOCOL 2), in compared form. */
+const OFFICE_HOLDS = /^(?:crew(?:\.bak)?\.json|harness\.json|architecture\.md|claude(?:\.local)?\.md|\.mcp\.json|\.claude|\.crew|cards|work|manager|open-.*|crew-back\..*)$/
+
+/**
+ * A path in the office zone that names something an office has. `../src/core/text`, an import in a script that a member
+ * runs from its desk, comes out at `<office>/members/src/core/text`: a member's folder has a zone of its own, so what is
+ * left below `members` is nobody's.
+ */
+function officeHolds(zone: Zone, fixed: string): boolean {
+  const [first, second] = segsOf(fixed).slice(zone.segs.length)
+
+  return first === undefined || (first === 'members' || first === 'desks' ? second === undefined : OFFICE_HOLDS.test(first))
+}
+
 /** A member that works in a copy changes its worktree and its service document, and nothing else of its folder in the office. */
 function unwritable(g: Guard, fixed: string): boolean {
   const at = cmp(fixed)
@@ -674,15 +821,15 @@ function unwritable(g: Guard, fixed: string): boolean {
 }
 
 /**
- * A Markdown file directly in `<home>/.claude` (`CLAUDE.md`, a manual it tells every session to read): the boss's own
+ * A Markdown file directly in Claude's own folder (`CLAUDE.md`, a manual it tells every session to read): the boss's own
  * instructions, which a member is started with anyway. It may read them; everything else there stays closed (settings,
- * the plugin's store, other sessions' transcripts).
+ * plugins and their stores, other sessions' transcripts).
  */
 function userManual(g: Guard, abs: string): boolean {
   const segs = segsOf(abs)
 
-  return g.homes.some(home => {
-    const folder = segsOf(join(home, '.claude'))
+  return [...g.homes.map(home => join(home, '.claude')), ...(g.ctx.claude ?? [])].some(at => {
+    const folder = segsOf(at)
 
     return segs.length === folder.length + 1 && folder.every((seg, i) => seg === segs[i]) && (segs[segs.length - 1] ?? '').endsWith('.md')
   })
@@ -711,10 +858,11 @@ function denyAbs(g: Guard, abs: string, mode: Mode): string | undefined {
 
   if (zone !== undefined) {
     if (zone.kind === 'tool' && wild < 0 && !mode.write && userManual(g, abs)) return undefined
+    if (zone.kind === 'office' && mode.maybe === true && !officeHolds(zone, fixed)) return undefined
     if (zone.kind !== 'own') return zone.reads === true && !mode.write ? undefined : insideText(g, zone, abs)
 
     if (g.ctx.role === 'member') {
-      const deny = !mode.write ? undefined : inSettings(zone, abs) ? SETTINGS_DENY : unwritable(g, fixed) ? OFFICE_DENY : undefined
+      const deny = !mode.write ? undefined : inSettings(zone, abs, mode.vague === true) ? SETTINGS_DENY : mode.maybe !== true && unwritable(g, fixed) ? BESIDE_DENY : undefined
 
       // A file tool's search goes on to what lies below it. Every path word of a member's command counts as a search,
       // and the tooling of a big repo is run from its top: a command stops here.
@@ -774,255 +922,38 @@ function lone(piece: string): boolean {
   return p === '' || /^[A-Za-z]:$/.test(p) || /^[\\/](?:mnt[\\/])?[A-Za-z]$/.test(p) || HOME_WORD.exec(p)?.[0] === p
 }
 
+/** Nothing in it says a name or a place: `.*?`, `/.`, `/[^,;]+`, `**`. A class of one character is that character: `.[c]laude`. */
+function nameless(piece: string): boolean {
+  return !/[\p{L}\p{N}_~]/u.test(piece.replace(/\[[^\]]{2,}(?:\]|$)/g, ''))
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Reading a command line
 // ---------------------------------------------------------------------------------------------------------------
 
-type Word = {
-  text: string
-  /** The word with the backslashes kept that a POSIX shell drops (`..\payments` typed for Bash), when that differs. */
-  alt?: string
-  quoted: boolean
-  /** It follows a redirection: a file, whatever it looks like. */
-  redirect: boolean
-  /** That redirection writes (`>`, `>>`, `<>`), as against `<`. */
-  out: boolean
-  /** A heredoc body: no argument; a script when it feeds a shell or an interpreter. */
-  heredoc?: boolean
-  /** It holds a group glued to it (`pay(ments)`): a name pattern in zsh, whose expansion is not read here. */
-  glob?: boolean
-}
-type Item = Word | { op: string }
+/** Whose rules a text is cut by. */
+type Shell = 'sh' | 'ps' | 'cmd'
 
-/** Gives each waiting heredoc its body (the lines up to its end mark) and answers the index after them. */
-function afterHeredocs(src: string, start: number, waiting: { mark: string; body: Word }[]): number {
-  let i = start
+/**
+ * The command line as `shell` cuts it, or as each shell would where that is not known. `sure`: a shell runs it, it is no
+ * text of another language. A carriage return ends a line in PowerShell. To a POSIX shell it is an ordinary character,
+ * which then ends no heredoc at the line of its mark; whether something in front of the shell took it off is not known, so
+ * such a line is read both ways.
+ */
+function readings(command: string, shell: Shell | undefined, sure: boolean): { items: Item[]; as: Shell }[] {
+  const text = clean(command)
+  const out: { items: Item[]; as: Shell }[] = []
 
-  for (const { mark, body } of waiting) {
-    const lines: string[] = []
+  if (shell === 'cmd') out.push({ items: cutCmd(text), as: shell })
+  if (shell === 'sh' || shell === undefined) out.push({ items: cutSh(text, sure), as: 'sh' })
+  if ((shell === 'sh' || shell === undefined) && command.includes('\r')) out.push({ items: cutSh(command, sure), as: 'sh' })
+  if (shell === 'ps' || shell === undefined) out.push({ items: cutPs(command.replace(/^\ufeff/, ''), sure), as: 'ps' })
 
-    while (i < src.length) {
-      const end = src.indexOf('\n', i)
-      const line = src.slice(i, end < 0 ? src.length : end)
-
-      i = end < 0 ? src.length : end + 1
-
-      if (line.trim() === mark) break
-
-      lines.push(line)
-    }
-
-    body.text = lines.join('\n')
-  }
-
-  return i
-}
-
-// Cuts a command line into words and the operators between commands. `ps` reads it as PowerShell: the backtick is the
-// escape character and `\` is an ordinary one; otherwise `\` escapes the next character and a backtick starts a
-// command of its own. Redirections disappear; the word after one is marked. Comments are skipped; a heredoc body
-// becomes one marked word.
-function lex(command: string, ps: boolean): Item[] {
-  const src = clean(command)
-  const n = src.length
-  const items: Item[] = []
-  let waiting: { mark: string; body: Word }[] = []
-  let word = ''
-  let kept = ''
-  let started = false
-  let quoted = false
-  let redirect = false
-  let out = false
-  let glob = false
-  let i = 0
-
-  const put = (text: string, keptText = text): void => {
-    word += text
-    kept += keptText
-    started = true
-  }
-
-  const flush = (): void => {
-    if (started) {
-      items.push({ text: word, ...(kept === word ? {} : { alt: kept }), quoted, redirect, out, ...(glob ? { glob: true } : {}) })
-      redirect = false
-      out = false
-      glob = false
-    }
-
-    word = ''
-    kept = ''
-    started = false
-    quoted = false
-  }
-
-  const op = (text: string): void => {
-    flush()
-    items.push({ op: text })
-    redirect = false
-    out = false
-  }
-
-  while (i < n) {
-    const c = src.charAt(i)
-    const next = src.charAt(i + 1)
-
-    if (c === '\n') {
-      op('\n')
-      i = waiting.length > 0 ? afterHeredocs(src, i + 1, waiting) : i + 1
-      waiting = []
-    } else if (c === ' ' || c === '\t') {
-      flush()
-      i++
-    } else if (c === "'") {
-      put('')
-      quoted = true
-
-      for (i++; i < n; i++) {
-        if (src.charAt(i) !== "'") put(src.charAt(i))
-        else if (ps && src.charAt(i + 1) === "'") put(src.charAt(i++))
-        else break
-      }
-
-      i++
-    } else if (c === '"') {
-      put('')
-      quoted = true
-
-      for (i++; i < n; i++) {
-        const d = src.charAt(i)
-        const e = src.charAt(i + 1)
-
-        if (d === '"') {
-          if (!ps || e !== '"') break
-
-          put('"')
-          i++
-        } else if (!ps && d === '\\' && e !== '' && '"\\$`\n'.includes(e)) {
-          put(e === '\n' ? '' : e)
-          i++
-        } else if (ps && d === '`' && e !== '') {
-          put(e)
-          i++
-        } else {
-          put(d)
-        }
-      }
-
-      i++
-    } else if (c === '\\' && !ps && next === '\n') {
-      i += 2
-    } else if (c === '$' && !ps && (next === "'" || next === '"')) {
-      // `$'…'` and `$"…"` are quotes with a prefix.
-      i++
-    } else if (c === '\\' && !ps && next !== '') {
-      // A POSIX shell drops the backslash. Before white space, a quote or an operator that is all it can mean; before
-      // anything else the word is also kept as typed, since it may be a Windows path.
-      if (' \t\'"`;&|<>()$#'.includes(next)) put(next)
-      else put(next, '\\' + next)
-
-      i += 2
-    } else if (c === '`' && ps) {
-      if (next !== '' && next !== '\n') put(next)
-
-      i += 2
-    } else if (c === '`') {
-      op('`')
-      i++
-    } else if (c === '#' && !started) {
-      const end = src.indexOf('\n', i)
-
-      i = end < 0 ? n : end
-    } else if (c === '(' && !ps && started && next !== ')' && !/[$=]$/.test(word)) {
-      // zsh reads a group glued to a word as part of one name pattern: `pay(ments)` is `payments`, `p(a|b)` two
-      // names. A POSIX reading cuts the word here and judges `pay` alone. The word is cut as before (code in a
-      // string reads the same) and marked; what the pattern stands for is not worked out (see `GLOB_DENY`).
-      // Not glued: `f() {`, `a=(1 2)`, `$(cmd)`.
-      glob = true
-      op(c)
-      i++
-    } else if (c === ';' || c === '(' || c === ')') {
-      op(c)
-      i++
-    } else if (c === '|') {
-      op(next === '|' ? '||' : '|')
-      i += next === '|' ? 2 : 1
-    } else if (c === '&' && next === '&') {
-      op('&&')
-      i += 2
-    } else if (c === '&' && next === '>') {
-      flush()
-      i++
-    } else if (c === '&') {
-      op('&')
-      i++
-    } else if ((c === '{' || c === '}') && !started && (next === '' || /\s/.test(next) || (c === '}' && ';)|&'.includes(next)))) {
-      op(c)
-      i++
-    } else if (c === '<' || c === '>') {
-      // A number glued to the operator is a file descriptor (`2>`), not a word.
-      if (started && !quoted && /^(\d+|\*)$/.test(word)) {
-        word = ''
-        kept = ''
-        started = false
-      } else {
-        flush()
-      }
-
-      if (c === '<' && next === '<' && src.charAt(i + 2) !== '<') {
-        let mark = ''
-
-        i += src.charAt(i + 2) === '-' ? 3 : 2
-        while (src.charAt(i) === ' ' || src.charAt(i) === '\t') i++
-
-        for (; i < n && !/[\s;&|<>()]/.test(src.charAt(i)); i++) mark += src.charAt(i)
-
-        mark = mark.replace(/['"\\]/g, '')
-
-        if (mark !== '') {
-          const body: Word = { text: '', quoted: true, redirect: false, out: false, heredoc: true }
-
-          items.push(body)
-          waiting.push({ mark, body })
-        }
-      } else {
-        const from = i
-
-        while (i < n && '<>|'.includes(src.charAt(i))) i++
-
-        const sign = src.slice(from, i)
-        const fd = src.charAt(i) === '&' ? /^&(\d+|-)/.exec(src.slice(i, i + 8)) : null
-
-        // `>&2` joins two streams and names no file; everything else is followed by its target.
-        if (fd !== null) {
-          i += fd[0].length
-        } else {
-          if (src.charAt(i) === '&') i++
-
-          redirect = true
-          out = sign.includes('>')
-        }
-      }
-    } else {
-      put(c)
-      i++
-    }
-  }
-
-  flush()
-
-  return items
-}
-
-/** The command line as `shell` cuts it, or as each shell would: the two readings differ only around `\`, the backtick and doubled quotes. */
-function readings(command: string, shell?: 'sh' | 'ps'): Item[][] {
-  if (shell !== undefined) return [lex(command, shell === 'ps')]
-
-  return /[`\\]|''|""/.test(command) ? [lex(command, false), lex(command, true)] : [lex(command, false)]
+  return out
 }
 
 /** The commands a shell runs inside a text: the bodies of `$(…)` and, for a POSIX shell, of backticks. */
-function substitutions(text: string, shell?: 'sh' | 'ps'): string[] {
+function substitutions(text: string, shell?: Shell): string[] {
   const out: string[] = []
 
   for (let i = 0; i < text.length; i++) {
@@ -1034,7 +965,7 @@ function substitutions(text: string, shell?: 'sh' | 'ps'): string[] {
 
       out.push(text.slice(i + 2, depth === 0 ? j - 1 : j))
       i = j - 1
-    } else if (text.charAt(i) === '`' && shell !== 'ps') {
+    } else if (text.charAt(i) === '`' && (shell === undefined || shell === 'sh')) {
       const end = text.indexOf('`', i + 1)
 
       out.push(text.slice(i + 1, end < 0 ? text.length : end))
@@ -1071,7 +1002,13 @@ function listParts(text: string): string[] {
   return out.filter(p => p !== '')
 }
 
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+/** `X=1`, `x+=1` and `x[1]=2` of a POSIX shell. */
+const ASSIGNMENT = /^[A-Za-z_]\w*(?:\[[^\]=]*\])?\+?=/
+/** The same, and those of PowerShell: `$x=1`, `$env:X=1`, `[string]$x=1`. */
+const SETS = /^(?:[A-Za-z_]\w*(?:\[[^\]=]*\])?\+?|(?:\[[\w.[\]]+\])?\$[^=\s]*)=/
+
+/** The longest word whose brace groups are worked out: no path is longer. */
+const MAX_WORD = 4000
 
 // The parts of one word that can each be a path: the value of a flag (`--x=/a`, `-Path:..\a`, `-I/a`) or of an
 // assignment (`OUT=/a`, `if=/a`), else the word; then each brace alternative, each entry of a list (`/a:/b`), and the
@@ -1083,11 +1020,11 @@ function pieces(word: string): string[] {
     const eq = word.indexOf('=')
 
     value = eq > 0 ? word.slice(eq + 1) : (/^-[A-Za-z]+:(.+)$/.exec(word)?.[1] ?? /^-[A-Za-z]([\\/.~].*|[A-Za-z]:[\\/].*)$/.exec(word)?.[1] ?? '')
-  } else if (ASSIGNMENT.test(word)) {
+  } else if (SETS.test(word)) {
     value = word.slice(word.indexOf('=') + 1)
   }
 
-  return braces(value)
+  return (value.length > MAX_WORD ? value.split(/[{},]/) : braces(value))
     .flatMap(listParts)
     .map(part => (part.startsWith('@') ? part.slice(1) : part))
     .filter(part => part !== '')
@@ -1101,7 +1038,8 @@ function looksLikePath(text: string): boolean {
 export function commandPaths(command: string, home?: string): string[] {
   const out: string[] = []
 
-  for (const items of readings(command)) {
+  // PowerShell cuts a path otherwise where one of these stands.
+  for (const { items } of readings(command, /[`\\(]|''|""|@['"]/.test(command) ? undefined : 'sh', true)) {
     for (const item of items) {
       if ('op' in item || item.heredoc === true) continue
 
@@ -1124,12 +1062,47 @@ export function commandPaths(command: string, home?: string): string[] {
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Words that stand before the real command. */
-const WRAPPERS = new Set(['sudo', 'doas', 'command', 'builtin', 'exec', 'time', 'nohup', 'env', 'nice', 'timeout', 'xargs', 'call', 'start', 'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!'])
+const WRAPPERS = new Set([
+  ...['sudo', 'doas', 'command', 'builtin', 'exec', 'time', 'nohup', 'env', 'nice', 'timeout', 'xargs', 'call', 'start', 'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!'],
+  // zsh's own, and the one of bash and zsh that starts a command beside the line. Its `-` is taken off in `judge`.
+  ...['noglob', 'nocorrect', 'repeat', 'coproc'],
+])
 const MOVES = new Set(['cd', 'chdir', 'pushd', 'set-location', 'sl', 'push-location'])
-/** Commands whose words are text to print. */
-const PRINTS = new Set(['echo', 'printf', 'write-host', 'write-output', 'write-error', 'write-warning', 'write-verbose'])
-/** Commands whose first plain word is a pattern or a script. */
-const PATTERN_FIRST = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'fd', 'sed', 'awk', 'gawk', 'jq'])
+/** Commands whose words are text to print; `throw` hands one on. */
+const PRINTS = new Set(['echo', 'printf', 'write-host', 'write-output', 'write-error', 'write-warning', 'write-verbose', 'throw'])
+/**
+ * How a command whose first plain word is a pattern or a script reads its flags, letter by letter: `alone` take no value;
+ * that of `valued` is no pattern; that of `text`, and of the long flag `long`, is the pattern; with one of `none` the
+ * patterns stand in a file, or there are none, and every plain word is a file; `copy` is the `-i` of `sed`. A value is
+ * the rest of the word, else the next word. A letter in none of them is not known here, or not the same in every build.
+ */
+type Flags = { alone?: string; valued?: string; text?: string; none?: string; copy?: string; long?: string }
+const GREP: Flags = { alone: '0123456789EFGHILPRSTUVZabchilnopqrsuvwxyz', valued: 'ABCDdm', text: 'e', none: 'f', long: '--regexp' }
+const AWK: Flags = { valued: 'Fv', text: 'e', none: 'f', long: '--source' }
+const PATTERN_FIRST = new Map<string, Flags>([
+  ...['grep', 'egrep', 'fgrep'].map((name): [string, Flags] => [name, GREP]),
+  ['rg', { alone: '.0FHILNPSUVabchilnopqsuvwxz', valued: 'ABCEMTdgjmrt', text: 'e', none: 'f', long: '--regexp' }],
+  ['ag', { alone: '0DFHLQRSUVacfhilnorstuvwz', valued: 'GWmp', text: 'g' }],
+  ['ack', { alone: '1HILQRSchilnoqrsvw', valued: 'ABTmt', none: 'f', long: '--match' }],
+  ['fd', { alone: '01FHILVaghilpqsu', valued: 'CEScdejot' }],
+  ['sed', { alone: 'Eabnrsuz', text: 'e', none: 'f', copy: 'i', long: '--expression' }],
+  ...['awk', 'gawk', 'mawk', 'nawk'].map((name): [string, Flags] => [name, AWK]),
+  ['jq', { alone: 'CMRSVabcehjnrs', valued: 'L', none: 'f' }],
+])
+/** The ones among them whose pattern is a program that can start commands (`awkRuns`). */
+const AWKS = new Set(['awk', 'gawk', 'mawk', 'nawk'])
+/** Long flags that bring none of these commands (but `awk`) a pattern or a file. The value of one (`--type ts`) is then taken for the pattern, and the pattern for a word like any other. */
+const LONG_PLAIN = new Set([
+  ...['--after-context', '--arg', '--argjson', '--args', '--before-context', '--binary-files', '--byte-offset', '--cached', '--case-sensitive', '--color', '--colour', '--column'],
+  ...['--compact-output', '--context', '--count', '--count-matches', '--exclude', '--exclude-dir', '--exit-status', '--extended-regexp', '--extension', '--files-with-matches'],
+  ...['--files-without-match', '--fixed-strings', '--follow', '--glob', '--heading', '--hidden', '--iglob', '--ignore-case', '--in-place', '--include', '--indent', '--invert-match'],
+  ...['--join-output', '--json', '--jsonargs', '--line-buffered', '--line-number', '--line-regexp', '--max-columns', '--max-count', '--max-depth', '--multiline', '--multiline-dotall'],
+  ...['--name-only', '--no-filename', '--no-heading', '--no-ignore', '--no-ignore-vcs', '--no-index', '--no-line-number', '--no-messages', '--null', '--null-data', '--null-input'],
+  ...['--only-matching', '--pcre2', '--perl-regexp', '--quiet', '--raw-input', '--raw-output', '--recursive', '--regexp-extended', '--replace', '--silent', '--slurp', '--smart-case'],
+  ...['--sort', '--sort-keys', '--stats', '--stream', '--tab', '--text', '--trim', '--type', '--type-not', '--unrestricted', '--untracked', '--vimgrep', '--with-filename', '--word-regexp'],
+])
+/** The ones among them whose value is any text, so that it can look like a flag: `--include -D`. */
+const LONG_TEXT = new Set(['--arg', '--argjson', '--exclude', '--exclude-dir', '--extension', '--glob', '--iglob', '--include', '--replace'])
 /** Commands whose plain words are files and folders, so a bare name is one too. */
 const FILES = new Set([
   ...['ls', 'll', 'dir', 'cat', 'bat', 'less', 'more', 'head', 'tail', 'tac', 'nl', 'wc', 'file', 'stat', 'du', 'tree', 'find', 'touch', 'mkdir', 'rmdir', 'rm', 'cp', 'mv', 'ln'],
@@ -1146,8 +1119,11 @@ const FILES = new Set([
 const READS = new Set([
   ...['ls', 'll', 'dir', 'cat', 'bat', 'more', 'head', 'tail', 'tac', 'nl', 'wc', 'file', 'stat', 'du', 'find', 'rg', 'ag', 'ack', 'grep', 'egrep', 'fgrep', 'diff'],
   ...['cd', 'chdir', 'pushd', 'test', '[', '[[', 'realpath', 'readlink', 'md5sum', 'shasum', 'sha256sum', 'jq', 'cut', 'od', 'strings', 'type'],
+  ...['sed', 'awk', 'gawk', 'mawk', 'nawk'],
   ...['get-content', 'gc', 'get-childitem', 'gci', 'get-item', 'gi', 'test-path', 'resolve-path', 'select-string', 'sls', 'set-location', 'sl', 'push-location'],
 ])
+/** What of git only shows files, for a member in its own copy: `git diff -- .claude`. */
+const GIT_READS = new Set(['diff', 'log', 'show', 'status', 'blame', 'annotate', 'grep', 'ls-files', 'ls-tree', 'cat-file', 'rev-parse', 'shortlog', 'describe', 'check-ignore'])
 /**
  * Flags that make a listed reader write, delete or run something on what it is given. Only readers whose such flags
  * are whole words are listed at all: one whose flag can hide in a group of short ones (`fd -Hx`, `tree -ao`, `less -o`)
@@ -1156,38 +1132,123 @@ const READS = new Set([
 const WRITING_FLAG: Partial<Record<string, RegExp>> = {
   find: /^-(?:delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/,
   rg: /^--pre(?:=|$)/,
+  // Every one but those that are known to read: `-i`, `-I`, `--in-place` and its short forms, and whatever comes.
+  sed: /^-(?!(?:[nErsuz]+|[nErsuz]*e|-(?:quiet|silent|regexp-extended|expression|separate|unbuffered|null-data|posix)(?:=.*)?)$)/s,
+  ...Object.fromEntries(['awk', 'gawk', 'mawk', 'nawk'].map(name => [name, /^-(?![Fv])/])),
 }
+/** What an awk program may write with, or start: `print > "x"`. A comparison looks the same, and counts too. */
+const AWK_WRITES = />|\||@|system|getline/
+/** Switches of git's reading commands that write a file or start a program. */
+const GIT_WRITES = /^(?:--output(?:$|=)|--op|-[A-Za-z0-9]*O|--ext-|--textc|-c$|--config)/
 /** Commands that read everything below the folders they are given (the current one when none is). */
 const SEARCHES = new Set(['rg', 'ag', 'ack', 'find', 'fd', 'tree'])
 /** The same, when told to go down: `grep -r`, `Get-ChildItem -Recurse`. */
 const GREPS = new Set(['grep', 'egrep', 'fgrep'])
 const LISTS = new Set(['get-childitem', 'gci'])
-/** Shells and interpreters: a heredoc they are fed is a script. */
-/** The shells among them: what they are fed is a command line for sure. */
+/** Shells: what they are fed is a command line for sure. */
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'])
-/** Words that hand a string to the shell they are typed in. */
-const EVALS = new Set(['eval', 'trap', 'exec', 'command', 'builtin', 'watch'])
-const RUNNERS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'powershell', 'python', 'python3', 'node', 'deno', 'bun', 'ruby', 'perl', 'php'])
+/** PowerShell, and its word that runs a text. `cmd` is one more, but only as the command itself: folders are called so. */
+const POWERSHELLS = new Set(['pwsh', 'powershell', 'iex', 'invoke-expression'])
+/** Commands that run a string in the shell they are typed in, or in one like it; and the ones that run a file there, which `<(…)` stands for too. */
+const EVALS = new Set(['eval', 'trap', 'watch'])
+const SOURCES = new Set(['source', '.'])
+/** Programs that run a text of a language of their own. */
+const INTERPRETERS = new Set(['python', 'python3', 'node', 'deno', 'bun', 'ruby', 'perl', 'php'])
+/** The one-letter flags of an interpreter: those with which its program stands in the line, those that take a value, and those that only take one glued to them. */
+const PROGRAM_FLAGS: Readonly<Record<string, { own: string; valued: string; glued: string; alone: string }>> = {
+  python: { own: 'cm', valued: 'WXQ', glued: '', alone: 'bBdEhiIOPqRsSuvVx' },
+  node: { own: 'ep', valued: 'rC', glued: '', alone: 'ichv' },
+  perl: { own: 'eE', valued: 'I', glued: 'MmixFCD', alone: 'acfnpsStTuUvVwWl' },
+  ruby: { own: 'e', valued: 'rICE', glued: 'KWFTxi', alone: 'acdhlnpsSUvwy' },
+  php: { own: 'rfBRFE', valued: 'cdz', glued: '', alone: 'aChHimnqsvw' },
+}
+
+/**
+ * Whether an interpreter runs what a pipe hands it: `python3`, `node -`, `python3 -W ignore -`. It does not only where its
+ * program surely stands in the line: behind a flag for it, or in a file. A word behind a flag that is not known here may be
+ * that flag's value.
+ */
+function runsPiped(words: Word[], at: number, verb: string): boolean {
+  if (!INTERPRETERS.has(verb)) return false
+
+  const args = words.slice(at + 1).filter(w => !w.redirect && w.heredoc !== true).map(w => w.text)
+  const flags = PROGRAM_FLAGS[verb.replace(/\d+$/, '')] ?? { own: '', valued: '', glued: '', alone: '' }
+  let value = false
+
+  if (args.some(text => text === '-' || /^\/(?:dev\/(?:stdin|fd\/0)|proc\/self\/fd\/0)$/.test(text))) return true
+  // `python3 -i x.py` goes on with what the pipe hands it.
+  if (/^(?:python|node)/.test(verb) && args.some(text => /^-[bBdEhIOPqRsSuvVx]*i/.test(text) || text === '--interactive')) return true
+
+  for (const text of args) {
+    if (!text.startsWith('-')) {
+      if (!value) return false
+
+      value = false
+    } else if (text.startsWith('--')) {
+      if (/^--(?:eval|print|test|run|file)(?:=|$)/.test(text)) return false
+
+      value = !text.includes('=')
+    } else {
+      const end = [...text].findIndex((letter, i) => i > 0 && !/\d/.test(letter) && !flags.alone.includes(letter))
+      const letter = end < 0 ? '' : text.charAt(end)
+
+      if (letter !== '' && flags.own.includes(letter)) return false
+
+      value = letter !== '' && !flags.glued.includes(letter) && end === text.length - 1
+    }
+  }
+
+  return true
+}
+/** Shells and interpreters: a heredoc they are fed is a script. */
+const RUNNERS = new Set([...SHELLS, ...POWERSHELLS, 'cmd', ...INTERPRETERS])
 /** git and gh flags whose value is prose. */
 const PROSE_FLAGS = new Set(['-m', '--message', '--body', '--title', '--notes', '--grep', '--author', '--format', '--pretty', '-S', '-G'])
-/** git and gh flags that take the next word as their value, so that word is not the subcommand. */
-const GIT_VALUED = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source'])
-const GH_VALUED = new Set(['-R', '--repo', '--hostname'])
+/**
+ * The git and gh commands to which these flags bring text, and which open no file that a plain word names. With any other
+ * the word behind such a flag may be a file: `git diff --no-index -m x`, `git am -m x`, `gh gist create -d -m x`.
+ */
+const GIT_PROSE = new Set([
+  ...['branch', 'cherry-pick', 'commit', 'commit-tree', 'for-each-ref', 'log', 'merge', 'notes', 'reflog', 'rev-list', 'revert', 'shortlog', 'show', 'stash', 'tag', 'whatchanged'],
+])
+const GH_PROSE = new Set(['issue', 'pr'])
 const MAX_DEPTH = 3
 
-/** `C:\Program Files\Git\bin\git.exe` → `git`. */
-function commandName(word: string): string {
-  return basename(word)
-    .toLowerCase()
-    .replace(/\.(exe|cmd|bat)$/, '')
+/** The names of the words that were asked for last: a line is asked for each of its words many times over. */
+const remembered = new Map<string, string>()
+
+/** `commandName`, remembered. */
+function nameOf(word: string): string {
+  const known = remembered.get(word)
+
+  if (known !== undefined) return known
+  if (remembered.size > 500) remembered.clear()
+
+  const name = commandName(word)
+
+  remembered.set(word, name)
+
+  return name
+}
+
+/** A word without what a variable or a substitution puts into it, which may be nothing: `git${x}` is `git`. One that is all variable stays. */
+function withoutHeld(text: string): string {
+  return /[$`]/.test(text) && !/^\$\w*$/.test(text) ? text.replace(/\$\([^()]*\)|\$\{[^{}]*\}|`[^`]*`|\$\w*/g, '') : text
+}
+
+/** The program a word names, where it is one. */
+function programOf(w: Word | undefined): string {
+  return nameOf(withoutHeld(w?.text ?? ''))
 }
 
 /**
  * Where the command itself stands: after assignments (`X=1 cmd`), redirections and wrappers with their flags (`sudo -u x cmd`).
  * `valued`: per wrapper, the flags that take the next word as their value; that word is then no command either.
+ * `dashes` takes the words `-` that stand before the command, for `undashed`.
  */
-function verbAt(words: Word[], valued?: Readonly<Record<string, ReadonlySet<string>>>): number {
-  let i = 0
+function verbAt(words: Word[], valued?: Readonly<Record<string, ReadonlySet<string>>>, dashes?: Set<Word>): number {
+  // Behind what PowerShell fills with the answer: `$x = git push`.
+  let i = words.findLastIndex(w => w.sets !== undefined) + 1
 
   while (i < words.length) {
     const w = words[i]
@@ -1196,8 +1257,21 @@ function verbAt(words: Word[], valued?: Readonly<Record<string, ReadonlySet<stri
 
     if (w.redirect || ASSIGNMENT.test(w.text)) {
       i++
-    } else if (WRAPPERS.has(commandName(w.text))) {
-      const takes = valued?.[commandName(w.text)]
+    } else if (dashes !== undefined && w.text === '-') {
+      dashes.add(w)
+      i++
+    } else if (w.text.startsWith('$') && words[i + 1]?.text.toLowerCase() === 'in') {
+      // `foreach ($x in npm publish)`.
+      i += 2
+    } else if (w.text === '[[' && !w.quoted && words.findIndex(one => one.text === ']]') > i) {
+      // zsh: `if [[ … ]] git push`.
+      const end = words.findIndex(one => one.text === ']]') + 1
+
+      if (end === words.length) break
+
+      i = end
+    } else if (WRAPPERS.has(nameOf(w.text))) {
+      const takes = valued?.[nameOf(w.text)]
 
       i++
       while (/^(-|\d)/.test(words[i]?.text ?? '')) i += takes?.has(words[i]?.text ?? '') === true ? 2 : 1
@@ -1209,8 +1283,17 @@ function verbAt(words: Word[], valued?: Readonly<Record<string, ReadonlySet<stri
   return i
 }
 
+/** Without zsh's `-` before a command, in quotes or not: `X=1 - npm publish` runs npm. */
+function undashed(words: Word[]): Word[] {
+  const dashes = new Set<Word>()
+
+  verbAt(words, undefined, dashes)
+
+  return dashes.size === 0 ? words : words.filter(w => !dashes.has(w))
+}
+
 /** The plain words after `from`: flags and the values of `valued` flags left out, lower-cased. */
-function subcommands(words: Word[], from: number, valued: Set<string>): string[] {
+function subcommands(words: Word[], from: number, valued: ReadonlySet<string>): string[] {
   const out: string[] = []
 
   for (let i = from; i < words.length; i++) {
@@ -1229,56 +1312,473 @@ function subcommands(words: Word[], from: number, valued: Set<string>): string[]
   return out
 }
 
-/** `git … push`, `gh … pr create`, `gh … pr merge`, wherever in the command the `git` or `gh` word stands. */
-function publishes(words: Word[]): boolean {
-  for (let i = 0; i < words.length; i++) {
-    const name = commandName(words[i]?.text ?? '')
+/** Where the subcommand of the `git` at `at` stands: the first plain word behind git's own switches. */
+function gitVerbAt(words: Word[], at: number): number {
+  let i = at + 1
 
-    if (name === 'git' && subcommands(words, i + 1, GIT_VALUED)[0] === 'push') return true
+  while (i < words.length && (words[i]?.redirect === true || (words[i]?.text ?? '').startsWith('-'))) i += GIT_VALUED.has(words[i]?.text ?? '') ? 2 : 1
 
-    if (name === 'gh') {
-      const [first, second] = subcommands(words, i + 1, GH_VALUED)
-
-      if (first === 'pr' && (second === 'create' || second === 'merge')) return true
-    }
-  }
-
-  return false
+  return i
 }
 
-/** The variables of the launch environment that make a push fail (PROTOCOL 8), and the tokens that would bring one back. */
-const BLOCK_VAR = /(?:^|[^A-Za-z0-9_])(?:GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|GLOBAL|SYSTEM|NOSYSTEM|PARAMETERS)|GIT_SSH(?:_COMMAND)?|GIT_ASKPASS|GH_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_TOKEN|GH_HOST)(?![A-Za-z0-9_])/
-/** `gh repo` subcommands that change something on the remote side. */
-const GH_REPO_WRITES = new Set(['create', 'sync', 'fork', 'edit', 'delete', 'rename', 'archive', 'unarchive', 'deploy-key', 'set-default'])
-/** git settings that send a push somewhere else or past the block. */
-const BLOCK_KEY = /insteadof|pushurl|credential\.|core\.sshcommand|core\.hookspath/i
+/**
+ * The shell that runs the texts a command is given: `bash -c "…"`, also behind other words (`sudo zsh -c "…"`, `find .
+ * -exec sh -c '…' \;`), `powershell -Command "…"`, `cmd /c "…"`; `own`: the one it is typed in (`eval "…"`, `trap '…'
+ * EXIT`). Undefined: no shell runs them for sure. The names that are ordinary words too count only as the command itself:
+ * a sentence says `watch`, a folder is called `cmd`.
+ */
+function givenTo(words: Word[]): Shell | 'own' | undefined {
+  const names = words.map(w => (w.redirect ? '' : programOf(w)))
+  const verb = names[verbAt(words)] ?? ''
+
+  if (names.some(name => SHELLS.has(name))) return 'sh'
+  // `source /dev/stdin <<< '…'`.
+  if (SOURCES.has(words[verbAt(words)]?.text ?? '') && words.some(w => /^\/dev\/(?:stdin|fd\/\d+)$/.test(w.text))) return 'own'
+  if (names.some(name => POWERSHELLS.has(name))) return 'ps'
+  if (verb === 'cmd') return 'cmd'
+
+  return EVALS.has(verb) ? 'own' : undefined
+}
+
+/** The commands that an awk program starts: its strings, when it says `system(`, `getline` or a pipe, each alone and with the ones that stand right behind it, which awk makes one of. */
+function awkRuns(program: string): string[] {
+  return /\bsystem\s*\(|\bgetline\b|(?<!\|)\|(?!\|)/.test(program) ? [...`${program}\n${program.replace(/(?<=[^\\])"[ \t]*"/g, '')}`.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(found => (found[1] ?? '').replace(/\\(.)/g, '$1')) : []
+}
+
+/** What a flag does (see `Flags`), and whether its value is the next word. Undefined: not known here. */
+function flagOf(word: string, flags: Flags): { kind: 'alone' | 'valued' | 'text' | 'none' | 'copy'; next: boolean } | undefined {
+  if (word.startsWith('--')) {
+    const name = /^[^=]*/.exec(word)?.[0] ?? ''
+
+    if (name === flags.long) return { kind: 'text', next: name === word }
+    if (name === '--files' && flags.long === '--regexp') return { kind: 'none', next: false }
+
+    return flags.alone !== undefined && LONG_PLAIN.has(name) ? { kind: 'alone', next: false } : undefined
+  }
+
+  for (let i = 1; i < word.length; i++) {
+    const c = word.charAt(i)
+    const kind = (['alone', 'valued', 'text', 'none', 'copy'] as const).find(k => flags[k]?.includes(c) === true)
+
+    if (kind !== 'alone') return kind === undefined ? undefined : { kind, next: i === word.length - 1 }
+  }
+
+  return { kind: 'alone', next: false }
+}
+
+/** The text is a substitution of `sed`'s (`s#a#b#`, `2,5s/a/b/`), and taken for a file it is one below the folder the command is in. */
+function substitutes(text: string): boolean {
+  let depth = 0
+
+  for (const part of text.split(/[\\/]/)) {
+    depth += part === '..' ? -1 : part === '' || part === '.' ? 0 : 1
+    if (depth < 0) return false
+  }
+
+  return /^[\d,$]*s[^\w\s\\:]/.test(text)
+}
 
 /**
- * A command that would take the push block off instead of pushing: it touches one of the block's variables (`unset`,
- * `env -u`, an assignment), sets a url or credential key of git, or publishes another way (`git send-pack`,
- * `git subtree push`, `git remote set-url`, `gh api`, `gh release`, `gh repo`).
+ * The words of the search command at `at` that are its pattern or script: what a flag brings, else the first plain word.
+ * Where a flag brings one, every plain word is a file, the ones in front of it too: `grep -r src -e foo`. Undefined: one of
+ * the flags is not known here. It may bring the pattern or take a file as its value, so any word can be a file.
  */
-function unblocks(words: Word[]): boolean {
-  if (words.some(w => BLOCK_VAR.test(w.text))) return true
+function patternsOf(words: Word[], at: number, verb: string): Word[] | undefined {
+  const flags = PATTERN_FIRST.get(verb)
+  const rest = words.slice(at + 1).filter(w => !w.redirect)
+  let first: Word | undefined
+  let brought: Word[] | undefined
+  let doubt = false
 
-  for (let i = 0; i < words.length; i++) {
-    const name = commandName(words[i]?.text ?? '')
+  if (flags === undefined) return undefined
 
-    if (name === 'git') {
-      const [first, second] = subcommands(words, i + 1, GIT_VALUED)
+  for (let i = 0; i < rest.length; i++) {
+    const w = rest[i]
 
-      if (first === 'send-pack' || (first === 'subtree' && second === 'push') || (first === 'remote' && second === 'set-url')) return true
-      if (words.slice(i + 1).some(w => BLOCK_KEY.test(w.text))) return true
+    if (w === undefined) break
+
+    if (w.text === '--') {
+      first ??= rest[i + 1]
+      break
     }
 
-    if (name === 'gh') {
-      const [first, second] = subcommands(words, i + 1, GH_VALUED)
+    // A lone `-` is a plain word.
+    if (!/^-./s.test(w.text)) {
+      first ??= w
+      // Behind its program awk reads no flag any more.
+      if (AWKS.has(verb)) break
+      continue
+    }
 
-      if (first === 'api' || first === 'release' || first === 'auth' || (first === 'repo' && GH_REPO_WRITES.has(second ?? ''))) return true
+    const flag = flagOf(w.text, flags)
+
+    if (flag === undefined || (LONG_TEXT.has(w.text) && rest[i + 1]?.text.startsWith('-') === true)) return undefined
+    // Behind its script one sed reads no flag any more, and another does.
+    if (flag.kind === 'none' || (flag.kind === 'text' && first !== undefined && verb === 'sed')) return []
+
+    const value = flag.next ? rest[i + 1] : w
+
+    if (flag.kind === 'text') brought = [...(brought ?? []), ...(value === undefined ? [] : [value])]
+
+    // `sed -i '' …` and `sed -i .bak …`: a Mac's sed takes that word as the ending of a copy. To another sed the empty
+    // one is the script, and what follows a file it changes.
+    if (flag.kind === 'copy' && !/^(?:\.[\w~-]*)?$/.test(value?.text ?? '-')) continue
+    if (flag.kind === 'copy' && value?.text === '') doubt = true
+    if (flag.next) i++
+  }
+
+  if (brought !== undefined) return brought
+
+  return first === undefined || (doubt && !substitutes(first.text)) ? [] : [first]
+}
+
+/** The search of PowerShell, whose pattern a flag brings, before or behind the files. */
+const PS_SEARCH = new Set(['select-string', 'sls'])
+/** What writes a text of its own words into a file. */
+const PS_WRITERS = new Set(['set-content', 'add-content', 'sc', 'ac'])
+/** What runs tests, itself or through a script of the package, and the flags that name the ones to run. */
+const TESTERS = new Set([
+  ...['npm', 'pnpm', 'yarn', 'bun', 'npx', 'bunx', 'pnpx', 'node', 'deno', 'jest', 'vitest', 'mocha', 'ava', 'playwright', 'cypress'],
+  ...['pytest', 'py.test', 'python', 'python3', 'py', 'go', 'cargo', 'dotnet', 'rspec', 'phpunit'],
+])
+const TEST_NAME = /^(?:--grep|-g|--title|-t|--testNamePattern|--test-name-pattern|--match|-k|-run|--run|--filter)(?:=|$)/
+/** The flags of az that take text, as many words as follow. */
+const AZ_PROSE = /^(?:--title|--description|-d|--discussion|--reason|--merge-commit-message)$/
+/** What stands between two values that are compared: in `[ … ]`, and in PowerShell. */
+const SH_TESTS = new Set(['test', '[', '[['])
+const SH_COMPARES = /^(?:==?|!=|=~|<|>)$/
+const PS_COMPARES = /^-[ci]?(?:eq|ne|like|notlike|match|notmatch|contains|notcontains|in|notin)$/i
+
+/** What a text is only written with: `'…' | Set-Content notes.md`. */
+const PS_TAKES = new Set([...PS_WRITERS, 'out-file', 'out-null'])
+
+/** The command that ends at the pipe `items[i]` hands its text to one that only writes it down. */
+function writtenDown(items: Item[], i: number): boolean {
+  const [pipe, next] = items.slice(i, i + 2)
+
+  return pipe !== undefined && 'op' in pipe && pipe.op === '|' && next !== undefined && !('op' in next) && PS_TAKES.has(nameOf(next.text))
+}
+
+/** The switches of `Set-Content` and its like that take no value. */
+const PS_ALONE = /^-(?:nonewline|force|passthru|whatif|wi|confirm|cf|asbytestream)$/i
+
+/** The word is the text a command of `PS_WRITERS` writes, by its place: the second that no switch takes, the first where the file is named by a switch. */
+function isWritten(words: Word[], at: number, i: number): boolean {
+  let nth = 0
+  let named = false
+
+  for (let j = at + 1; j <= i; j++) {
+    const text = words[j]?.text ?? ''
+
+    if (words[j]?.quoted === true || !text.startsWith('-')) nth++
+    else {
+      named ||= /^-(?:pa|l)/i.test(text)
+      if (!PS_ALONE.test(text) && !text.includes(':')) j++
+      if (j >= i) return false
     }
   }
 
-  return false
+  return nth === (named ? 1 : 2)
+}
+
+/**
+ * A text of several words that a command only looks at or puts away: the name of a test, what a file is to hold, one side
+ * of a comparison. One word may be a path, and is read as any other.
+ */
+function putAway(words: Word[], i: number, at: number, verb: string): boolean {
+  const w = words[i]
+  const before = words[i - 1]?.text ?? ''
+  const behind = words[i + 1]?.text ?? ''
+
+  if (w === undefined || !/\s/.test(w.text)) return false
+  if (TESTERS.has(verb) && TEST_NAME.test(w.text.startsWith('-') ? w.text : before)) return true
+  if (PS_WRITERS.has(verb)) return /^-v(?:alue?)?$/i.test(before) || isWritten(words, at, i)
+  if (verb === 'az') return !w.text.startsWith('@') && AZ_PROSE.test(words.slice(at, i).findLast(one => one.text.startsWith('-'))?.text ?? '')
+  if (verb === 'jq') return /^--arg$/.test(words[i - 2]?.text ?? '')
+  if (SH_TESTS.has(verb)) return SH_COMPARES.test(before) || SH_COMPARES.test(behind)
+
+  // An expression, no command: it begins with a variable, a value or the sign itself. `& "bash" -c 'git push' -eq x` is a command.
+  return (/^[$[-]/.test(words[at]?.text ?? '') || words[at]?.quoted === true) && (PS_COMPARES.test(before) || PS_COMPARES.test(behind)) && givenTo(words) === undefined && !RUNNERS.has(verb) && !WRAPPERS.has(verb)
+}
+
+/**
+ * The words of a command that are text to it and no path, command or setting: what `echo` prints, a commit message, the
+ * title of an issue, the pattern of a search (undefined as in `patternsOf`). `at`: where the command itself stands,
+ * `verb`: its name.
+ */
+function proseOf(words: Word[], at: number, verb: string): Set<Word> | undefined {
+  const away = words.filter((w, i) => w.quoted && putAway(words, i, at, verb))
+
+  if (PATTERN_FIRST.has(verb)) {
+    const patterns = patternsOf(words, at, verb)
+
+    return patterns === undefined ? undefined : new Set([...patterns, ...away])
+  }
+
+  const sub = verb === 'git' ? gitVerbAt(words, at) : at
+  const name = verb === 'git' ? (words[sub]?.text ?? '') : ''
+  const prosy = GIT_PROSE.has(name) || (verb === 'gh' && GH_PROSE.has(subcommands(words, at + 1, GH_VALUED)[0] ?? ''))
+  const prose = new Set<Word>([...((name === 'grep' ? patternsOf(words, sub, 'grep') : undefined) ?? []), ...away])
+
+  for (let i = at + 1; i < words.length; i++) {
+    const w = words[i]
+    const before = words[i - 1]?.text ?? ''
+
+    if (w === undefined || w.redirect) continue
+    if (prosy && w.text === '--') break
+    if (PS_SEARCH.has(verb) && /^-pat[tern]*$/i.test(before)) prose.add(w)
+
+    const eq = w.text.indexOf('=')
+
+    if (PRINTS.has(verb)) prose.add(w)
+    // A word that reads as a flag is none's text: the `-m` of `git log -m --output=x` is a switch.
+    if (prosy && (/^-[-A-Za-z]/.test(w.text) ? eq > 0 && PROSE_FLAGS.has(w.text.slice(0, eq)) : PROSE_FLAGS.has(before) || /^-[A-Za-z]*m$/.test(before))) prose.add(w)
+  }
+
+  return prose
+}
+
+/**
+ * The variables of the launch environment that keep a member from the remote side (PROTOCOL 8), and those that would
+ * bring a login or an address back: git's own, then the logins of `gh` and `az`.
+ */
+const BLOCK_GIT = /(?:^|[^A-Za-z0-9_])(GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|GLOBAL|SYSTEM|NOSYSTEM|PARAMETERS)|GIT_SSH(?:_COMMAND)?|GIT_ASKPASS|GIT_TERMINAL_PROMPT|GCM_INTERACTIVE)(?![A-Za-z0-9_])/
+const BLOCK_LOGIN = /(?:^|[^A-Za-z0-9_])(GH_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN|GH_HOST|AZURE_DEVOPS_EXT_PAT)(?![A-Za-z0-9_])/
+/** Commands that only ask about a variable, or print it. */
+const ASKS = new Set(['[', '[[', 'test', 'printenv', 'test-path'])
+/** What stands in front of the variable in PowerShell, where the question is the command: `if (-not $env:GH_TOKEN)`. */
+const ASKS_PS = /^(?:-not|!|!?\$env:\w+|\$null|\[string\]::isnullor(?:empty|whitespace)|-(?:eq|ne))$/i
+/** The two that hold a word of the office's while nothing of the remote side is on (`remoteEnv`). Another one may hold the boss's own login: whether it is set may be asked, what it holds is not shown. */
+const ASKED_HELD = /(?:^|[^A-Za-z0-9_])(?:GH_TOKEN|AZURE_DEVOPS_EXT_PAT)(?![A-Za-z0-9_])/i
+/** The variable as such a command names it, whole: what sets it on the way (`${GH_TOKEN:=x}`) or hands it to another command is none. */
+const ASKED = /^[!x]?(?:\$?\{?(?:env:)?[\\/]?|\$\{#)(?:GH_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN|GH_HOST|AZURE_DEVOPS_EXT_PAT)(?::?[-+][\w .-]*)?\}?$/i
+/** What a member's run has anyway, typed once more: many a model writes `GIT_TERMINAL_PROMPT=0 git fetch`. */
+const BLOCK_SAME = /^(?:\$env:)?(?:GIT_TERMINAL_PROMPT=0|GCM_INTERACTIVE=never)$/i
+/** git settings that send a push somewhere else or past the block. */
+const BLOCK_KEY = /insteadof|pushurl|credential\.|core\.sshcommand|core\.hookspath/i
+/**
+ * The variables by which a session knows whose it is and what it was started with, and where Claude Code finds its
+ * settings: no permission opens them. Only where one is set or taken away, and only in a line that a shell runs: the
+ * member that changes Crew writes about them all day.
+ */
+const CREW_VAR = '(?:CREW_(?:SEAT|OFFICE|RUN|KIT)|CLAUDE_CONFIG_DIR)'
+const CREW_SET = new RegExp(`^(?:-u|--unset=|\\$\\{?env:)?${CREW_VAR}\\}?(?:\\+?=|,)|^(?:-u|--unset=)${CREW_VAR}$`, 'i')
+const CREW_NAMED = new RegExp(`^(?:\\$?\\{?env:[\\\\/]?)?${CREW_VAR}\\}?$`, 'i')
+const VAR_SETTERS = new Set(['export', 'unset', 'set', 'setx', 'readonly', 'declare', 'typeset', 'local', 'remove-item', 'ri', 'rm', 'del', 'set-item', 'si', 'new-item', 'ni', 'clear-item', 'cli', 'set-content', 'sc', 'read'])
+
+function setsOwn(words: Word[], at: number, prose: ReadonlySet<Word>): boolean {
+  const verb = nameOf(words[at]?.text ?? '')
+
+  return words.some((w, i) => {
+    if (prose.has(w) || w.redirect) return false
+    if (CREW_SET.test(w.text)) return true
+    if (!CREW_NAMED.test(w.text)) return false
+
+    return VAR_SETTERS.has(verb) || /^(?:-u|--unset)$/.test(words[i - 1]?.text ?? '') || (/^\$/.test(w.text) && /^\+?=/.test(words[i + 1]?.text ?? ''))
+  })
+}
+
+/** Words behind which another command begins, though it is not the command itself: `find -exec`, `fd -x`, `cmd /c`. */
+const BEGINS: ReadonlyMap<string, RegExp> = new Map([
+  ['find', /^-(?:exec|execdir|ok|okdir)$/],
+  ['fd', /^(?:-x|-X|--exec|--exec-batch)$/],
+  ['cmd', /^\/\/?[ckr]$/i],
+  ['eval', /^eval$/],
+  ['return', /^return$/i],
+  ...['powershell', 'pwsh'].map((name): [string, RegExp] => [name, /^-c(?:ommand)?$/i]),
+  ['watch', /^watch$/i],
+  ['parallel', /^parallel$/i],
+  ['wsl', /^(?:wsl|-e|--exec|--)$/i],
+  ['setsid', /^setsid$/i],
+])
+/** What may stand in front of the one shape of `git push` that `push` covers: it changes nothing of what the words do. A variable does (`HOME=x git push`), and `xargs` adds words. */
+const PUSH_BEFORE = /^(?:if|then|else|elif|do|while|until|!|time|command|builtin|exec|nohup|timeout|\d+[smh]?)$/
+/** What takes its program and the words for it apart: `Start-Process gh -ArgumentList 'pr','merge','3'`. */
+const STARTERS = new Set(['start-process', 'saps', 'start'])
+
+/** Why a member may not: the text, what would have opened it, and whether the words are one of git's settings, which no permission opens where `writesSettings` refuses it too. */
+type Lack = Refusal & { setting?: boolean }
+
+function lackOf(id: PermissionId, what: string): Lack {
+  return { deny: `You may not ${permissionOf(id).not} here. Do the rest, and say in your report what is left for the boss.`, need: id, what }
+}
+
+/** What the member may do: a caller that does not say so has a member that was given nothing. */
+function rightsIn(ctx: GuardCtx): Rights {
+  return ctx.rights ?? startRights('service')
+}
+
+/** What the names of a member's own branches start with. */
+function ownBranches(ctx: GuardCtx): string {
+  return ctx.own ?? `crew/${ctx.seat}/`
+}
+
+/** Every reading of the path lies in the member's own folder. True where that folder is not known. */
+function isOwn(g: Guard, base: string, path: string): boolean {
+  const all = meanings(g, base, path)
+
+  return !g.zones.some(zone => zone.kind === 'own') || (all.length > 0 && all.every(abs => zoneOf(g, abs)?.kind === 'own'))
+}
+
+/** Switches of `Start-Process` that take a value and say nothing of the program, by their short names too, and the ones every command of PowerShell's has. */
+const STARTER_VALUED = /^-(?:windowstyle|verb|workingdirectory|credential|runas|environment|redirectstandard\w+|rs[eio]|erroraction|ea|warningaction|wa|informationaction|infa|errorvariable|ev|outvariable|ov)$/i
+
+/**
+ * The words of a `Start-Process` in one order: the program and its words, then the switches with a value of its own. A
+ * value may be glued to its switch (`-FilePath:gh`); a switch that is only on or off keeps none (`-Wait:$true`).
+ */
+function asStarted(words: Word[]): Word[] {
+  const split = words.flatMap(w => {
+    const [, name = '', value = ''] = (w.quoted ? null : /^(-[a-z]+):(.*)$/is.exec(w.text)) ?? []
+
+    // Two more names of the switch that says which program.
+    if (/^-(?:ps)?path$/i.test(name || w.text) && !w.quoted) return [{ ...w, text: '-FilePath' }, ...(value === '' ? [] : [{ ...w, text: value }])]
+
+    return name === '' ? [w] : [{ ...w, text: name }, ...(/^(?:|\$(?:true|false))$/i.test(value) ? [] : [{ ...w, text: value }])]
+  })
+  const own = (i: number): boolean => STARTER_VALUED.test(split[i]?.text ?? '')
+
+  return [...split.filter((_, i) => !own(i) && !own(i - 1)), ...split.filter((_, i) => own(i) || own(i - 1))]
+}
+
+/** The words that `Start-Process` hands to the program `named`: they may stand in front of its name, in one word or in several. Its own switches are left out, some with a value. */
+function startedWith(words: Word[], starter: number, named: Word): string[] {
+  const own = (w: Word | undefined, form: RegExp): boolean => w !== undefined && form.test(w.text)
+
+  return words
+    .slice(starter + 1)
+    .filter((w, i, all) => w !== named && !w.redirect && !own(w, /^-(?:argumentlist|args|filepath|pspath|path|nonewwindow|nnw|wait|passthru|usenewenvironment|loaduserprofile|lup)$/i) && ![w, all[i - 1]].some(one => own(one, STARTER_VALUED)))
+    .flatMap(w => w.text.split(/[\s,"']+/))
+    .filter(text => text !== '')
+}
+
+/** Behind the refusal of a comment on an issue, for a member that may comment on pull requests: to GitHub one is an issue too. */
+const PULL_COMMENT = ' A comment on a pull request: gh pr comment <number> --body <text>.'
+/** Behind the refusal of a `git` whose verb only the run knows. */
+const VERB_HINT = 'Crew cannot see what a variable will run: type the word behind git out.'
+
+/** What `git` is asked to do, only the run knows: its verb is a variable or a substitution, holds one (`push${x}`), or is put there by `xargs -I` (`place`). */
+function hiddenVerb(args: string[], place: string | undefined): boolean {
+  let i = 0
+
+  while (args[i]?.startsWith('-') === true) i += GIT_VALUED.has(args[i] ?? '') ? 2 : 1
+
+  const verb = args[i] ?? ''
+
+  return /[$`]|\{\}|%\w+%/.test(verb) || (place !== undefined && place !== '' && verb.includes(place))
+}
+
+/**
+ * What a command needs of the catalog and the member does not have (PROTOCOL 19): every `git`, `gh` and `az` in it,
+ * wherever it stands, and the program itself where it is one that publishes packages (`needsOf`); then the variables and
+ * the keys that would take the push block off. A name that only stands in a word that is text (`prose`) touches nothing:
+ * `git commit -m "read GITHUB_TOKEN"`. `at`: where the command itself stands.
+ */
+function lacking(g: Guard, cwd: string, words: Word[], at: number, prose: ReadonlySet<Word>, ran: boolean): Lack | undefined {
+  const { may } = rightsIn(g.ctx)
+  const own = ownBranches(g.ctx)
+  const has = (id: PermissionId): boolean => may[id] || (id === 'push' && may['push-any'])
+  const names = words.map(programOf)
+  const verb = names[at] ?? ''
+  const behind = at === 0 ? at : verbAt(words, WRAPPER_VALUED)
+  // `$SUDO npm publish`: a variable that may hold nothing.
+  const empty = words.findIndex((w, i) => i >= at && (w.quoted || !/^\$(?:\w+|\{\w+\})$/.test(w.text)))
+  const looksUp = names.slice(0, at).some((name, i) => name === 'command' && /^-[vV]$/.test(words[i + 1]?.text ?? ''))
+  const piped = names.findIndex(name => name === 'xargs' || name === 'parallel')
+  // `xargs -I {}` puts a word where it says, and adds none.
+  const places = piped < 0 ? -1 : words.findIndex((w, i) => i > piped && /^(?:-I|-J|-i|--replace)/.test(w.text))
+  const fills = piped >= 0 && places < 0
+  const place = /^(?:-I|-J|-i|--replace=)(.+)$/.exec(words[places]?.text ?? '')?.[1] ?? words[places + 1]?.text ?? ''
+  // What only the run knows. `@args` is a variable of PowerShell's, whose words become words of the command; `@scope/name` is a word.
+  const typed = (w: Word): string => (g.shell === 'ps' && !w.quoted && /^@[\w:?]+(?:=|$)/.test(w.text) ? `$${w.text.slice(1)}` : w.text)
+  let asks = 0
+  const starter = STARTERS.has(verb) ? at : STARTERS.has(names[at - 1] ?? '') ? at - 1 : -1
+
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]
+
+    if (w === undefined || w.redirect || w.here === true) continue
+
+    const name = names[i] ?? ''
+    const itself = (i === at || i === behind || i === empty) && !looksUp
+    // `cmd /c npm publish`, `find -exec npm publish`.
+    const begins = BEGINS.get(verb)?.test(words[i - 1]?.text ?? '') === true || (starter >= 0 && (/^-filepath$/i.test(words[i - 1]?.text ?? '') || i === starter + 1))
+
+    if (!itself && !(ran && begins) && !REMOTE_PROGRAMS.has(name)) continue
+
+    if (++asks > MAX_PROGRAMS) return { deny: LONG_DENY }
+
+    const sure = ran && (itself || begins || starter >= 0)
+    const rest = starter >= 0 ? startedWith(words, starter, w) : words.slice(i + 1).flatMap(one => (one.redirect ? [] : [REMOTE_PROGRAMS.has(name) ? typed(one) : withoutHeld(typed(one))]))
+
+    if (sure && name === 'git' && hiddenVerb(rest, places < 0 ? undefined : place)) {
+      if (has('push-any')) continue
+
+      const lack = lackOf('push-any', 'git')
+
+      return { ...lack, deny: `${lack.deny} ${VERB_HINT}` }
+    }
+
+    // `az repos$x pr …`: a word in front of the flags that only the run knows whole.
+    const flag = rest.findIndex(text => text.startsWith('-'))
+    const args = name === 'az' ? rest.map((text, k) => (/[$`]/.test(text) && (flag < 0 || k < flag) ? `$${text}` : text)) : rest
+
+    const asked = needsOf([name, ...args], {
+      own,
+      sure: name === 'git' ? sure && itself && starter < 0 && words.slice(0, i).every(one => PUSH_BEFORE.test(one.text)) && isOwn(g, cwd, '.') : sure,
+      more: fills && piped < i,
+      cut: g.cut === true,
+      mine: folder => isOwn(g, cwd, folder),
+    })
+    const missing = asked?.needs.find(id => !has(id))
+
+    if (asked === undefined || missing === undefined) continue
+    // A push that only shows what it would do: whoever may push may look.
+    if (missing === 'read-remote' && asked.what === 'git push' && (has('push') || has('push-any'))) continue
+    // In a text that only may be a command, one that reads counts where a command begins, and not in the middle of a
+    // sentence: `Look at it with gh pr view`. It changes nothing, and a guide or a test says it often.
+    if (!ran && !itself && asked.needs.every(id => id === 'read-remote')) continue
+    // A push in another form is no wish for force: the text says how it is written, and nothing is kept of it.
+    if (asked.push !== undefined && has('push')) return { deny: `You may push only branches of your own, each by its name and without force: git push -u origin ${own}<work>.` }
+
+    const lack = lackOf(asked.push?.wish ?? missing, asked.what)
+
+    // `az` reads such a word from a file before it reads the command, so it may be `--status=completed`.
+    if (missing === 'merge' && name === 'az' && rest.some(word => /^(?:[^=]*=)?@/.test(word))) return { ...lack, deny: `${lack.deny} az puts the text of a file in the place of a word that begins with @: type the text itself.` }
+
+    // To GitHub a pull request is an issue too, so a comment on one is often sent to that address; whose the number is, the words do not tell.
+    return missing === 'issues' && /^gh (?:api$|issue comment)/.test(asked.what) && has('pr') ? { ...lack, deny: lack.deny + PULL_COMMENT } : lack
+  }
+
+  // To ask whether a login is set gives nothing away. `$env:NAME` alone shows what it holds, as `printenv` does.
+  const onlyAsks = ASKS.has(verb) || (g.shell === 'ps' && words.every(w => ASKS_PS.test(w.text)))
+  const shows = verb === 'printenv' || words.length === 1
+
+  for (const w of words) {
+    if (prose.has(w) || BLOCK_SAME.test(w.text)) continue
+
+    const git = has('push-any') ? undefined : BLOCK_GIT.exec(w.text)?.[1]
+    // With one permission of the remote side on, the login is the member's own (`remoteEnv`): nothing is kept from it.
+    const login = reachesRemote({ may }) || (onlyAsks && ASKED.test(w.text) && (!shows || ASKED_HELD.test(w.text))) ? undefined : BLOCK_LOGIN.exec(w.text)?.[1]
+
+    if (git !== undefined) return lackOf('push-any', git)
+    if (login !== undefined) return { ...lackOf('admin', login), deny: `${login} belongs to the boss's login on the server, where you may do nothing. Do the rest, and say in your report what is left for the boss.` }
+  }
+
+  if (has('push-any')) return undefined
+
+  for (let i = 0; i < words.length; i++) {
+    if (names[i] !== 'git') continue
+
+    const [first, second] = subcommands(words, i + 1, GIT_VALUED)
+    // A look at the settings takes nothing off: a member that wonders why it cannot push asks for them by these names.
+    const looks = first === 'config' && configAt(words, i).sure
+
+    if (first === 'remote' && second === 'set-url') return { ...lackOf('push-any', 'git remote set-url'), setting: true }
+    if (words.slice(i + 1, looks ? gitVerbAt(words, i) : undefined).some(w => !prose.has(w) && BLOCK_KEY.test(w.text))) return { ...lackOf('push-any', first === 'config' ? 'git config' : 'git'), setting: true }
+  }
+
+  return undefined
 }
 
 /**
@@ -1289,91 +1789,188 @@ function unblocks(words: Word[]): boolean {
 const FETCH_KEY = /^(?:remote|protocol|http|credential|include|includeif|ssh)\.|^core\.(?:gitproxy|sshcommand|hookspath|alternaterefscommand)$|insteadof$/i
 /** The sections those keys live in, for a command that renames or removes a whole section. */
 const FETCH_SECTION = /^(?:remote|protocol|http|credential|include|includeif|ssh|url|core)(?:\.|$)/i
-/** Switches of `git config` that take the next word as their value, so that word is no key. */
-const CONFIG_VALUED = new Set(['-f', '--file', '--blob', '-t', '--type', '--default', '--comment', '--value', '--url'])
-/** Switches of `git config` that only read. */
-const CONFIG_READS = new Set(['--get', '--get-all', '--get-regexp', '--get-urlmatch', '--get-color', '--get-colorbool', '-l', '--list'])
-const CONFIG_WRITES = new Set(['--add', '--replace-all', '--unset', '--unset-all'])
-const CONFIG_SECTIONS = new Set(['--rename-section', '--remove-section'])
+/** Every long switch of `git config` (git 2.50 and before): git takes a beginning that fits one of them alone for the whole. */
+const CONFIG_SWITCHES = [
+  ...['global', 'system', 'local', 'worktree', 'file', 'blob'],
+  ...['get', 'get-all', 'get-regexp', 'get-urlmatch', 'get-color', 'get-colorbool', 'list'],
+  ...['add', 'replace-all', 'unset', 'unset-all', 'rename-section', 'remove-section', 'edit'],
+  ...['type', 'bool', 'int', 'bool-or-int', 'bool-or-str', 'path', 'expiry-date'],
+  ...['null', 'name-only', 'show-names', 'show-origin', 'show-scope', 'includes', 'default', 'comment', 'fixed-value'],
+  ...['all', 'append', 'regexp', 'value', 'url'],
+]
+/** Those that take a value: behind a `=`, or the next word, which is then no key. */
+const CONFIG_VALUED = new Set(['file', 'blob', 'type', 'default', 'comment', 'value', 'url'])
 /** The subcommands of `git config` (git 2.46 and newer); a key always holds a dot, and none of these does. */
 const CONFIG_VERBS = new Set(['list', 'get', 'set', 'unset', 'rename-section', 'remove-section', 'edit'])
+/** The files with settings in git's form that belong to the project: tracked like any other file, and git runs nothing they name. */
+const CONFIG_TRACKED = new Set(['.gitmodules', '.lfsconfig'])
+/**
+ * An assignment of the old variable `GIT_CONFIG`, in a POSIX shell or in PowerShell: every `git config` command behind it
+ * writes the file it names, as with `--file`. The variables of its family (`GIT_CONFIG_GLOBAL` and the rest) are no part
+ * of it: they matter to `--global` and `--system` alone, which are refused anyway.
+ */
+const CONFIG_VAR = /^(?:\$env:)?GIT_CONFIG=|^\$env:GIT_CONFIG$/i
 /** `git remote` subcommands that change where a remote lies or what is fetched from it. */
 const REMOTE_WRITES = new Set(['add', 'set-url', 'rename', 'remove', 'rm', 'set-branches'])
 
+/** A member at a desk of its own in the office: a repository there, if it makes one, is nobody else's. */
+function atDesk(ctx: GuardCtx): boolean {
+  return ctx.writes === undefined && ctx.ownRoot !== undefined && ctx.office !== '' && above(cmp(ctx.office), cmp(ctx.ownRoot))
+}
+
 /**
- * A `git config` command that sets, adds, unsets or edits one of the settings a fetch runs by, or a `git remote`
- * command that changes a remote. A member's copy shares its repository's config with the boss's own folder, and the
- * office fetches there unattended, as the boss: a program such a setting names would be started by that fetch.
+ * What one `git config` command was asked, its words read as git reads them (watched with git 2.50.1). Switches stand
+ * before the first plain word, and once more between a subcommand and the plain word behind it; from there on every
+ * word is a key or a value, whatever it looks like: `git config core.fsmonitor x --get` sets. A long switch may be cut
+ * short (`--fil=x`, `--glob`), short ones may stand in one word (`-zf x`), and `--no-file` takes a named file back. A
+ * beginning that fits several switches is an error to git; here it counts for each of them.
+ */
+function readConfig(args: string[]): { verb?: string; flags: Set<string>; plain: string[]; file?: string } {
+  const flags = new Set<string>()
+  let file: string | undefined
+  let at = 0
+
+  const switches = (): void => {
+    for (let word = args[at]; word !== undefined && word.startsWith('-') && word !== '-'; word = args[at]) {
+      at++
+
+      if (word === '--') return
+
+      if (word.startsWith('--')) {
+        const cut = word.indexOf('=')
+        const name = word.slice(2, cut < 0 ? undefined : cut)
+
+        // `--no-<switch>` takes one back and has no value: behind `--file x --no-file` (or `--no-fil`) no file is named.
+        // Of the others none makes a writing command a reading one, so nothing else is taken back here.
+        if (name.startsWith('no-')) {
+          if ('file'.startsWith(name.slice(3))) file = undefined
+          continue
+        }
+
+        const fits = CONFIG_SWITCHES.includes(name) ? [name] : CONFIG_SWITCHES.filter(one => one.startsWith(name))
+        const value = !fits.some(one => CONFIG_VALUED.has(one)) ? undefined : cut < 0 ? (args[at++] ?? '') : word.slice(cut + 1)
+
+        for (const one of fits) flags.add(one)
+
+        if (fits.includes('file')) file = value
+        continue
+      }
+
+      for (let i = 1; i < word.length; i++) {
+        if (word[i] === 'e') flags.add('edit')
+        if (word[i] === 'l') flags.add('list')
+        if (word[i] !== 'f' && word[i] !== 't') continue
+
+        // The rest of the word is the value, or the next word when nothing is left of it.
+        const value = i + 1 < word.length ? word.slice(i + 1) : (args[at++] ?? '')
+
+        if (word[i] === 'f') file = value
+        break
+      }
+    }
+  }
+
+  switches()
+
+  const verb = CONFIG_VERBS.has(args[at] ?? '') ? args[at++] : undefined
+
+  if (verb !== undefined) switches()
+
+  return { ...(verb === undefined ? {} : { verb }), flags, plain: args.slice(at), ...(file === undefined ? {} : { file }) }
+}
+
+/** What a `git config` command writes: a key, the names of sections, or everything (an editor has every key before it). Undefined: it only reads. */
+function configWrote(asked: ReturnType<typeof readConfig>): 'all' | { key: string } | { sections: string[] } | undefined {
+  const does = (...names: string[]): boolean => names.some(name => asked.flags.has(name) || asked.verb === name)
+
+  if (does('edit')) return 'all'
+  if (does('rename-section', 'remove-section')) return { sections: asked.plain }
+  if (does('add', 'replace-all', 'unset', 'unset-all', 'set')) return { key: asked.plain[0] ?? '' }
+
+  // `git config <key>` reads; `git config <key> <value>` sets.
+  return asked.verb !== undefined || saysRead(asked) || asked.plain.length < 2 ? undefined : { key: asked.plain[0] ?? '' }
+}
+
+/** It names an action that reads (`--get`, `--list`, `get`): git then writes nothing, whatever stands behind it. */
+function saysRead(asked: ReturnType<typeof readConfig>): boolean {
+  return asked.verb === 'get' || asked.verb === 'list' || [...asked.flags].some(name => /^(?:get|list)/.test(name))
+}
+
+/** A word that may become several, or another one, before git gets it: a variable, what a command prints, a pattern, a brace. */
+const MAY_GROW = /[$`%*?{[]/
+/** What starts a program with more words than stand in the line. */
+const ADDS_WORDS = /^(?:g?xargs|parallel|fd|fdfind)$/
+
+/**
+ * The `git config` whose `git` stands at `git`: what it was asked, and what it writes or may write. A look at one whole key
+ * is a change of it where a word that only the run knows could be its value: `git config <key>$IFS'x'` and `echo x | xargs
+ * git config <key>` both set the key (git 2.50.1). `sure`: it reads, and nothing the run brings can make it write.
+ */
+function configAt(words: Word[], git: number): { asked: ReturnType<typeof readConfig>; wrote: ReturnType<typeof configWrote>; sure: boolean } {
+  const rest = words.slice(gitVerbAt(words, git) + 1).flatMap(w => (w.redirect ? [] : [w.text]))
+  const asked = readConfig(rest)
+  const reads = saysRead(asked)
+  const grows = (reads ? rest.slice(0, rest.length - asked.plain.length) : rest).some(text => MAY_GROW.test(text))
+  const added = !reads && words.slice(0, git).some(w => ADDS_WORDS.test(nameOf(w.text)))
+  const key = (asked.plain[0] ?? '').split(MAY_GROW)[0] ?? ''
+  const wrote = configWrote(asked) ?? ((grows || added) && /\.[^.]+$/.test(key) ? { key } : undefined)
+
+  return { asked, wrote, sure: wrote === undefined && !grows && words.slice(0, git).every(w => PUSH_BEFORE.test(w.text)) }
+}
+
+/**
+ * Why a command that writes git's settings is refused; undefined when none of its words does. Two rules:
+ * - a `git config` command that sets, adds, unsets or edits one of the settings a fetch runs by, and a `git remote`
+ *   command that changes a remote, for every member. A member's copy shares its repository's config with the boss's own
+ *   folder, and the office fetches there unattended, as the boss: a program such a setting names would be started by
+ *   that fetch;
+ * - every other setting that the boss's own git reads: any setting of a member that works in a copy of his repo or in
+ *   his folder itself (`shared`), and what a command writes with `--global` or `--system`. Measured with a real git: a
+ *   program that a member's copy had named in `core.fsmonitor` or `filter.<name>.clean` ran with the boss's next `git
+ *   status` in his own folder; and a name set in the copy (`user.name`) signs his commits too. A member at a desk of its
+ *   own in the office sets what it likes in a repository it made there. With `--file` only the two files pass that
+ *   belong to the project (`CONFIG_TRACKED`): git's own settings lie under many names (`.git/config`, `~/.gitconfig`,
+ *   `~/.config/git/config`), so the ones that are not are named here. The variable that stands for `--file`
+ *   (`CONFIG_VAR`) is refused where it is set, whatever it names: nothing needs it.
  *
- * Judged on the key of the `git config` command, never on every word after `git`: `git commit -m "use http.Client"`
- * and `git add remote.go` are no settings. Reading passes (`git config --get remote.origin.url`, `git config
+ * Judged on the key of the `git config` command, never on every word after `git`: `git commit -m "use http.Client"`,
+ * `git add remote.go` and `grep "GIT_CONFIG=" src` (`prose`) are no settings. Reading passes (`git config --get remote.origin.url`, `git config
  * remote.origin.url`, `git remote -v`), and so does a setting for one command alone (`git -c http.proxy=… fetch`),
- * which is written nowhere. `git config --edit` is refused whole: the editor has every key before it. The file the
- * command names (`--global`, `--file`) makes no difference: the boss's own config is read by the same fetch.
+ * which is written nowhere. `git config --edit` is refused whole: the editor has every key before it. For the first
+ * rule the file the command names (`--global`, `--file`) makes no difference: the boss's own config is read by the same
+ * fetch. A look that a word of the run could turn into a change counts as one (`configAt`); with `--get` it never does.
  *
- * A seat belt, like the push block: a key that a variable holds, a script, or an editor on `.git/config` gets past.
+ * A seat belt, like the push block: a key that a variable or another command holds, a script, or an editor on
+ * `.git/config` gets past.
  * What holds behind it is the office's fetch itself: its command names the program on the other side and switches
  * off the hooks and the settings a word can switch off, and no fetch is made where the config names a helper
  * program for the remote (a proxy program of the repository's own for a `git://` address among them), a
  * credential helper of the repository's own, or an ssh command of the repository's own that is not a plain one.
  * The header of this file says what that does not close.
  */
-function fetchSettings(words: Word[]): boolean {
+function writesSettings(words: Word[], prose: ReadonlySet<Word>, shared: boolean): string | undefined {
+  if (words.some(w => !prose.has(w) && CONFIG_VAR.test(w.text))) return CONFIG_DENY
+
   for (let i = 0; i < words.length; i++) {
-    if (commandName(words[i]?.text ?? '') !== 'git') continue
+    if (nameOf(words[i]?.text ?? '') !== 'git') continue
 
-    // The subcommand: the first plain word after git's own switches.
-    let at = i + 1
-
-    while (at < words.length && (words[at]?.redirect === true || (words[at]?.text ?? '').startsWith('-'))) at += GIT_VALUED.has(words[at]?.text ?? '') ? 2 : 1
-
+    const at = gitVerbAt(words, i)
     const verb = (words[at]?.text ?? '').toLowerCase()
-    const flags: string[] = []
-    const plain: string[] = []
+    // Git is handed its words with the quotes taken off: `"--add"` is the switch `--add` to it.
+    const rest = words.slice(at + 1).flatMap(w => (w.redirect ? [] : [w.text]))
 
-    // Git is handed its words with the quotes taken off: `"--add"` is the switch `--add` to it, so a switch counts
-    // as one here whether it was typed in quotes or not. Behind a `--` every word is a plain one, as for git.
-    let ended = false
-
-    for (let j = at + 1; j < words.length; j++) {
-      const w = words[j]
-
-      if (w === undefined || w.redirect) continue
-
-      if (!ended && w.text === '--') {
-        ended = true
-      } else if (!ended && w.text.startsWith('-')) {
-        flags.push(w.text.toLowerCase().replace(/=.*$/, ''))
-        if (verb === 'config' && CONFIG_VALUED.has(w.text)) j++
-      } else {
-        plain.push(w.text)
-      }
-    }
-
-    if (verb === 'remote' && REMOTE_WRITES.has((plain[0] ?? '').toLowerCase())) return true
+    if (verb === 'remote' && REMOTE_WRITES.has((rest.find(text => !text.startsWith('-')) ?? '').toLowerCase())) return FETCH_DENY
     if (verb !== 'config') continue
 
-    const has = (set: Set<string>): boolean => flags.some(flag => set.has(flag))
-    const first = (plain[0] ?? '').toLowerCase()
+    const { asked, wrote } = configAt(words, i)
 
-    if (flags.includes('--edit') || flags.includes('-e')) return true
-    if (has(CONFIG_SECTIONS)) return plain.some(name => FETCH_SECTION.test(name))
-    if (has(CONFIG_WRITES)) return FETCH_KEY.test(plain[0] ?? '')
-    if (has(CONFIG_READS)) continue
-
-    if (CONFIG_VERBS.has(first)) {
-      if (first === 'edit') return true
-      if (first === 'set' || first === 'unset') return FETCH_KEY.test(plain[1] ?? '')
-      if (first === 'rename-section' || first === 'remove-section') return plain.slice(1).some(name => FETCH_SECTION.test(name))
-
-      continue
-    }
-
-    // `git config <key>` reads; `git config <key> <value>` sets.
-    if (plain.length >= 2 && FETCH_KEY.test(plain[0] ?? '')) return true
+    if (wrote === undefined) continue
+    if (wrote === 'all' || ('key' in wrote ? FETCH_KEY.test(wrote.key) : wrote.sections.some(name => FETCH_SECTION.test(name)))) return FETCH_DENY
+    // In the settings of the repository it runs in, in the boss's own, or in the file the command names.
+    if (asked.file === undefined ? shared || asked.flags.has('global') || asked.flags.has('system') : !CONFIG_TRACKED.has(basename(asked.file).toLowerCase())) return CONFIG_DENY
   }
 
-  return false
+  return undefined
 }
 
 /**
@@ -1444,7 +2041,7 @@ function fetchesSession(verb: string, rest: Word[]): boolean {
       const calls = name === '-c' || name === '--call'
 
       if (names && isSessionPackage(value)) return true
-      if (calls && isSessionPackage(commandName(value.trim().split(/\s+/)[0] ?? ''))) return true
+      if (calls && isSessionPackage(nameOf(value.trim().split(/\s+/)[0] ?? ''))) return true
       if ((names || calls || takes?.has(name) === true) && eq < 0) i++
     } else if (!sub) {
       // `npm test`, `yarn add`: not a sub-command that runs a package. `yarn claude` runs the installed program.
@@ -1468,11 +2065,41 @@ function fetchesSession(verb: string, rest: Word[]): boolean {
  */
 function startsSession(words: Word[]): boolean {
   const at = verbAt(words, WRAPPER_VALUED)
-  const verb = commandName(words[at]?.text ?? '')
+  const verb = nameOf(words[at]?.text ?? '')
 
   if (verb !== 'claude') return fetchesSession(verb, words.slice(at + 1))
 
-  return !words.slice(0, at).some((w, i) => commandName(w.text) === 'command' && /^-[vV]$/.test(words[i + 1]?.text ?? ''))
+  return !words.slice(0, at).some((w, i) => nameOf(w.text) === 'command' && /^-[vV]$/.test(words[i + 1]?.text ?? ''))
+}
+
+/** The commands the member that changes Crew checks its clone with, alone or after one `cd`. Every character of them is named: nothing can stand beside them. */
+const CHECKS = /^(?:cd (?:"(?!-)([^"'`$%!\n]+)"|([^\s"'`$\\%!;&|<>()*?~{}[\]#=-][^\s"'`$\\%!;&|<>()*?~{}[\]#=]*)) && )?claude plugin (?:validate --strict|validate|test) \.$/
+
+/** A command that runs a check of a plugin (`claude plugin validate …`, `claude plugin test …`), whatever else it says. */
+function runsCheck(words: Word[]): boolean {
+  const [program, noun, verb] = words.slice(verbAt(words, WRAPPER_VALUED)).flatMap(w => (w.redirect ? [] : [w.text]))
+
+  return nameOf(program ?? '') === 'claude' && noun === 'plugin' && (verb === 'validate' || verb === 'test')
+}
+
+/** The line is one of these checks, in the member's clone. */
+function checksClone(g: Guard, command: string): boolean {
+  const { clone, cwd } = g.ctx
+
+  if (clone === undefined) return false
+
+  const found = CHECKS.exec(command.trim())
+
+  if (found === null) return false
+
+  const folder = found[1] ?? found[2]
+
+  // Alone, it runs where the shell stands. The session may only be told of the folder it started in, the desk.
+  if (folder === undefined) return g.zones.some(zone => zone.kind === 'own' && above(zone.at, cmp(cwd)))
+
+  const places = meanings(g, cwd, folder)
+
+  return places.length > 0 && places.every(abs => above(cmp(clone), cmp(abs)))
 }
 
 /**
@@ -1481,7 +2108,7 @@ function startsSession(words: Word[]): boolean {
  */
 function stashes(words: Word[]): boolean {
   for (let i = 0; i < words.length; i++) {
-    if (commandName(words[i]?.text ?? '') !== 'git') continue
+    if (nameOf(words[i]?.text ?? '') !== 'git') continue
 
     const [first, second] = subcommands(words, i + 1, GIT_VALUED)
 
@@ -1496,40 +2123,150 @@ function moved(g: Guard, base: string, target: string): string {
   return /[$%`*?]/.test(target.replace(HOME_WORD, '')) ? base : (meanings(g, base, target)[0] ?? base)
 }
 
+/** The text of a word that may be a command line: behind the name it fills (`X='git push'`), and for a shell behind the switch it is glued to (`iex -Command:'git push'`). */
+function scriptIn(w: Word, shelly: boolean): string {
+  if (w.sets !== undefined) return w.text.slice(w.sets)
+
+  return w.text.replace(shelly ? /^--?[A-Za-z][\w-]*[:=]/ : ASSIGNMENT, '')
+}
+
+/**
+ * The scripts that a command puts together of its words: those of `eval`, all that stands behind `cmd /c`, what `env -S`
+ * cuts into words, and what `echo`, or a text alone in PowerShell, prints where that goes to a shell (`prints`): `eval
+ * "$(echo git push)"`.
+ */
+function wholeScripts(words: Word[], at: number, verb: string, prints: boolean): string[] {
+  const args = words.slice(at + 1).filter(w => !w.redirect)
+
+  if (prints) {
+    const all = (PRINTS.has(verb) ? args : words.slice(at)).map(w => w.text)
+    const from = all.findIndex(text => !text.startsWith('-'))
+
+    // With the switches of the command that prints, and without them: `echo -n npm publish | sh`.
+    return [all.join(' '), ...(from > 0 ? [all.slice(from).join(' ')] : []), ...args.flatMap(w => (/\s/.test(w.text) && args.length > 1 ? [w.text] : []))]
+  }
+
+  // `eval` puts its words together before it reads them.
+  if (verb === 'eval') return args.length > 1 ? [args.map(w => w.text).join(' ')] : []
+
+  if (verb === 'cmd') {
+    // `cmd /cgit push`: the command may begin right behind the letter.
+    const from = args.findIndex(w => /^\/\/?[ckr]/i.test(w.text))
+    const texts = from < 0 ? [] : [(args[from]?.text ?? '').replace(/^\/\/?[ckr]/i, ''), ...args.slice(from + 1).map(w => w.text)].filter(text => text !== '')
+
+    return texts.length === 0 ? [] : [texts.map(text => (texts.length > 1 && /\s/.test(text) ? `"${text}"` : text)).join(' ')]
+  }
+
+  return words.slice(0, at + 1).some(w => nameOf(w.text) === 'env')
+    ? words.flatMap((w, i) => {
+        const glued = /^(?:-[a-zA-Z]*S|--split-string=)(.+)$/s.exec(w.text)?.[1]
+
+        return glued !== undefined ? [glued] : /^(?:-[a-zA-Z]*S|--split-string)$/.test(words[i - 1]?.text ?? '') ? [w.text] : []
+      })
+    : []
+}
+
+/** What a refusal says too when it comes from the text of a script: that text may only be on its way into a file, and the file tools take it as it is. */
+const TEXT_HINT = ' If that only stands in text you write to a file: use Edit or Write.'
+
+/**
+ * A piece of a text that a shell may never see (a script for Python, code in a string) and that looks like a path there
+ * without being one: the start of a comment (`/**`), a figure (`~$3.68`), a whole root (`crew/<name>/<work>`), the home
+ * folder itself (`HOME = '/Users/b'`), and whatever says no name: a climb with nothing behind it (`join(here, '..')`), the
+ * pieces of a regular expression (`/\.(ts|js)$/`, `<b>(.*?)</b>`).
+ */
+function loose(g: Guard, piece: string): boolean {
+  // `C:\Users\b` is cut behind the colon, where a list of folders would be.
+  const place = (path: string): string => cmp(path).replace(/^(?:[a-z]:)?\//, '')
+
+  return piece.startsWith('/*') || /^~[^\\/]+$/.test(piece) || /^(?:\.\.[\\/]*)+$/.test(piece) || (nameless(piece) && !/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(piece)) || lone(piece) || g.homes.some(home => place(home) === place(piece))
+}
+
 // One command (the words between two operators) in the folder `cwd`. Answers a deny, or the folder the next command
-// runs in. `lead`: this is the start of a quoted string, whose first word was already judged as part of the whole
-// string (a path with a space in it must not be judged by its first half). `piped`: it reads another command's output.
-function judge(g: Guard, cwd: string, all: Word[], depth: number, lead: boolean, piped: boolean, globs: boolean): { deny: string } | { cwd: string } {
-  const words = all.filter(w => w.heredoc !== true)
+// runs in. `fed`: the heredocs that reach it through a pipe (`cat <<E | sh`). `lead`: this is the start of a quoted
+// string, whose first word was already judged as part of the whole string (a path with a space in it must not be judged
+// by its first half). `piped`: it reads another command's output. `ran`: a shell runs this text for sure. `told`: the
+// words that fill a variable which the rest of the line only uses as text.
+function judge(g: Guard, cwd: string, all: Word[], fed: Word[], depth: number, lead: boolean, piped: boolean, ran: boolean, told: ReadonlySet<Word>): { deny: string } | { cwd: string } {
+  // The words as the shell makes them: `git config {user.name,x}` has four. A here-string of PowerShell's is one of them
+  // for the command alone (`lacking`); what it says is read where it is a script.
+  const made = all.flatMap(w => (w.heredoc === true && w.here !== true ? [] : w.quoted || w.alt !== undefined || !w.text.includes('{') || w.text.length > MAX_WORD ? [w] : braces(w.text).map(text => ({ ...w, text }))))
+  // In a text of another language `- ` begins a line of a list, and is no dash of zsh.
+  const typed = ran ? undashed(made) : made
+  const words = typed.slice(0, verbAt(typed) + 1).some(w => STARTERS.has(programOf(w))) ? asStarted(typed) : typed
   const at = verbAt(words)
-  const verb = commandName(words[at]?.text ?? '')
+  const verb = programOf(words[at])
   const prints = PRINTS.has(verb)
-  const prosy = verb === 'git' || verb === 'gh'
+  const known = proseOf(words, at, verb)
+  const prose = known ?? new Set<Word>()
+
+  for (const w of words) if (w.here === true) prose.add(w)
   const flags = words.slice(at + 1).flatMap(w => (!w.redirect && w.text.startsWith('-') ? [w.text] : []))
   const down = (GREPS.has(verb) && flags.some(f => /^-[A-Za-z]*[rR]/.test(f) || f === '--recursive')) || (LISTS.has(verb) && flags.some(f => /^-r[ecurs]*$/i.test(f)))
   const searches = SEARCHES.has(verb) || down
-  const reads = READS.has(verb) && !flags.some(f => WRITING_FLAG[verb]?.test(f) === true)
   const member = g.ctx.role === 'member'
-  // A string of this command is run by a shell for sure when a shell stands anywhere before it (`sudo zsh -c "…"`,
-  // `find . -exec sh -c '…' \;`) or the command hands text back to the shell it runs in (`eval "…"`, `trap '…' EXIT`).
-  const shelly = words.some(w => SHELLS.has(commandName(w.text)) || EVALS.has(commandName(w.text)))
+  const reads =
+    (READS.has(verb) && !flags.some(f => WRITING_FLAG[verb]?.test(f) === true) && !(AWKS.has(verb) && words.some(w => AWK_WRITES.test(w.text)))) ||
+    (member && verb === 'git' && GIT_READS.has(words[gitVerbAt(words, at)]?.text ?? '') && !flags.some(f => GIT_WRITES.test(f)))
+  // A string of this command is run by a shell for sure (`shelly`), and read as that shell reads it (`inner`).
+  const given = givenTo(words)
+  const shelly = given !== undefined
+  const inner: Guard = given === undefined || given === 'own' ? { ...g, handed: false } : { ...g, handed: false, shell: given }
   let local = cwd
-  let plain = 0
   let roots = 0
   let flagged = false
   let target: string | undefined
 
-  if (member && g.ctx.push !== true && !prints && (publishes(words) || unblocks(words))) return { deny: PUSH_DENY }
-  // For every member, whatever its `push` setting says: these settings are not about pushing.
-  if (member && !prints && fetchSettings(words)) return { deny: FETCH_DENY }
+  // A refusal that comes from the text of a script.
+  const hinted = (deny: string | undefined): string | undefined => (deny === undefined || shelly || !INTERPRETERS.has(verb) || deny.endsWith(TEXT_HINT) ? deny : deny + TEXT_HINT)
+
+  const lack = member && !prints ? lacking(g, cwd, words, at, prose, ran) : undefined
+
+  if (lack?.deny === LONG_DENY) return { deny: LONG_DENY }
+
+  // For every member, whatever it may do: these settings are not about pushing.
+  const settings = member && !prints ? writesSettings(words, prose, !atDesk(g.ctx)) : undefined
+
+  if (lack !== undefined) {
+    // No permission opens a setting that is refused anyway, so nothing is kept as a wish.
+    if (lack.setting === true && settings !== undefined) return { deny: settings }
+    if (g.mark !== undefined) Object.assign(g.mark, { need: lack.need, what: lack.what })
+
+    return { deny: lack.deny }
+  }
+
+  if (settings !== undefined) return { deny: settings }
   if (member && endsByName(verb, words.slice(at + 1))) return { deny: KILL_DENY }
   if (member && g.ctx.writes !== undefined && !prints && stashes(words)) return { deny: STASH_DENY }
   // A session a member starts is nobody's seat: no guard, no limit, and its spend is in nobody's books.
-  if (member && startsSession(words)) return { deny: SESSION_DENY }
+  // The two checks of a plugin start none; for the member that changes Crew they have one form (`checksClone`).
+  if (member && startsSession(words) && (g.ctx.clone !== undefined || !runsCheck(words))) return { deny: runsCheck(words) ? CHECK_DENY : SESSION_DENY }
+  if (member && ran && !prints && setsOwn(words, at, prose)) return { deny: OFFICE_DENY }
 
-  if (RUNNERS.has(verb) && depth < MAX_DEPTH) {
-    for (const doc of all) {
-      const deny = doc.heredoc === true ? denyScript(g, cwd, doc.text, depth + 1, false, shelly) : undefined
+  if (depth < MAX_DEPTH) {
+    // What the shell itself runs in a text it hands over here.
+    for (const run of all.flatMap(w => (w.heredoc === true ? (w.runs ?? []) : []))) {
+      const deny = denyScript({ ...g, handed: false }, cwd, run, depth + 1, false, ran)
+
+      if (deny !== undefined) return { deny }
+    }
+
+    // What only some shell runs, or no shell where this text is of another language.
+    for (const text of all.flatMap(w => w.maybe ?? [])) {
+      const deny = denyScript({ ...g, handed: false }, cwd, text, depth + 1, false, false)
+
+      if (deny !== undefined) return { deny }
+    }
+
+    // The text itself, and one that comes through a pipe, where it is a script.
+    for (const doc of shelly || RUNNERS.has(verb) || g.handed === true ? [...fed, ...all].filter(w => w.heredoc === true || (fed.includes(w) && (shelly || runsPiped(words, at, verb)))) : []) {
+      const deny = hinted(denyScript(inner, cwd, doc.text, depth + 1, false, shelly || g.handed === true))
+
+      if (deny !== undefined) return { deny }
+    }
+
+    for (const script of ran ? wholeScripts(words, at, verb, g.handed === true && (prints || words[at]?.quoted === true)) : []) {
+      const deny = denyScript(inner, cwd, script, depth + 1, false, true)
 
       if (deny !== undefined) return { deny }
     }
@@ -1538,29 +2275,30 @@ function judge(g: Guard, cwd: string, all: Word[], depth: number, lead: boolean,
   for (let i = 0; i < words.length; i++) {
     const w = words[i]
 
-    if (w === undefined) continue
+    if (w === undefined || w.here === true) continue
 
     const before = words[i - 1]?.text ?? ''
     const flag = w.text.startsWith('-')
     const arg = i > at && !w.redirect
-    const eq = w.text.indexOf('=')
-    let prose = false
 
-    if (arg && !flag) plain++
-    if (arg && prints) prose = true
-    if (arg && prosy && (PROSE_FLAGS.has(before) || /^-[A-Za-z]*m$/.test(before) || (flag && eq > 0 && PROSE_FLAGS.has(w.text.slice(0, eq))))) prose = true
-    if (arg && !flag && plain === 1 && PATTERN_FIRST.has(verb)) prose = true
-
-    // Prose is read only where the shell would run part of it.
-    if (prose) {
-      for (const body of depth < MAX_DEPTH ? substitutions(w.text, g.shell) : []) {
-        const deny = denyScript(g, local, body, depth + 1, false, globs)
+    // What the shell runs inside a word is judged wherever the word stands. In a text that a shell may never see, which
+    // of its quotes are a shell's is a guess: there everything between backticks counts.
+    if (depth < MAX_DEPTH) {
+      for (const run of ran || shelly ? (w.runs ?? []) : prose.has(w) ? substitutions(w.text, g.shell) : []) {
+        const deny = denyScript({ ...g, handed: shelly }, local, run, depth + 1, false, ran || shelly)
 
         if (deny !== undefined) return { deny }
       }
 
-      continue
+      for (const run of AWKS.has(verb) ? awkRuns(w.text) : []) {
+        const deny = denyScript({ ...g, handed: false, shell: 'sh' }, local, run, depth + 1, false, true)
+
+        if (deny !== undefined) return { deny }
+      }
     }
+
+    // Prose is read for nothing else.
+    if (prose.has(w)) continue
 
     // `find` takes its folders before its first flag; what follows are tests and their values.
     const named = arg && !(verb === 'find' && flagged)
@@ -1573,17 +2311,24 @@ function judge(g: Guard, cwd: string, all: Word[], depth: number, lead: boolean,
     const bare = sure || (arg && cmp(local) !== cmp(g.ctx.cwd))
     const write = w.redirect ? w.out : !reads
 
+    // A quoted text with blanks or brackets in it is no single name. No shell expands what stands in quotes; a command of
+    // PowerShell's own does, and so may a program that is given nothing but wildcards (`rimraf '.*'`).
+    const phrase = w.quoted && /[\s;|&()'"`]/.test(w.text)
+    const kept = w.quoted && w.wild !== true && (g.shell !== 'ps' || INTERPRETERS.has(verb))
+
     if (!(lead && i === 0)) {
       for (const text of w.alt === undefined ? [w.text] : [w.text, w.alt]) {
         for (const piece of pieces(text)) {
           // The command word and what stands before it are found on PATH, not in this folder, unless written as a path.
           // For the manager a bare `crew.json` is the office's own file when the line stands in the office.
           if (!bare && !looksLikePath(piece) && !(!member && arg && OWN_WORD.test(piece))) continue
+          // `$s=~s/a/b/`: the sign of a match in Perl, and no home folder of somebody called `s`.
+          if ((!ran || phrase) && !(sure && !w.redirect) && (loose(g, piece) || (/^~(?:s|m|y|tr|qr)\//.test(piece) && text.includes(`=${piece}`)))) continue
 
           // PROTOCOL 9: a member's command that names a folder above a colleague's root would reach into it. A lone
           // root or home is such a folder only where it is a path for sure. The manager's terminal is the boss's
           // own: there only a command that walks down is a search.
-          const deny = denyWritten(g, local, piece, { write, search: root || (member && (sure || !lone(piece))), named: true })
+          const deny = denyWritten(g, local, piece, { write, search: root || (member && (sure || !lone(piece))), named: true, maybe: !ran, vague: !ran || (kept && (phrase || !nameless(piece))) })
 
           if (deny !== undefined) return { deny }
         }
@@ -1591,8 +2336,8 @@ function judge(g: Guard, cwd: string, all: Word[], depth: number, lead: boolean,
     }
 
     // A quoted string that holds more than one word may be a command line of its own (`bash -c "…"`, `python -c "…"`).
-    if (w.quoted && /[\s;|&()'"`]/.test(w.text) && depth < MAX_DEPTH) {
-      const deny = denyScript(g, local, w.text, depth + 1, true, shelly)
+    if (phrase && depth < MAX_DEPTH && !told.has(w)) {
+      const deny = hinted(denyScript(inner, local, scriptIn(w, shelly), depth + 1, true, shelly))
 
       if (deny !== undefined) return { deny }
     }
@@ -1603,8 +2348,9 @@ function judge(g: Guard, cwd: string, all: Word[], depth: number, lead: boolean,
     if (arg && !flag && target === undefined && MOVES.has(verb)) target = w.text
   }
 
-  // A search that is given no folder reads the one it is in (unless it reads another command's output).
-  if (searches && roots === 0 && !piped) {
+  // A search that is given no folder reads the one it is in (unless it reads another command's output). So may one whose
+  // pattern is not known for sure: the word that was judged as its folder may be the pattern.
+  if (searches && (roots === 0 || known === undefined) && !piped) {
     const deny = denyWritten(g, local, '.', { write: false, search: true, named: true })
 
     if (deny !== undefined) return { deny }
@@ -1616,56 +2362,244 @@ function judge(g: Guard, cwd: string, all: Word[], depth: number, lead: boolean,
   return { cwd: moved(g, cwd, target) }
 }
 
-// `globs`: the text is run by a shell for sure (the command itself, a script fed to a shell), so a name pattern the
-// guard cannot expand is refused. A string that is only maybe a command line (`python -c "print(open(x))"`) is full of
-// brackets that are no pattern.
-function denyScript(g: Guard, base: string, text: string, depth: number, quoted: boolean, globs: boolean): string | undefined {
+/** What a bracket interrupts: where the line stood, and the command that goes on behind it, if one does. */
+type Scope = { cwd: string; handed: boolean; before: Word[]; fed: Word[]; lead: boolean; piped: boolean }
+
+/** The most words of a command that is still followed behind a `$(…)`: a longer one is no command line anybody typed. */
+const MAX_JOINED = 200
+/** The longest word that is put together of what stands around several `$(…)`. */
+const MAX_GLUED = 400
+/** The most programs of the catalog in one command: each of them is asked with all the words behind it. */
+const MAX_PROGRAMS = 60
+const LONG_DENY = 'The crew guard cannot read a command that long. Put that text into a file first.'
+
+/** Two halves of one word, `$` and `/src`: it holds all that one of them holds. */
+function oneWord(last: Word, first: Word): Word {
+  const runs = [...(last.runs ?? []), ...(first.runs ?? [])]
+  const maybe = [...(last.maybe ?? []), ...(first.maybe ?? [])]
+  const mark = (key: 'glob' | 'wild' | 'torn'): Partial<Word> => (last[key] === true || first[key] === true ? { [key]: true } : {})
+
+  return {
+    ...last,
+    text: `${last.text}()${first.text}`,
+    ...(last.alt === undefined && first.alt === undefined ? {} : { alt: `${last.alt ?? last.text}()${first.alt ?? first.text}` }),
+    quoted: last.quoted || first.quoted,
+    ...mark('glob'),
+    ...mark('wild'),
+    ...mark('torn'),
+    ...(runs.length > 0 ? { runs } : {}),
+    ...(maybe.length > 0 ? { maybe } : {}),
+    ...(first.rest === undefined ? {} : { rest: first.rest }),
+  }
+}
+
+/** The words in front of a `$(…)` and those behind it. `glued`: the last of the one and the first of the other are one word: `$` and `/src` are `$()/src`. */
+function joined(before: Word[], words: Word[], glued: boolean): Word[] {
+  const last = before.at(-1)
+  const [first, ...rest] = words
+
+  // A place behind a redirection is no part of the word in front of it: `echo $(date)2>x`.
+  if (!glued || last === undefined || first === undefined || first.redirect || first.heredoc === true) return [...before, ...words]
+
+  return [...before.slice(0, -1), oneWord(last, first), ...rest]
+}
+
+/**
+ * Whether the words behind this command decide what it does to the catalog, so that what a variable holds is put there:
+ * `git $V`, `eval "$X"`, `npm $X`. For any other a variable holds a place or a text, judged where it was filled.
+ */
+function decides(words: Word[]): boolean {
+  const verb = programOf(words[verbAt(words)])
+
+  return REMOTE_PROGRAMS.has(verb) || STARTERS.has(verb) || givenTo(words) !== undefined || ['publish', 'push', 'upload', 'deploy'].some(word => needsOf([verb, word], { own: '', sure: true }) !== undefined)
+}
+
+/** The command that stands for a program started in brackets: `[Diagnostics.Process]::Start('git', 'push')`. */
+const START: Word = { text: 'Start-Process', quoted: false, redirect: false, out: false }
+
+/** Variables whose text a shell, git or a program it starts runs by itself, whoever else prints them. */
+const RUN_BY_ITSELF = /^(?:PS[0-4]|R?PROMPT\w*|precmd\w*|BASH_ENV|ENV|\w*EDITOR|\w*PAGER|GIT_\w+|SHELL)$/i
+
+/**
+ * The words that fill a variable which the rest of the line uses as text, and as nothing else: `MSG='say why git push is
+ * refused'; git commit -m "$MSG"`.
+ */
+function toldIn(items: Item[], ps: boolean): ReadonlySet<Word> {
+  const texts: { name: string; word: Word }[] = []
+  const used = new Set<string>()
+  const seen = new Set<string>()
+  let words: Word[] = []
+
+  if (!items.some(item => !('op' in item) && item.quoted && SETS.test(item.text) && /\s/.test(item.text))) return new Set()
+
+  for (const [k, item] of [...items, { op: ';' }].entries()) {
+    if (!('op' in item)) {
+      words.push(item)
+      continue
+    }
+
+    const at = verbAt(words)
+    const verb = nameOf(words[at]?.text ?? '')
+    // The program that `awk` is given can start others.
+    const prose = PRINTS.has(verb) || (words.length === 1 && writtenDown(items, k)) ? new Set(words) : at < words.length && !AWKS.has(verb) ? (proseOf(words, at, verb) ?? new Set<Word>()) : new Set<Word>()
+
+    words.forEach((w, i) => {
+      const name = at < words.length ? undefined : (ps ? /^(?:\[[\w.[\]]+\])?\$(\w+)=/ : /^([A-Za-z_]\w*)=/).exec(w.text)?.[1]
+
+      if (name !== undefined && w.quoted && !RUN_BY_ITSELF.test(name)) texts.push({ name: ps ? name.toLowerCase() : name, word: w })
+
+      const read = prose.has(w) ? (w.runs ?? []) : [name === undefined ? w.text : scriptIn(w, false)]
+
+      if (prose.has(w)) for (const [, one = ''] of w.text.matchAll(/\$\{?([A-Za-z_]\w*)/g)) seen.add(ps ? one.toLowerCase() : one)
+
+      // Outside a text any place where the name stands may read it: `${!MSG}`, `${(z)MSG}`, `declare -n x=MSG`.
+      for (const text of read) for (const [one] of text.matchAll(/[A-Za-z_]\w*/g)) used.add(ps ? one.toLowerCase() : one)
+    })
+
+    words = []
+  }
+
+  return new Set(texts.flatMap(({ name, word }) => (seen.has(name) && !used.has(name) ? [word] : [])))
+}
+
+// `ran`: the text is run by a shell for sure (the command itself, a script fed to a shell), so every word in it that
+// can be a path is one, and a name pattern the guard cannot expand is refused. A text that is only maybe a command line
+// (`python -c "print(open(x))"`) is full of brackets that are no pattern, and of slashes that are no path (`loose`).
+function denyScript(g: Guard, base: string, text: string, depth: number, quoted: boolean, ran: boolean): string | undefined {
   let pattern = false
+  let torn = false
+  let rest: string | undefined
 
-  for (const items of readings(text, g.shell)) {
-    if (items.some(item => !('op' in item) && item.glob === true)) pattern = true
+  const spent = { chars: 0 }
 
-    const scopes: string[] = []
+  for (const { items: typed, as } of readings(text, g.shell, ran)) {
+    const ps = as === 'ps'
+    // What a line fills and looks up itself matters for what a member may do, and only where a shell runs it.
+    const fills = ran && as !== 'cmd' && g.ctx.role === 'member'
+    const items = fills ? lookedUp(typed, ps, run => cutSh(run, true)) : typed
+    const held = fills ? heldIn(items, ps, run => cutSh(run, true)) : NO_VARS
+    // What is printed matters where something else gets it: `echo "$CMD" | sh`.
+    const hands = items.some(item => 'op' in item && (item.op === '|' || item.op === '('))
+    const asks: Asks = {
+      rest: line => decides(line) || (hands && PRINTS.has(programOf(line[verbAt(line)]))),
+      // Of the remote programs the words as they stand need the most already.
+      unset: line => decides(line) && !REMOTE_PROGRAMS.has(programOf(line[verbAt(line)])),
+    }
+    const told = fills ? toldIn(items, ps) : new Set<Word>()
+
+    for (const item of items) {
+      if ('op' in item) continue
+      if (item.glob === true) pattern = true
+      if (item.torn === true) torn = true
+
+      rest ??= item.rest
+    }
+
+    // PowerShell runs a here-string from a variable or out of brackets just as well (`$s = @'…'@; iex $s`,
+    // `[scriptblock]::Create(@'…'@)`): where such a word stands in the line, every one of them is a script.
+    const scripts = items.some(item => !('op' in item) && item.heredoc !== true && /^(?:iex|invoke-expression)$|scriptblock/i.test(item.text)) && items.some(item => !('op' in item) && item.here === true)
+    const scopes: Scope[] = []
+    let handed = g.handed === true || scripts
     let cwd = base
     let words: Word[] = []
+    let fed: Word[] = []
     let lead = quoted
     let piped = false
+    // The words of a command that goes on behind a `$(…)`: `git -C $(pwd) push`. `glued`: so does the last of them.
+    let before: Word[] = []
+    let glued = false
     // The command before this one was `kill … $` and a `(` followed: this one is what it looks the pids up with.
     let lookup = false
+    // The command before this one hands its texts to a shell, and the last of them stands in the brackets that follow.
+    let gives = false
+    // `[Diagnostics.Process]::Start(…)`: what stands in the brackets are the program and its words.
+    let starts = false
+    // What the commands so far have printed, for a block whose output goes on: `{ echo npm publish; } | sh`.
+    const said: string[] = []
 
-    for (const item of [...items, { op: ';' }]) {
+    for (const [k, item] of [...items, { op: ';' }].entries()) {
       if (!('op' in item)) {
         words.push(item)
         continue
       }
 
-      if (words.length > 0) {
-        const verb = commandName(words[verbAt(words)]?.text ?? '')
+      const whole = joined(before, starts ? [START, ...words.flatMap(w => w.parts?.map(text => ({ ...w, text })) ?? [w])] : words, glued)
+      const line = ran && !ps ? undashed(whole) : whole
+      const cut = item.op === '(' && (line.at(-1)?.text ?? '').endsWith('$')
+      const goesOn = cut && line.length < MAX_JOINED && (line.at(-1)?.text.length ?? 0) < MAX_GLUED
+
+      starts = false
+
+      if (cut && !goesOn && ran && g.ctx.role === 'member' && line.some(w => REMOTE_PROGRAMS.has(nameOf(w.text)))) return LONG_DENY
+
+      const left = goesOn ? { before: line, fed, lead, piped } : { before: [], fed: [], lead: false, piped: false }
+
+      if (line.length > 0) {
+        const verb = nameOf(line[verbAt(line)]?.text ?? '')
 
         // `kill $(pgrep node)` is pkill in two words (see `endsByName`).
         if (lookup && g.ctx.role === 'member' && (verb === 'pgrep' || verb === 'pidof')) return KILL_DENY
 
-        const result = judge(g, cwd, words, depth, lead, piped, globs)
+        const ways = fillings(line, verbAt(line), held, ps, spent, asks, k - 1)
 
-        if ('deny' in result) return result.deny
+        if (ways === undefined) return LONG_DENY
 
-        lookup = item.op === '(' && verb === 'kill' && (words.at(-1)?.text ?? '').endsWith('$')
-        cwd = result.cwd
+        let to = cwd
+
+        // One that goes on is judged where it is first cut, and as a whole where it ends.
+        for (const way of goesOn && before.length > 0 ? [] : ways) {
+          const result = judge({ ...g, handed, cut: goesOn }, cwd, way, fed, depth, lead, piped, ran, ran && way.length === 1 && writtenDown(items, k) ? new Set(way) : told)
+
+          if ('deny' in result) return result.deny
+          if (way === ways[0]) to = result.cwd
+        }
+
+        const front = line[verbAt(line)]
+        const says = PRINTS.has(verb) || (ps && front?.quoted === true && front.here !== true)
+
+        const prints = says && hands ? ways.flatMap(way => wholeScripts(way, verbAt(way), verb, true)).join('\n') : ''
+
+        // What a pipe hands on: the text that is printed in front of it, or the heredocs of all the commands there. Behind
+        // a block that is what any command so far has printed: `if true; then echo npm publish; fi | sh`.
+        if (says && item.op !== '|') said.push(prints)
+
+        fed = item.op !== '|' ? [] : says ? [{ ...START, text: prints }] : /^(?:fi|done|esac)$/.test(verb) ? [{ ...START, text: said.join('\n') }] : [...fed, ...line.filter(w => w.heredoc === true)]
+        lookup = goesOn && verb === 'kill'
+        gives = goesOn && (givenTo(line) !== undefined || SOURCES.has(line[verbAt(line)]?.text ?? '') || /(?:scriptblock\]::create|\.invokescript|\.newscriptblock)\$$/i.test(line.at(-1)?.text ?? ''))
+        cwd = to
         words = []
         lead = false
+      } else if (item.op === '|' && said.length > 0) {
+        fed = [{ ...START, text: said.join('\n') }]
       }
 
       piped = item.op === '|'
+      before = []
 
-      // A subshell's `cd` ends with it.
-      if (item.op === '(') scopes.push(cwd)
-      if (item.op === ')') cwd = scopes.pop() ?? cwd
+      // A subshell's `cd` ends with it. What it prints goes to a shell in `bash <(…)` and `iex (…)`.
+      if (item.op === '(') {
+        scopes.push({ ...left, cwd, handed })
+        handed ||= gives
+        starts = /process\]::start\$$/i.test(line.at(-1)?.text ?? '')
+      }
+
+      if (item.op === ')') ({ cwd, handed, before, fed, lead, piped } = scopes.pop() ?? { cwd, handed, before, fed, lead, piped })
+
+      glued = 'glued' in item
+      gives = false
     }
   }
 
-  // A name pattern the guard cannot expand could name anything: a member spells its paths out. Asked last, after
-  // every reading, so a command that is refused for a plainer reason says that one.
-  return pattern && globs && g.ctx.role === 'member' ? GLOB_DENY : undefined
+  // Asked last, after every reading, so a command that is refused for a plainer reason says that one.
+  if (!ran || g.ctx.role !== 'member') return undefined
+
+  // No shell runs a line with a quote that nothing closes, so it does not matter or was misread here: what stands behind
+  // the quote is judged as commands.
+  const deny = rest === undefined || depth >= MAX_DEPTH ? undefined : denyScript({ ...g, handed: false }, base, rest, depth + 1, false, true)
+
+  // Behind a quote that two shells read in two ways, one of them may run what the other prints. And a name pattern the
+  // guard cannot expand could name anything: a member spells its paths out.
+  return deny ?? (torn ? QUOTE_DENY : pattern ? GLOB_DENY : undefined)
 }
 
 /**
@@ -1682,27 +2616,28 @@ export function guardCommand(ctx: GuardCtx, command: string): string | undefined
 function scriptChanges(text: string, shell: 'sh' | 'ps', depth: number): boolean {
   let words: Word[] = []
 
-  for (const item of [...lex(text, shell === 'ps'), { op: ';' }]) {
+  for (const item of readings(text, shell, true).flatMap(({ items }) => [...items, { op: ';' }])) {
     if (!('op' in item)) {
       words.push(item)
       continue
     }
 
     const plain = words.filter(w => w.heredoc !== true)
+    // What the shell runs inside a word or a heredoc is a command of its own.
+    const inside = words.flatMap(w => w.runs ?? [])
 
     words = []
 
+    if (inside.some(run => depth >= MAX_DEPTH || scriptChanges(run, shell, depth + 1))) return true
     if (plain.length === 0) continue
 
     const at = verbAt(plain)
-    const verb = commandName(plain[at]?.text ?? '')
+    const verb = nameOf(plain[at]?.text ?? '')
     const flags = plain.slice(at + 1).flatMap(w => (!w.redirect && w.text.startsWith('-') ? [w.text] : []))
 
     if (!READS.has(verb) || flags.some(f => WRITING_FLAG[verb]?.test(f) === true)) return true
     // A reader whose output is written to a file made that file. A stream sent nowhere or into another stream is none.
     if (plain.some(w => w.redirect && w.out && w.text !== '/dev/null' && !/^&\d*-?$/.test(w.text))) return true
-    // What a shell runs inside a word is a command of its own.
-    if (plain.some(w => substitutions(w.text, shell).some(inner => depth >= MAX_DEPTH || scriptChanges(inner, shell, depth + 1)))) return true
   }
 
   return false
@@ -1784,6 +2719,95 @@ function mailWritable(g: Guard, path: string): boolean {
 }
 
 /**
+ * Why a call is refused: the text its model reads, and what of the catalog would have opened it (PROTOCOL 19), where
+ * anything would. `what`: the call as it is told and kept (`gh pr create`), never a word that can hold a secret.
+ */
+export type Refusal = { deny: string; need?: Need; what?: string }
+
+/** The tools that read what an MCP server offers besides its tools; the server stands in an argument. */
+const RESOURCE_TOOLS = /^(?:Read|List)McpResources?(?:Dir)?(?:Tool)?$/
+
+/** A name another session's model typed, as it is shown and kept. */
+function shownName(name: string): string {
+  return oneLine(name, 80).replace(/"/g, "'")
+}
+
+function notAssigned(kind: 'skill' | 'mcp', name: string): Refusal {
+  const shown = shownName(name)
+
+  return { deny: `The ${kind === 'skill' ? 'skill' : 'MCP server'} "${shown}" is not assigned to you. Go on without it, and say in your report that you need it.`, need: `${kind}:${shown}`, what: shown }
+}
+
+/**
+ * A member's call of something that was not given to it (PROTOCOL 19): a tool that belongs to a permission, a skill, a
+ * server's tool. The engine is not offered most of them either (`toolsOf`, the kit); this holds in a window, for what was
+ * taken away while a session runs, and for a server that a repository's own file starts. Of the two servers whose tools
+ * publish what `gh` and `az` do, each tool is held to the same permissions (`GuardCtx.hosts`).
+ */
+function unassigned(ctx: GuardCtx, tool: string, input: Record<string, unknown>): Refusal | undefined {
+  const rights = rightsIn(ctx)
+  const held = TOOL_IDS.find(id => permissionOf(id).tools.includes(tool))
+
+  if (held !== undefined && !rights.may[held]) return lackOf(held, tool)
+
+  if (tool === 'Skill') {
+    const name = (textOf(input.skill) ?? textOf(input.command) ?? textOf(input.name) ?? '').replace(/^\//, '')
+
+    return mayUseSkill(rights, name) ? undefined : notAssigned('skill', name)
+  }
+
+  if (RESOURCE_TOOLS.test(tool)) {
+    const server = textOf(input.server)
+
+    return server === undefined || mayUseServer(rights, server) ? undefined : notAssigned('mcp', server)
+  }
+
+  if (!tool.startsWith('mcp__')) return undefined
+  if (serverOfTool(rights, tool) === undefined) return notAssigned('mcp', serverInTool(tool) ?? tool.slice('mcp__'.length))
+
+  const rest = tool.slice('mcp__'.length)
+  const host = Object.keys(ctx.hosts ?? {})
+    .filter(key => rest.startsWith(`${key}__`))
+    .sort((a, b) => b.length - a.length)[0]
+  const missing = host === undefined ? undefined : toolNeeds(rest.slice(host.length + 2), input).find(id => !rights.may[id] && !(id === 'push' && rights.may['push-any']))
+
+  if (missing === undefined) return undefined
+
+  const lack = lackOf(missing, shownName(tool))
+
+  return missing === 'issues' && rights.may.pr && ctx.hosts?.[host ?? ''] === 'GitHub' && /comment/i.test(tool) ? { ...lack, deny: lack.deny + PULL_COMMENT } : lack
+}
+
+/**
+ * The boss gave this member exactly this (PROTOCOL 19), so Claude Code's own check need not be asked: nobody sits at a
+ * member's run to say yes. False for whatever is more than what was given, and whenever in doubt: then the engine judges,
+ * as it always did. Safe by itself: what this guard refuses is never granted.
+ *
+ * An assigned skill; a tool of an assigned server; the web tools of a member that did not have them from the start (what
+ * it had stays the engine's to judge); a line of a known shape that does something on the remote side (src/core/shapes.ts).
+ */
+export function granted(ctx: GuardCtx, tool: string, input: Record<string, unknown>): boolean {
+  if (ctx.role !== 'member' || ctx.rights === undefined || tool.startsWith(CREW_TOOLS) || judgeTool(ctx, tool, input) !== undefined) return false
+  if (tool === 'Skill' || tool.startsWith('mcp__')) return true
+  if (tool === 'WebSearch' || tool === 'WebFetch') return !startRights(ctx.start ?? 'service').may.web
+  if ((tool !== 'Bash' && tool !== 'PowerShell') || typeof input.command !== 'string' || !REMOTE_IDS.some(id => ctx.rights?.may[id])) return false
+
+  // At a desk of its own a member sets what it likes in a repository it made there, also what git starts.
+  const home = atDesk(ctx) ? undefined : (ctx.writes?.[0] ?? ctx.ownRoot)
+
+  if (ctx.cwd === '' || home === undefined) return false
+
+  const g = guardOf(ctx)
+  const top = (base: string, path: string): string | undefined => {
+    const all = meanings(g, base, path)
+
+    return all.length > 0 && all.every(abs => cmp(abs) === cmp(home)) ? home : undefined
+  }
+
+  return knownLine(input.command, tool === 'Bash' ? 'sh' : 'ps', { cwd: ctx.cwd, own: ownBranches(ctx), top, inside: (base, path) => g.zones.some(zone => zone.kind === 'own') && isOwn(g, base, path) })
+}
+
+/**
  * One entry point for the `tool.call` hook. `real` maps a path (as `toolPaths` gives it) to its link-resolved form when
  * the caller resolved it (file tools): both forms are then judged. Member: every tool, a `command` argument by the
  * command rules and every path argument by the path rule. Manager: member roots unless readRepos, no write to the
@@ -1791,6 +2815,23 @@ function mailWritable(g: Guard, path: string): boolean {
  * inside the office pass. `SendMessage` whose `to` is a crew session name → deny.
  */
 export function guardTool(ctx: GuardCtx, tool: string, input: Record<string, unknown>, real?: Record<string, string>): string | undefined {
+  return judgeTool(ctx, tool, input, real)?.deny
+}
+
+/** `guardTool` with what the refusal was for. */
+export function judgeTool(ctx: GuardCtx, tool: string, input: Record<string, unknown>, real?: Record<string, string>): Refusal | undefined {
+  const lack = tool === 'SendMessage' || tool.startsWith(CREW_TOOLS) || ctx.role !== 'member' ? undefined : unassigned(ctx, tool, input)
+
+  if (lack !== undefined) return lack
+
+  const mark: NonNullable<Guard['mark']> = {}
+  const deny = denyCall(ctx, tool, input, real, mark)
+
+  return deny === undefined ? undefined : { deny, ...(mark.need === undefined ? {} : { need: mark.need }), ...(mark.what === undefined ? {} : { what: mark.what }) }
+}
+
+/** The places and the commands of one call: everything of the guard that is not a matter of what is assigned. */
+function denyCall(ctx: GuardCtx, tool: string, input: Record<string, unknown>, real: Record<string, string> | undefined, mark: NonNullable<Guard['mark']>): string | undefined {
   const send = tool === 'SendMessage' ? denySend(ctx, input.to) : undefined
 
   if (send !== undefined) return send
@@ -1801,7 +2842,10 @@ export function guardTool(ctx: GuardCtx, tool: string, input: Record<string, unk
 
   if (mail && !MAIL_TOOLS.has(tool)) return MAIL_DENY
 
-  const g = guardOf(ctx, tool === 'Bash' ? 'sh' : tool === 'PowerShell' ? 'ps' : undefined)
+  const g: Guard = { ...guardOf(ctx, tool === 'Bash' ? 'sh' : tool === 'PowerShell' ? 'ps' : undefined), mark }
+
+  if ((tool === 'Bash' || tool === 'PowerShell') && typeof input.command === 'string' && checksClone(g, input.command)) return undefined
+
   const deny = typeof input.command === 'string' ? denyScript(g, ctx.cwd, input.command, 0, false, true) : undefined
 
   if (deny !== undefined) return deny

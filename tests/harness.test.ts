@@ -15,6 +15,7 @@ import {
   fileError,
   harnessDelivery,
   harnessDigest,
+  harnessForgotten,
   harnessText,
   instructedLine,
   instructionsFor,
@@ -29,6 +30,8 @@ import {
   whomText,
 } from '../src/core/harness'
 import type { Harness, Hook, Instruction } from '../src/core/harness'
+import { RIGHTS_BACK, RIGHTS_HEAD } from '../src/core/permissions'
+import { SLOW } from './helpers/slow'
 
 // The boss's harness in its pure part (G7): the text of an instruction, whom it is for, the check of a file he wrote
 // by hand, what one seat reads, the digest a delivery is remembered by, and the lines the commands answer. What the
@@ -93,7 +96,7 @@ describe('the text of an instruction is made safe before it is stored (G7)', () 
     expect(safeText(`${tag(0x1f3f4)}${tag(0xe0067)}${tag(0xe0062)}${tag(0xe0065)}${tag(0xe006e)}${tag(0xe0067)}${tag(0xe007f)}`)).toBe(tag(0x1f3f4))
   })
 
-  test('half of a two-unit character alone is no text, and two halves never close up into a character that was not there', () => {
+  test('half of a two-unit character alone is no text, and two halves never close up into a character that was not there', SLOW, () => {
     const high = ch(0xdb40)
     const low = ch(0xdc41)
     const tagA = high + low
@@ -407,6 +410,52 @@ describe('what one seat reads (G7)', () => {
   test('after a compaction what the conversation holds is not known: the list comes again whole, and an empty list is still taken back', () => {
     expect(harnessDelivery(harnessOf(TURKISH), 'orders', HARNESS_UNKNOWN)).toEqual({ text: harnessText([TURKISH]), digest: harnessDigest([TURKISH]) })
     expect(harnessDelivery(emptyHarness(), 'orders', HARNESS_UNKNOWN)).toEqual({ text: HARNESS_BACK, digest: '' })
+  })
+})
+
+describe('what a member may do is told the same way, beside the instructions (PROTOCOL 19)', () => {
+  const RIGHTS = `${RIGHTS_HEAD}\n  skill ux`
+  const MORE = `${RIGHTS_HEAD}\n  skill ux\n  MCP server github`
+  const seenOf = (harness: Harness, rights: string, seen = ''): string => harnessDelivery(harness, 'orders', seen, rights)?.digest ?? seen
+
+  test('a member with nothing given hears nothing, and its books read as they did before there were permissions', () => {
+    expect(harnessDelivery(emptyHarness(), 'orders', '', '')).toBeUndefined()
+    expect(seenOf(harnessOf(TURKISH), '')).toBe(harnessDigest([TURKISH]))
+  })
+
+  test('only the half that changed is told; the digest covers both', () => {
+    const list = seenOf(harnessOf(TURKISH), '')
+    const both = harnessDelivery(harnessOf(TURKISH), 'orders', list, RIGHTS)
+
+    expect(both?.text).toBe(RIGHTS)
+    expect(harnessDelivery(harnessOf(TURKISH), 'orders', both?.digest ?? '', RIGHTS)).toBeUndefined()
+    expect(harnessDelivery(harnessOf(TURKISH), 'orders', both?.digest ?? '', MORE)?.text).toBe(MORE)
+    expect(harnessDelivery(harnessOf(TURKISH, MIGRATIONS), 'orders', both?.digest ?? '', RIGHTS)?.text).toBe(harnessText([TURKISH, MIGRATIONS]))
+    // A new conversation is told both, the instructions first.
+    expect(harnessDelivery(harnessOf(TURKISH), 'orders', '', RIGHTS)?.text).toBe(`${harnessText([TURKISH])}\n${RIGHTS}`)
+  })
+
+  test('taken back: one line, once', () => {
+    const seen = seenOf(emptyHarness(), RIGHTS)
+    const back = harnessDelivery(emptyHarness(), 'orders', seen, '')
+
+    expect(back).toEqual({ text: RIGHTS_BACK, digest: '' })
+    expect(harnessDelivery(emptyHarness(), 'orders', back?.digest ?? '?', '')).toBeUndefined()
+  })
+
+  test('after a compaction each half that had been read is told again, and only that', () => {
+    expect(harnessForgotten('')).toBe('')
+    expect(harnessForgotten(seenOf(harnessOf(TURKISH), ''))).toBe(HARNESS_UNKNOWN)
+
+    const rightsOnly = harnessForgotten(seenOf(emptyHarness(), RIGHTS))
+
+    expect(harnessDelivery(emptyHarness(), 'orders', rightsOnly, RIGHTS)?.text).toBe(RIGHTS)
+    expect(harnessDelivery(emptyHarness(), 'orders', rightsOnly, '')?.text).toBe(RIGHTS_BACK)
+
+    const both = harnessForgotten(seenOf(harnessOf(TURKISH), RIGHTS))
+
+    expect(harnessForgotten(both)).toBe(both)
+    expect(harnessDelivery(harnessOf(TURKISH), 'orders', both, RIGHTS)?.text).toBe(`${harnessText([TURKISH])}\n${RIGHTS}`)
   })
 })
 

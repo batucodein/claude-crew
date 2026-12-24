@@ -9,9 +9,20 @@ Crew is a Claude Code mod: a plugin whose code runs inside Claude Code and draws
 
 **Status.** Crew was built and run with real sessions on macOS, with Claude Code 2.1.321 to 2.1.323. One step there
 ran through a stand-in: where Crew opens a new terminal window by itself (after `/crew init` and `/crew talk`), the
-scripts it starts were run for real, the window was not. It is written to work on Windows and Linux too, but **it was
-never run on either**: the section "On Windows" says what that means for you. The part of Claude Code it builds on
-(plugins with a hooks module) is early access and may change between releases.
+scripts it starts were run for real, the window was not. It is written to work on Windows and Linux too. **On Linux
+it was never run. On Windows its first real run made the office and stopped at the next step:** the window Crew
+opened could not start its script. That is changed, and the changed form has not been run there yet: the section
+"On Windows" says what that means for you. Two parts were built after those runs. The manager running
+`/crew` commands for you ("Commands in plain words") was run once with a real session on macOS (Claude Code 2.1.353, an
+office with no members). Changing Crew from inside a crew ("Change Crew itself") was run on macOS with real sessions
+(Claude Code 2.1.355 to 2.1.357): most of it with a scripted stand-in for the model, and two wishes from beginning to
+end with the real one. Neither was run on Windows. What a member may do ("What a member may do", "GitHub and Azure
+DevOps") is newer than all of these. It was run with the real model on macOS (Claude Code 2.1.357): one member read a
+ticket from the MCP server it was given, pushed its branch and opened a pull request; another one without that permission
+did its part and said what is left for the boss. `gh` was a stand-in there. How Crew reads commands was compared with
+what `gh`, `az`, bash, zsh and PowerShell 7 themselves make of them. No command reached a real GitHub or Azure DevOps,
+and nothing of it was run on Windows. The part of Claude Code Crew builds on (plugins with a hooks module) is early
+access and may change between releases.
 
 Words used on this page: the **office** is the mod's own code inside the manager's terminal. It routes mail, wakes
 members and keeps the books, and it never calls a model. A **seat** is a place on the team: the manager's, or one
@@ -57,8 +68,26 @@ them you read `fetching needs git 2.41 or newer` and everything else works. Only
 Claude Code asks `Add marketplace?` (press `y`), then shows the plugin and where to install it: take `Install for
 you (user scope)`, and `/crew` is in every session. From a shell the same line with `claude` in front asks nothing:
 `claude plugin install crew --marketplace batucodein/claude-crew` adds the marketplace and installs at the user
-scope. A session that is not on a team is left alone: a few environment reads and one store read at its start, and
-the one command.
+scope. A session that is not on a team is left alone: a few environment reads and one look into Crew's registry at its
+start, and the one command.
+
+**To update a Crew installed this way**, leave the manager's terminal and every member's window, then from a shell:
+
+```
+claude plugin marketplace update claude-crew
+claude plugin update crew@claude-crew
+```
+
+and start the office again with its launcher. An installed copy changes only when Crew's version number was raised.
+Both lines were run on macOS (Claude Code 2.1.358, with the marketplace in a folder): an office made with 0.1.0 went on
+with this version, with the same members and conversations. They were not run on Windows yet. A clone is updated with
+`git pull` in its folder.
+
+This is version 0.1.4. It lets you say what each member may do, and which of your skills, MCP servers and plugins it
+uses ("What a member may do"). 0.1.3 was the first with a member that changes Crew itself ("Change Crew itself"), 0.1.2
+the first in which the manager runs `/crew` commands for you ("Commands in plain words"). After an update, a conversation
+of the manager that began before it is given the new rules once, with your next prompt. What an update changes for the
+members of an older office stands under "What a member may do".
 
 **From a folder**, for one session, without installing anything. Most of Crew's real runs were made this way:
 
@@ -96,6 +125,7 @@ What is on disk once the team has worked:
 ```
 C:\Users\you\crew\shop\              the office
 ├─ open-shop.cmd                     the launcher: double click = the manager's terminal
+├─ crew-back.cmd                     only when a changed Crew does not start: takes the last change out, one per run
 ├─ crew.json                         the team file (settings are yours to edit; members come and go by command)
 ├─ harness.json                      your instructions and hooks for the seats (only once you gave one; see "Your harness")
 ├─ crew.bak.json                     the office's own copy of the team file
@@ -112,12 +142,19 @@ C:\Users\you\crew\shop\              the office
 
 Double click `open-shop.cmd`. It enters `manager\` and continues the manager's conversation; the team is back with no
 command. The file holds this (the office writes in the `claude` it found, the conversation's id and, when the mod is
-loaded from a folder, that folder; an installed mod needs no `--plugin-dir`):
+loaded from a folder, that folder; an installed mod needs no `--plugin-dir` in the second block). The first block is
+for an office that runs a changed Crew, which lies in `.crew\live`; without one the second block runs:
 
 ```
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0manager" || (echo Crew: no manager folder beside this file & pause & exit /b 1)
+if exist "..\.crew\live\hooks\hooks.json" (
+call "C:\Users\you\.local\bin\claude.exe" --resume <id> --plugin-dir "..\.crew\live"
+if errorlevel 1 call "C:\Users\you\.local\bin\claude.exe" --session-id <id> --plugin-dir "..\.crew\live"
+if errorlevel 1 pause
+exit /b
+)
 (
 call "C:\Users\you\.local\bin\claude.exe" --resume <id> --plugin-dir "C:\Users\you\claude-crew"
 if errorlevel 1 call "C:\Users\you\.local\bin\claude.exe" --session-id <id> --plugin-dir "C:\Users\you\claude-crew"
@@ -134,11 +171,14 @@ By hand it is the same thing: open a terminal in `C:\Users\you\crew\shop\manager
 forgot where an office lies, `/crew open` with no name lists them (`crews: shop (C:\Users\you\crew\shop)`), and
 `/crew open shop` typed anywhere starts its launcher (`shop: already open` while its terminal runs).
 
-Closing the manager's terminal stops the team. Nothing runs behind your back.
+Closing the manager's terminal stops the team. Nothing runs behind your back. There is one exception: after the left
+arrow at an empty prompt the team goes on in the background until you stop it ("The left arrow", below "Keys").
 
 ## Hire
 
 In the manager's terminal, one hire per service. Type full paths: a relative path is read from `manager\`.
+You can also say it to the manager ("hire C:\code\shop-orders as orders"): Crew asks you
+`Run /crew hire C:\code\shop-orders orders?` before anything is made ("Commands in plain words").
 
 ```
 /crew hire C:\code\shop-orders orders
@@ -154,7 +194,9 @@ hired orders · sonnet·medium · not in its copy: .env
 ```
 
 **A member works unattended.** Its runs ask you nothing: they work in Claude Code's `auto` permission mode with
-nobody at the prompt, and whatever would still ask is refused at once. Read "Rules it enforces" before the first hire.
+nobody at the prompt, and whatever would still ask is refused at once. What you allowed a member by name is let through
+in its plain form ("GitHub and Azure DevOps" says which form that is). Read
+"What a member may do" and "Rules it enforces" before the first hire.
 
 **What a worktree is.** A git worktree is a second folder of files that belongs to the same repository as your own
 folder: the two share one history and one set of branches, and each has its own checked-out files. Git makes it in one
@@ -169,8 +211,8 @@ command and it is not a clone.
   branch your folder had checked out at the hire), `crew/orders/direct` (what you ask the member yourself in its
   window). The branch your folder had checked out at the hire is the member's **base**; `/crew set orders
   base=<branch>` gives it another one ("Fetching", The base of a member).
-- Merging stays yours: `git merge crew/orders/W-3` in your own folder is the whole hand-over. Members cannot push,
-  unless you allow one (`/crew set orders push=on`).
+- Merging stays yours: `git merge crew/orders/W-3` in your own folder is the whole hand-over. A member cannot push, open
+  a pull request or merge one, unless you allow it (`/crew allow orders pr`; "What a member may do").
 - Work items you have not merged do not see each other. In a real run a second work item was cut from the branch
   `main` while the first was not merged, and the manager reported that the two branches will conflict. Merge a
   finished work item before you order the next change to the same code.
@@ -182,7 +224,8 @@ command and it is not a clone.
 
 A new member reads its copy, writes `SERVICE.md` and a short card (what it provides and consumes). When all are in,
 the manager writes `ARCHITECTURE.md` from the cards. A custom member (`--custom`) has no repo: its desk is
-`members\backlog` and its job is the text you typed.
+`members\backlog` and its job is the text you typed. It uses none of your MCP servers and connectors until you assign
+one, so `backlog` above needs `/crew allow backlog "mcp:claude.ai Linear"` ("What a member may do").
 
 ### Bring files git does not track
 
@@ -196,6 +239,217 @@ want:
 
 The file is copied, never linked, and its name is kept in `crew.json`, so a copy that has to be made again gets it
 again.
+
+## What a member may do
+
+A new member changes files in its own copy and runs programs there. It pushes nothing, opens no pull request, and uses
+none of your skills, MCP servers and plugins. You give each member what it needs, by name.
+
+**One example.** You tell the manager: *"orders may open pull requests and use the GitHub server"*. The manager runs
+`/crew allow orders pr mcp:github`, and Crew asks you once:
+
+```
+Run /crew allow orders pr mcp:github?
+orders may then: open, change and comment on pull requests · push its own branches, never with force (pr needs it) ·
+read pull requests, issues, work items and pipelines (pr needs it) · MCP server github
+MCP server github: every tool of it that no permission covers
+its tools go with every prompt
+its next prompt is billed anew (~$1.44)
+```
+
+You choose `Run`. From its next start `orders` can run `git push -u origin crew/orders/W-3` and `gh pr create`. `gh pr
+merge` is still refused for it. `payments` can do none of this.
+
+### The permissions
+
+The list is fixed, and it is the same for GitHub and Azure DevOps. "At the start" is what a member has until you say
+otherwise.
+
+| Permission | The member may | At the start |
+|---|---|---|
+| `edit` | change files in its own copy | yes |
+| `run` | run commands and programs | yes |
+| `push` | push its own branches (`crew/<name>/…`), never with force | no |
+| `push-any` | push to any branch, with force, delete branches, push tags | no |
+| `read-remote` | read pull requests, issues, work items and pipelines | no |
+| `pr` | open, change and comment on pull requests | no |
+| `merge` | approve and merge pull requests | no |
+| `issues` | create, change and close issues and work items | no |
+| `pipelines` | start, stop and repeat pipelines | no |
+| `publish` | publish releases and packages | no |
+| `admin` | change repository settings, secrets and policies, and run what Crew does not know | no |
+| `web` | search the web and read pages with Claude's own tools | only a member without a repository |
+| `agents` | start helper agents | only a member without a repository |
+| `settings` | load your personal Claude Code settings | no |
+
+Some need others. `pr` is of no use without `push` and `read-remote`, so `allow` gives them along and says so. `merge`,
+`issues`, `pipelines` and `admin` need `read-remote`; `push-any` holds `push`.
+
+To GitHub a pull request is an issue too: with `issues` a member can also comment on, rename, close and reopen a pull
+request by its number.
+
+### Skills, MCP servers and plugins
+
+A member can use none that you did not assign to it, whatever is installed on your computer and whatever its repository
+brings.
+
+| You type | The member may use |
+|---|---|
+| `skill:release-notes` | One skill of yours |
+| `skill:docs-kit:changelog` | One skill of a plugin, and nothing else of that plugin |
+| `mcp:github` | One MCP server, by the name `/mcp` shows |
+| `"mcp:claude.ai Linear"` | One connector of claude.ai. A name with a space stands in quotes |
+| `plugin:docs-kit` | A whole plugin: its skills, commands, agents, hooks and servers |
+| `mcp:*` | Every one you have; the same with `skill:*` and `plugin:*` |
+
+The skills of a member's own repository and those built into Claude Code (`skill:code-review`) are assigned the same
+way. `/crew catalog mcp` lists your servers, `/crew catalog <word>` every name with that word in it. The definition of
+a server stays in your own file: Crew points Claude Code at it and copies no password. A tool of a server goes with
+every prompt of the member, so a server costs tokens also while it is not used.
+
+### The four commands
+
+```
+/crew permissions                    →  orders · may push, read-remote, pr, mcp:github · refused merge 2×
+                                        payments · nothing given
+/crew catalog changelog              →  skill:docs-kit:changelog · plugin docs-kit · docs
+/crew allow orders issues            →  orders may now: create, change and close issues and work items
+/crew deny orders push               →  orders may no longer: push its own branches, never with force · open, change
+                                        and comment on pull requests (needs push) · still: read-remote
+```
+
+- `/crew permissions orders` lists everything about one member: every permission with yes or no, its skills, servers and
+  plugins, the server its repository lies on, and what it was refused.
+- `/crew catalog` lists the permissions; with a word, the permissions and names that hold it, where each comes from, and
+  who has it.
+- Several members in one line, with a `/` that stands alone between them: `/crew allow orders pr / payments
+  skill:release-notes / docs web`. You are asked once.
+- `all` is every member, and whoever you hire later. It is not `crew-dev`, the member that changes Crew itself; what
+  you take from `all` is taken from `crew-dev` too.
+- `everything` is the whole list and every skill, server and plugin: `/crew allow orders everything`. `/crew deny orders
+  everything` takes all the member has beyond its start, and the answer names it. It gives nothing back: an `edit` you
+  had taken stays off.
+- You typed `/crew allow` yourself: nothing is asked. Said to the manager, `allow` asks first and `deny` runs at once,
+  because it opens no door.
+- **When it holds.** What you take away is refused within 30 seconds, also in a run that is under way. Your settings and
+  the hooks of a plugin stay in a session until it ends. What you give often needs a new start of the member: a tool, a
+  skill, a server, a plugin, a permission to push, the first permission on the server. If the member is at work or its
+  window is open, the answer says `from its next run`, or `its window is open: close it and open it again`.
+- The member is told what it may do, once, at the head of its next mail, and again when it changes.
+- One name of something wider cannot be taken alone. `/crew deny docs skill:docs-kit:changelog` for a member that has
+  the whole plugin answers with the way: `docs has docs-kit:changelog with plugin:docs-kit · /crew deny docs
+  plugin:docs-kit, then allow the ones you want`.
+
+**The tab `permissions`** of the pane has one entry for each member. Enter opens it: one line for each permission with
+`[x]` or `[ ]`, then its skills, servers and plugins by name, then `add a skill`, `add an MCP server` and `add a plugin`.
+Enter on a line switches it at once and asks nothing. Enter on the same line right after that takes back all that the
+first one gave. What is off is dim, so what the member has stands out. In a narrow pane a line goes on under itself:
+
+```
+orders
+  [x] open, change and comment on pull requests
+  [ ] approve and merge pull requests
+      refused 2×
+  [ ] change repository settings, secrets and
+      policies, and run what Crew does not know
+```
+
+Enter on `add a skill` opens the list of your skills, 20 at once, and scrolls it into view. Enter on a name gives it, and
+the name stays where it is, now with `[x]`. So a second Enter takes it back, and Tab goes to the next name.
+A name that you take away stays too, with `[ ]`. The lines are put in order when you open or close the entry or a list.
+`more` and `back` keep the keyboard, so you can press Enter again to turn the next page.
+
+A closed entry shows at most three lines of skills; `+12` at the end says how many more there are. What you give while
+the member's own window is open may work there only once you close that window and open it again: until then it reads
+`from next start`, also after you closed and opened the manager's terminal.
+
+### When something is refused
+
+`orders` has `pr` and tries to merge. The command does not run, and its model reads:
+
+```
+You may not approve or merge pull requests here. Do the rest, and say in your report what is left for the boss.
+```
+
+It goes on with its work. You see the refusal in four places:
+
+| Where | What |
+|---|---|
+| Your terminal, at most once a day for each thing | `orders was refused: approve and merge pull requests (gh pr merge 12)` |
+| The pane | The line `refused` in the member's open row in the tab `team`, and its entry in the tab `permissions` |
+| `/crew permissions` and `/crew status` | `refused merge 2×`. `/crew permissions orders` adds the command and when: `refused: merge (gh pr merge 12) 2× · 6m ago` |
+| The manager, under the member's report | `[crew] refused to orders: merge (gh pr merge 12) 2×` |
+
+Give it with `/crew allow orders merge`, or say no for good with `/crew deny orders merge`: both take the line away. It
+also goes by itself after 14 days.
+
+`Claude Code's own check` in the place of a permission means that Claude Code refused the call, not Crew. No permission
+opens that; "GitHub and Azure DevOps" says how a command has to stand so that Claude Code is not asked.
+
+### What it is not
+
+- It is a seat belt, not a wall. A script the member writes can reach whatever your shell can. Once a member may do
+  anything on the server, its programs can reach your login, and Crew's reading of its commands is what keeps the rest
+  apart. The wall is the login itself.
+- A member without `edit` that still has `run` can change files with a program. Take both from a member that only reads:
+  `/crew deny docs edit run`.
+- `web` is Claude's own two tools. `curl` is a program, so it comes with `run`.
+- A server you assign is let through whole: whatever its tools can read and send, the member can. Only the tools of
+  GitHub's and Azure DevOps' own servers are told apart, by their names: with `mcp:github` and without `merge`, its
+  tool for merging is refused.
+- A skill of the member's repository, or one built into Claude Code, runs when you type it yourself in the member's
+  window (`/code-review`), assigned or not. It is your word.
+- The programs of GitLab (`glab`), Bitbucket and other servers are not read. `git push` is judged there too.
+
+### If your office is older than this
+
+`/crew set orders push=on` was one switch for everything on the server. A member that has it keeps all nine permissions
+from `push` to `admin`; typed now, `push=on` gives `push` alone, and `push=off` takes all nine. `mcp=on` and `user=on`
+are still understood as `mcp:*` and `settings`.
+
+A member without a repository used to load all your servers, settings, skills and plugins by itself. It does not any
+more. You are told once for each such member, with the command that gives them back:
+
+```
+notes no longer has your MCP servers, settings, skills and plugins · /crew allow notes mcp:* settings skill:* plugin:*
+```
+
+The first prompt of every member after the update is billed anew, since the rules members are started with changed. The
+pane shows them `cold`.
+
+## GitHub and Azure DevOps
+
+Crew itself needs neither service and no program of theirs: it fetches with plain git, with the login your git has
+stored. A member that may do something on the server uses these:
+
+| | GitHub | Azure DevOps |
+|---|---|---|
+| On the computer | `gh`, signed in (`gh auth login`), or an MCP server of GitHub | `az` with its extension `azure-devops`, signed in (`az login`, `az extension add --name azure-devops`), or an MCP server of Azure DevOps |
+| A pull request | `gh pr create` | `az repos pr create` |
+| A comment on it | `gh pr comment` | `az devops invoke --area git --resource pullRequestThreads …` (`az repos pr` has no word for it) |
+| A merge | `gh pr merge` | `az repos pr update --status completed` |
+| An issue, a work item | `gh issue create` | `az boards work-item create` |
+| A pipeline | `gh workflow run`, `gh run rerun` | `az pipelines run` |
+
+**For a push** git has to find a login by itself, on either service. On Windows Git Credential Manager keeps it. Push
+once from your own folder and sign in there: nobody sits at a member's run, so it opens no sign-in window and asks for
+no password. An SSH key works too, as long as it needs no passphrase typed.
+
+**How the command has to stand.** A `git push` you allowed, and the common commands of `gh`, `az repos`, `az boards`
+and `az pipelines`, run without Claude Code's own check when such a command stands on a line of its own, at the top of
+the member's repository. `git add`, `git commit` and the like may stand in front of it. The member is told so. Anything
+else is judged by Claude Code, and in a run its question is a refusal: a command in the middle of a script, a text sent
+from a file (`--body-file`), another repository (`--repo`, `--org`), `npm publish` and its like, and every such command
+of a member without a repository.
+**On Azure DevOps that includes the comment on a pull request**, because `az devops invoke` sends a file. If comments
+are refused there, assign an MCP server of Azure DevOps: its tools are let through.
+
+Crew reads which of the two a repository lies on from the address of its remote. `/crew permissions orders` shows it,
+and a member that may do something there is told which commands to use. The permissions mean the same on both.
+
+**Not run:** no command of `gh` or `az` that writes was ever run by a member against a real server, and Azure DevOps was
+never tried at all. How Crew reads these commands was held against what the programs themselves (`gh` 2.88.1, `az` with
+its extension `azure-devops` 1.0.13) asked a stand-in for the server for.
 
 ## Work
 
@@ -213,7 +467,7 @@ Drawn from the code at 90 columns, not a capture of a terminal. The colours are 
 your theme's colour for Claude, `cold` in a grey blue.
 
 ```
-team  work  mail  harness
+team  work  mail  permissions  harness
 ◌ manager  idle                                                 $0.27  warm  █░░░░░░░   9%
 ◌ catalog  idle                                  sonnet·medium  $0.06  warm  █░░░░░░░  12%
   …/W-3 · 3 behind · core behind
@@ -228,6 +482,8 @@ team  work  mail  harness
            src/list.ts  tests/list.test.ts
   context  █░░░░░░░  12% of 200k · warm 12m
   spent    $0.06 this month · $0.31 in all
+  may      edit · run · push · read-remote · pr
+  skills   release-notes
   C:\Users\you\crew\shop\members\catalog\repo
   C:\Users\you\crew\shop\.crew\open\catalog.cmd
 » orders   elsewhere window open                 sonnet·medium  $0.11  warm  ██░░░░░░  31%
@@ -340,8 +596,8 @@ price; one that does not pays to write it again. The word says which of the two 
 far as the office knows:
 
 - `warm`: its model last answered less than 55 minutes ago, or a run of it is in progress.
-- `cold`: longer ago than that, or you changed its model, its effort or its tools since its last run (the next
-  request then cannot read what the old ones left in the cache).
+- `cold`: longer ago than that, or you changed its model, its effort, its tools, its MCP servers or its plugins since
+  its last run (the next request then cannot read what the old ones left in the cache).
 - No word: the seat has made no request in its present conversation (a new hire, a seat you just cleared).
 
 The office knows of a request only what it saw. What a seat does that the office does not see (a subagent that goes
@@ -367,8 +623,9 @@ owes and waits on, its folder and the path of its window script:
 | `changed` | What git said of its copy when that run ended: how many files are changed and not committed (new files count), the branch, the short commit; under it the first three names |
 | `context` | The bar, the percentage and what it is a share of (`12% of 200k`), then `warm 12m` (minutes since its model last answered) or `cold` |
 | `spent` | This calendar month, and since the hire |
+| `may` | What the member may do, and under it its `skills`, `mcp` servers and `plugins`, each only where it has some. Enter opens the member in the tab `permissions` ("What a member may do"). In a member's own window it is text and cannot be pressed |
 
-A line with nothing to say is left out: a seat that never ran has `branch` and `spent` alone, a custom member has no
+A line with nothing to say is left out: a seat that never ran has `branch`, `spent` and `may` alone, a custom member has no
 `changed`, no `branch`, no `core` and no `base` (it has no repo), and the manager has `branch` (when the office
 folder lies in a repository), `context` and `spent` only. The office writes `task`, `last` and `changed` from its own books and two
 short git commands when a run ends; no model is asked. A seat you cleared keeps `task`, `last` and `changed`: they are
@@ -430,27 +687,23 @@ longest prices the model. The spend log names the id of every run (`"model"`). T
 since its last run (the model that will answer has not run yet), and for an account whose cache entries live five
 minutes instead of an hour.
 
-**What nobody has looked at.** These figures were built and tested against a simulated team, not run:
+**What nobody has looked at.** The pane was drawn in a real terminal on macOS (Claude Code 2.1.355, with a stand-in for
+the model): the words `warm` and `cold` in their colours, the bar, the percentage, the dim second line with the branch and the number,
+and the sign of a core in the warning colour. What is still open:
 
 - Warm and cold were never checked against a real cache: not the 55 minutes in the manager's terminal or in a
   member's window, not an account with five-minute entries, not a seat that was just compacted (it reads `warm`,
   and its next prompt still writes the whole summary), not an update of Claude Code between two runs (which empties
   the cache without the word knowing).
-- The two colours were never seen in a terminal, and neither they nor the block characters of the bar (`█`, `░`)
-  were ever drawn on Windows.
+- Neither the colours nor the block characters of the bar (`█`, `░`) were ever drawn on Windows.
 - A price for a conversation above 200,000 tokens, and for a seat that Claude Code summarized by itself after an
   idle hour.
-- The branch was never read in a real office, a real member's window or a real terminal, and never on Windows:
-  that Git for Windows names the folder of its data as `C:/…` and that the file is then read by that path, a path
+- The branch was never read in a member's own window, and never on Windows: that Git for Windows names the folder of its data as `C:/…` and that the file is then read by that path, a path
   with a space, a `HEAD` read in the moment git replaces it, and a git that takes longer than its 5 seconds were
   all played by the stand-in machine only.
-- The second line was never drawn in a real terminal: not its dim colour, not two things to press for one row, not
-  where the keyboard goes between the first line and the second. What was never run of the numbers and of the
-  fetch stands at the end of "Fetching".
-- The sign of a core was never drawn in a real terminal either: not the warning colour, and not whether a sign
-  that is a text of its own inside the dim second line is really drawn undimmed there. The question of the button
-  `sync` was never put in a real dialog. What was never run of a sync stands at the end of "A sync of a member's
-  core".
+- What was never run of the numbers and of the fetch stands at the end of "Fetching".
+- The question of the button `sync` was never put in a real dialog. What was never run of a sync stands at the end of
+  "A sync of a member's core".
 
 The office wakes a cold seat when mail arrives for it, without asking you: the price is then paid with no moment to
 act. What you can do in advance stands in the same open row:
@@ -460,22 +713,46 @@ act. What you can do in advance stands in the same open row:
 | `model:` `effort:` | Picked from a list; holds from the member's next wake |
 | `compact at:` | `default`, `20%`, `40%`, `60%`, `80%`: compact between two jobs once the context is that full |
 | `limit:` | `default`, `none`, `$1`, `$2`, `$5`, `$10`, `$20`, `$50`, `$100`: the spend limit for the month |
-| `[ open ]` | Opens the member's own window (shown while the member is not working, not at its limit, and has no window) |
+| `[ open ]` | Opens the member's own window. It is dim while the member works, is at its limit, or has a window already; pressed then, it says which |
 | `[ pause ]` | One button whose word follows the state: `pause` for a free member, `resume` for a paused one, `retry` for one that failed. At its limit a member has no such button: the `limit:` picker is the way out |
 | `[ stop ]` | Ends its run and pauses it |
-| `[ compact ]` | Asks first: `Compact catalog? Its chat history is replaced by a summary.` (`Compact` / `Cancel`) |
-| `[ clear ]` | Asks first: `Clear catalog? It forgets its chat history. Its notes, its card and its open orders stay.` (`Clear` / `Cancel`) |
-| `[ sync ]` | Only where a sync of the member's core has something to do. Asks once: `Sync catalog? It merges origin/main into crew/catalog/W-3 and corrects its core.` with the answers `now · from ~$3.68`, `with its next mail` and `no` ("A sync of a member's core") |
+| `[ compact ]` | Asks first: `Compact catalog? Its chat history is replaced by a summary.` (`Cancel` / `Compact`) |
+| `[ clear ]` | Asks first: `Clear catalog? It forgets its chat history. Its notes, its card and its open orders stay.` (`Cancel` / `Clear`) |
+| `[ sync ]` | Only where a sync of the member's core has something to do. Asks once: `Sync catalog? It merges origin/main into crew/catalog/W-3 and corrects its core.` with the answers `no`, `now · from ~$3.68` and `with its next mail` ("A sync of a member's core") |
 | `[ no sync ]` | In its place while a sync is ordered and not sent yet: takes the order back. It does not ask |
 
 The manager's open row has `compact at:`, `limit:` and `[ compact ]`. The buttons `compact`, `clear` and `sync` ask
-first; the typed commands `/crew compact`, `/crew clear` and `/crew sync` do not ask, because typing the name is the
-confirmation.
+first. The answer that does nothing stands first, so a second Enter by mistake changes nothing. The typed commands
+`/crew compact`, `/crew clear` and `/crew sync` do not ask, because typing the name is the confirmation. The same three
+asked of the manager in plain words ask first, like every command of the manager's that changes something ("Commands in
+plain words").
 
 **Keys.** `/crew` gives the pane the keyboard, and so does Tab (while the prompt shows a suggestion, Tab takes the
 suggestion instead). The arrow keys move between rows, Enter opens a row, Tab then steps through its controls in the
-order they are drawn, and Esc goes back to the prompt. The `work` tab lists the work items (`+20` raises a message
-budget, `close` closes one); the `mail` tab lists the mail, newest first. The line `hire: path` at the bottom hires.
+order they are drawn, and Esc goes back to the prompt. In a pane that is longer than the screen the arrow keys scroll:
+there Tab goes on to the next line, for example into the list under `add a skill`.
+
+A row that you open keeps the keyboard, also when another row closes above it: a second Enter closes it again. Enter on
+`may` or `refused` goes to the member's name in the tab `permissions`, not to one of its permissions.
+
+The `work` tab lists the work items (`+20` raises a message budget, `close` closes one); the `mail` tab lists the mail,
+newest first; the `permissions` tab is described under "What a member may do". The line `hire: path` at the bottom hires.
+
+**The left arrow** at an empty prompt, and in the pane, is a key of Claude Code itself (`← for agents` below the
+prompt). It moves the conversation into the background and shows Claude Code's list of sessions. In the manager's
+terminal the office goes with the conversation:
+
+- Press Enter in the list, and you are back in the conversation. The office works there a few seconds after the key (4
+  to 6 seconds when it was measured). Until then a `/crew` command answers `the office is running in another terminal`.
+- A member that is at work at that moment is stopped. Its mail is sent to it again about half a minute later.
+- From then on the team runs in the background. It goes on when you close the terminal, and `/exit` only leads back to
+  the list. To stop the team, press Ctrl+X on the session in that list.
+- `claude agents` shows the list in any terminal. While the session runs in the background the launcher gives you no
+  second office: use the list, or the command `claude attach` with the id that Claude Code names. Once the session is
+  stopped the launcher opens the conversation again as always.
+
+The same key in a member's window is described under "Talk to one member in its own window". This was run with real
+sessions on macOS (Claude Code 2.1.357, a stand-in for the model). It was never run on Windows or Linux.
 
 **The `harness` tab** lists your instructions and, under the line `hooks`, your hooks (the two sections "Your
 harness"): one row for each. An instruction's row has its id, whom it is for and the start of its text; a hook's row
@@ -485,7 +762,7 @@ an instruction's whole text, or a hook's kind and time limit, its `match` when i
 open at a time.
 
 ```
-team  work  mail  harness
+team  work  mail  permissions  harness
 1  all               Never change a file under migrations/.
 2  orders, payments  Answer the boss in Turkish.
 hooks
@@ -498,7 +775,7 @@ hooks
 
 Instructions and hooks are numbered apart, so an instruction 1 and a hook 1 can both be there. With no instruction
 the tab reads `no instructions`; with no hook there is no line `hooks`. In a narrow pane the middle column is cut
-(`orders, ghost (n …`); the open row then says it whole first. The four tab names take 25 columns; a pane narrower
+(`orders, ghost (n …`); the open row then says it whole first. The five tab names take 38 columns; a pane narrower
 than that was never looked at.
 
 ## Fetching
@@ -708,14 +985,15 @@ refs change. What the questions about a member's core cost on top of this stands
 ### What was never run
 
 All of this was built and tested against a stand-in machine that plays git with answers recorded from a real one
-(git 2.50.1 on macOS, with a bare repository on the same disk as the only remote).
+(git 2.50.1 on macOS, with a bare repository on the same disk as the only remote). Then a real office on macOS (Claude
+Code 2.1.355, the git that Apple ships) fetched one repository from such a remote: after three commits of somebody else
+and `/crew fetch`, the row read `3 behind` within 5 seconds.
 
 - Nothing was run on Windows: paths that git prints as `C:/…`, a path with a space, `git.exe`, the credential
   manager, and whether a variable that is set to nothing reaches git as set were all played, not watched.
 - No fetch ever went to a remote on a network: not over ssh, not over https, not through a credential manager or a
   proxy. The texts by which Crew knows that a fetch would have asked were recorded in a lab, not met in use.
-- No real office ever ran a round, and no real session ever showed a number. Two offices on one folder were never
-  run against `.crew\sync.json`.
+- Two offices on one folder were never run against `.crew\sync.json`.
 - A fetch that runs into its time limit was never watched: what a stopped git leaves behind, and whether its
   helpers (ssh, the https helper) end with it.
 - Which git first knows every switch of the fetch command was not checked; the line names 2.41.
@@ -798,7 +1076,8 @@ Where no run of the member can start now, the answer `now` is left out and the q
 `Sync payments? It merges origin/main into crew/payments/W-3 and corrects its core. It is paused: the sync rides its
 next mail.` The other reasons read `It is at its spend limit`, `It is in error`, `Its window is open` and `It is
 open in another terminal`. Nothing of a sync ever starts a run that you did not ask for with `now`. The typed
-commands do not ask: typing the name is the yes.
+commands do not ask: typing the name is the yes. When you ask the manager for a sync in plain words, Crew asks you
+`Run /crew sync payments?` first, and your `Run` is the `now` ("Commands in plain words").
 
 **What the member is told.** The office writes the sync into the mail as a part of its own, in front of the
 messages. No model is asked to write it:
@@ -952,14 +1231,18 @@ colleague's commit beside it, for a whole repository and for a folder of one; a 
 pruned; and a repository named a program in each of its settings, hooks and attributes, had a replaced object, or
 was a partial clone that lacked a commit. No question started one of those programs or went to the remote.
 
-- No real session ever read a sync's text: whether a model merges, takes a failed merge back, writes its reason in
+A real office did it once from end to end, on macOS with Claude Code 2.1.355 and a stand-in for the model: `/crew sync
+payments` started a run, the run merged the commit that the text named and corrected the document, git confirmed it, the
+sign went, and the row read `up to date` 7 seconds later. The folder of the owner did not move. In a second try the run
+merged nothing, and the answer was `payments: sync not done: its branch lacks origin/main (52f593d) · it said: ok`.
+
+- No real model ever read a sync's text: whether a model merges, takes a failed merge back, writes its reason in
   its last line, corrects its document, or makes its branch from the commit the line names is not known.
-- No real office ever ordered a sync, started a run for one or asked git about one: the office's own cycle, its
-  settlement of a run and the mail it builds met only the stand-in machine.
 - Nothing was run on Windows: the member's folder inside the repository as git wants it written (with `/`), the
   two variables every question runs with, a copy on another drive.
 - No shallow clone was met at all, and nothing of the list above was met through a running office.
-- The sign, its colour, the two new lines, the two buttons and the question were never seen in a real terminal.
+- The two lines of the open row and the button `sync` were seen in a real terminal, on macOS. The button `no sync` and
+  the question were not.
 
 ## Talk to one member in its own window
 
@@ -973,7 +1256,12 @@ or press `[ open ]` on its row. A new terminal window opens with that member's c
 The team pane is there too, view only: it opens by itself in a window of 144 columns or more, and `/crew` opens it in
 a narrower one. Type there as in any Claude Code session. What the member changes for you goes on the branch
 `crew/orders/direct`, unless it belongs to an order the member has open. The first time, Claude Code asks whether you
-trust the member's folder.
+trust the repository. For a member that has a skill of yours it also asks, at every opening, `Adding a new directory`:
+take `Yes, add it`. The first option is `No, start without it`, and the window then lacks that skill.
+
+The window starts in the layout your manager's terminal draws in (fullscreen or not). Crew learns that layout from
+a `/crew` command you type in that terminal. A window the manager opens for you ("Commands in plain words") before
+you typed any `/crew` command there starts in Claude Code's default layout.
 
 While the window is open:
 
@@ -987,6 +1275,13 @@ While the window is open:
 
 Close the window when you are done (leave Claude Code as usual). The seat is free again, and waiting mail is
 delivered. A window that dies without saying so is forgotten after 90 seconds.
+
+**The left arrow in a member's window** moves its conversation into the background, as it does in the manager's
+terminal. The moved session is the member's window from then on: the same conversation, the same permissions, the same
+limit. The window counts as open for as long as that session runs, also when you close the terminal, and the member's
+mail waits. Press Ctrl+X on the session in Claude Code's list to close it. A task that you start from that list while you
+are in a member's window belongs to no member. Crew lets it do nothing: it answers `[crew] This session holds no seat.
+Open the member again from the manager's terminal: /crew talk <name>`.
 
 **The note the manager gets.** When a turn you had with a member changed something, the office writes the manager one
 note, with no model call:
@@ -1041,8 +1336,9 @@ What happens at a limit:
 4. A new month starts every seat at zero by itself.
 
 The manager at its limit: its turn is cut the same way, and what you type next is dropped with
-`manager: limit reached ($20.00 this month). Raise it: /crew limit manager <usd>`. `/crew` commands still work (they
-call no model). After the raise, tell it to go on.
+`manager: limit reached ($20.00 this month). Raise it: /crew limit manager <usd>`. `/crew` commands you type still
+work (they call no model); the manager cannot run one for you there, since a prompt does not reach it. After the
+raise, tell it to go on.
 
 ## Your harness: instructions
 
@@ -1106,7 +1402,8 @@ wrong>` (`not valid JSON`, `entry 2 of "instructions": no text`, `two instructio
 time you save it and it is still wrong. A file you delete takes every instruction back, and every hook with them,
 once it has been gone for ten seconds. Neither file is for a model: the manager's model is refused both, for reading too, and a member is kept
 out of the office's files altogether. (One gap is known: a search the manager's model starts in a folder above the file can show
-a line of it.)
+a line of it.) What the manager's model can read of your instructions is the list `/crew instructions` prints, and
+only after you said `Run` to that line ("Commands in plain words"); your hooks it cannot read at all.
 
 With no `harness.json` in the office nothing of this section runs: every prompt and every answer is what it was
 before instructions existed.
@@ -1151,16 +1448,20 @@ has no mail and no prompt pays nothing until it has.
 - The manager's seat remembers what each of its last 20 conversations read. One you resume from further back gets
   the list as it is then, and is not told of a list that was taken back meanwhile.
 
-**Never run with a real session.** Instructions were built and tested against a simulated team. Not tried: whether
+**What was run.** Real sessions on macOS (Claude Code 2.1.355), with a stand-in for the model: a member's mail began
+with its list, the instruction for everybody and its own one; the manager got only the one for everybody, beside your
+next prompt; after `/crew clear` the list stood at the head of the first mail of the new conversation. Not tried: whether
 a model keeps to an instruction that stands in this form (indented text under a line of the office); an instruction
 as context beside a prompt in a member's own window; the list at the head of a hand-over to the manager; the row of
-four tabs in a pane narrower than 25 columns.
+five tabs in a pane narrower than 38 columns; anything of it on Windows.
 
 ## Your harness: hooks
 
 A **hook** is a command of yours that Crew starts around a tool call of the seats you name. Crew decides where it
 runs and for whom. What the command checks is yours: Crew does not read it and brings no hook of its own. An
 instruction is a text a model may or may not keep to. A hook is a program, and it runs for a seat's subagents too.
+`all` means your product's team; of the hooks for `all`, only those `before` a call run for `crew-dev` as well ("Change
+Crew itself"), so a guard for `all` refuses there too.
 
 **One example.** You want `orders` and `payments` never to commit without a check of yours. The check is a script,
 `C:\tools\check-commit.js`. In the manager's terminal:
@@ -1259,9 +1560,10 @@ it reads these fields and answers with its exit code:
   then ends with `"cut":true`.
 - The command is started by its words as they are, with no shell, in the office's folder `.crew` (above), with the
   session's environment. Nothing of the tool call is ever put on its command line. In a member's run it inherits the
-  run's limits: it cannot push, and a Claude session it starts does no work.
+  run's limits: it can push only where that member may, and a Claude session it starts does no work.
 
-**The three commands**, in the manager's terminal:
+**The three commands**, in the manager's terminal. You type them yourself: the manager cannot run one of them for
+you, whatever you say to it ("Commands in plain words").
 
 | Command | What it answers |
 |---|---|
@@ -1277,8 +1579,11 @@ starts a shell itself (`cmd /c …`, `sh -c "…"`).
 
 `<tool>` is a tool's name as Claude Code has it (`Bash`, `Edit`, `Write`, `Read`, `mcp__github__create_issue`), in
 whatever case, or `*`. A hook on `Bash` holds for the PowerShell tool too, since which of the two a seat has depends
-on the machine. `*` is every tool but Crew's own five (`mcp__crew__send`, `card`, `work`, `status`, `spend`): a guard
-on `*` must not keep a member from reporting to its office, and no hook can be put on one of them.
+on the machine. `*` is every tool but Crew's own five (`mcp__crew__send`, `card`, `work`, `status`, `spend`): a
+guard on `*` must not keep a member from reporting to its office, and no hook can be put on one of them. The
+manager's `mcp__crew__command` is not one of them: it changes the team for you, so your hooks hold for it like for
+any tool. A guard on `*` for the manager sees it, and a hook can name it (`/crew hook manager guard before
+mcp__crew__command node check.js`); a call your guard refuses runs nothing and asks nothing.
 
 A team has at most 20 hooks; a command has at most 32 words of at most 1,000 characters. What a command can refuse
 with: the usage line (also for a guard `after`, a quote that is never closed and an empty word `""`), `no member
@@ -1346,7 +1651,8 @@ last read stays in force.
 
 **Order.** Crew's own rules for the seat first; then your hooks in the order of their ids, and the first refusal
 ends it; then Claude Code's own permissions and whatever hooks the repository itself carries for Claude Code. A
-helper `after` does not run for a call that was refused.
+helper `after` does not run for a call that was refused. A command line inside a skill's file, which runs when the skill
+starts, meets your guards too.
 
 **Subagents, and a session without a seat.** A hook runs for the tool calls of a seat's subagents too. A session
 that holds no seat runs no hook: a `claude` you start yourself outside the office, and a `claude` the manager's
@@ -1377,13 +1683,15 @@ every tool call and every result is what it was before hooks existed.
   told to you a second time by the office; the line is still written to the member's file.
 - **Not built:** sets of hooks, a row that shows which hooks apply to one seat, a screen for the lines hooks left.
 
-**Never run.** Hooks were built and tested on a simulated machine. No real command was ever started from a real
-tool call, on any system. Unknown until one is: whether the words of a command reach the system unchanged, and its
-standard input; a command that takes 30 seconds while a tool call waits; a command that ends without reading a long
+**What was run.** Real sessions on macOS (Claude Code 2.1.355), with a stand-in for the model and two shell scripts whose
+path holds a blank: a guard before `Bash` and a helper after it. The guard refused one call with its words, and that
+command did not run; the next call ran. Each call reached the guard as one line of JSON on its standard input, and it was
+started in `.crew`. The helper's note reached the model with the result, and you were told of the refusal once. Unknown
+still: a command that takes 30 seconds while a tool call waits; a command that ends without reading a long
 standard input (if the machine fails such a command, a guard that does not read its input refuses every large call;
 it never lets one through); how "could not start" is told from "timed out" on a real system (Crew tells them apart
 by the clock); where a real system looks for a program that is named without a path (the reason every command is
-started in `.crew`); whether a model reads a helper's note after a result; a subagent's real tool call passing a hook; the
+started in `.crew`); what a model makes of a helper's note; a subagent's real tool call passing a hook; the
 hook rows in a real pane. **On Windows in particular** a first word that is a `.cmd` or `.bat` file (`npm`, `npx`)
 may not start from its bare name, because no shell stands between the words and the system: name the program itself
 (`node`, a full path to an `.exe`), or start `cmd /c` as the first words.
@@ -1504,66 +1812,292 @@ any seat's cache. No screen shows this price.
 - The whole file is read before it is cut, and a first mail with a document is not counted when the office decides
   how much mail fits into one run.
 
-**Never run with a real session.** This was built and tested against a simulated team. Not tried: a model reading
+**What was run.** Real sessions on macOS (Claude Code 2.1.355), with a stand-in for the model and a member without a repo:
+after `/crew clear`, its first mail carried what the conversation before had left, the task and its last report. Not
+tried: the service document of a member with a repo in a real first mail; what a model makes of
 the two parts at the head of its first mail; whether it then leaves the file unread; the two texts as context beside
 a prompt in a member's own window; a piece of context near 100,000 characters.
 
+## Commands in plain words
+
+Most `/crew` commands can also be said to the manager. Its model has a tool for it, `command`, that runs one `/crew`
+command for you. A command that changes something asks you first.
+
+**One example.** You type to the manager: *"raise the limit of orders to 5 dollars"*.
+
+1. The manager's model calls its tool with the command `limit orders 5`.
+2. Crew shows you a question: `Run /crew limit orders 5?`, with the answers `Cancel` and `Run`.
+3. You choose `Run`. The office runs what the typed `/crew limit orders 5` runs.
+4. The model reads the answer you would have read, `orders: limit $5.00 a month · $1.20 spent`, and tells you.
+5. The transcript gets one line of Crew's own:
+
+```
+manager ran /crew limit orders 5 · orders: limit $5.00 a month · $1.20 spent
+```
+
+*"Pause orders"* goes the same way without steps 2 and 3: a pause of one member asks nothing.
+
+**Which command does what** when you say it to the manager:
+
+| Runs at once | Asks you first | Typed by you only |
+|---|---|---|
+| `status`, `spend`, `changes`, `permissions`, `catalog`, `deny`, `pause <name>`, `stop <name>`, `close <work>` | `allow`, `hire`, `fire`, `bring`, `set`, `fetch`, `sync`, `pause all`, `resume`, `run`, `talk`, `compact <name>`, `clear`, `budget`, `limit`, `instruct`, `instructions`, `uninstruct`, `back`, `now` | `init`, `open`, `hook`, `hooks`, `unhook`, `compact manager`, and `/crew` alone (the pane) |
+
+- **Runs at once:** what loses no conversation, opens no door, removes no brake and starts no paid work. A pause or
+  a stop of one member is undone with one `resume`. `deny` only takes something from a member, and giving it back asks.
+  These leave the transcript line too, except the lists `status`, `spend`, `permissions` and `catalog`.
+- **Asks you first:** every other command the manager can run. Some of them only read and ask all the same,
+  because their answer shows the model what is otherwise closed to it: `instructions` lists your instructions to
+  every seat, and `bring <name>` lists the files of your repository that git does not track. `pause all` asks
+  because its undo, `resume all`, also lets go the members you paused yourself. `fetch` asks in every form: with no
+  word it fetches also while you have turned fetching off. `talk` asks because it opens a window on your screen.
+- **Typed by you only:** `init` and `open` make an office or change which office a terminal is. A hook is a program
+  that runs as you around tool calls, so the three hook commands stay yours, and the manager's model cannot read
+  the list of your hooks either. The manager's own conversation cannot be compacted from inside its own turn. The
+  pane is opened by you. Asked for one of these, the manager tells you the line to type.
+
+**Why it asks.** The manager's model reads text that you did not write: the members' reports and questions, files
+in the office, whatever a member copied out of a repository or a web page. A model that could raise a limit or
+allow a member to push without you could be talked into it by such a text. The question keeps the last step yours:
+the model does the typing, and you say yes to the exact line that runs.
+
+**The question** is `Run /crew <the command>?`. It shows the command as Crew read it, not the text the model sent,
+so what you read is exactly what runs. Under the question for `allow` stand Crew's own lines about what the members may
+do then and what it costs. `Cancel` stands first. There is no time limit: the manager's turn waits for
+you.
+
+| You answer | What happens |
+|---|---|
+| `Run` | The command runs, and the manager reads its answer |
+| `Cancel` (a bare Enter picks it), or you close the dialog with Esc | Nothing runs. That is a no, and it ends the questions: the manager puts no further one until your next prompt. Commands that run at once still run |
+| A text you type yourself | Nothing runs. The manager reads your words and follows them. This is not a no in the sense of the row above |
+| Nothing, because the question cannot be put: the session has no terminal (started with `claude -p`), or Claude Code refused to show it | Nothing runs. The manager tells you the line to type. A refused question counts as a no, as in the second row |
+
+While the manager works, keys you type can land in its question (measured with a small test tool in a real terminal
+on macOS): Enter answers `Cancel`, a digit picks the answer of that number (`2` is `Run`), and other text becomes
+your own answer, so nothing runs.
+
+When the manager wants two commands that ask, you get the questions one after the other, never two at once. A `Run`
+you give after the turn that asked has ended (you interrupted it meanwhile) runs nothing.
+
+**When the manager is refused.** The tool runs a command only in a turn that a prompt of your own started. Nothing
+runs and nothing is asked:
+
+| When | What you see |
+|---|---|
+| In a turn that team mail started (the office handed the manager its reports) | The manager says in its last line what you should run |
+| In a turn you did not start with a prompt of your own: one that a background task's notification, a schedule or another session's message started, and one you started with a slash command of another plugin or with a skill | The manager says that it could not run the command. Type a plain prompt and ask again |
+| When a subagent of the manager calls the tool | The same, in every turn |
+
+A prompt you type while a turn of the first two kinds runs makes that turn yours, from the moment Claude Code has
+carried your prompt into it.
+
+**Limits.** One command for each call, on one line of visible characters, and at most 400 characters as the
+question shows it. A command that is longer, or that holds a line break or a character that shows nothing, is
+refused, and the manager tells you to type it yourself. A word the command does not read is refused too (`limit
+orders 5 at once` does not run), so nothing but the command can stand in the question. A budget amount is digits
+(`+20` or `20`). Paths are full paths, as when you type. Names before a text have no spaces (`instruct
+orders,payments …`), and a word with both kinds of quote marks is refused: neither could be shown as it runs.
+
+**A `/crew` line you did not type is not run.** A `/crew` command runs only when Claude Code says it came from you:
+typed at the terminal, sent from your phone, written by the SDK host you run the session with, or pinged from Slack
+by the session's owner. One that a schedule, a background task's notification, another session, a channel, another
+plugin or anything else raised answers `crew commands are typed by the boss` and runs nothing, so a line stored
+once cannot run later with no question. What you type runs as it always did.
+
+**Nothing else changes.** A command you type yourself runs as before: typing it is the yes, nothing is asked, and no
+answer changed. The manager's model still cannot edit the team file or the launcher, and cannot read your
+`harness.json` ("Rules it enforces").
+
+**After an update from a version before 0.1.2.** A conversation of the manager that began before the update is given
+the new rules once, with your next prompt. The first prompt to a conversation that began before the update costs more
+than the pane says: the manager's list of tools changed, so Claude Code writes that conversation's cache anew, while
+the pane still shows it `warm`.
+
+**What was run with a real session** (December 2026, macOS, Claude Code 2.1.353, the manager on Haiku, an office
+with no members). Asked in plain words to set the manager's spend limit to 40 dollars, the manager called `help`,
+then `limit manager 40`. The question `Run /crew limit manager 40?` came up with `Cancel` first, `Run` set the limit,
+and the transcript showed `manager ran /crew limit manager 40 · manager: limit $40.00 a month · $0.00 spent`.
+`Cancel` answered `NOT RUN: the boss said no.`, and a second call in the same turn was refused without a question.
+Esc was a no as well, and the next prompt opened the questions again. A hook sent through the tool was refused. In
+a turn that a background task's notification started, both `status` and `limit manager 41` answered `NOT RUN: this
+turn was not started by a prompt of the boss's.` Typed, `/crew limit manager none` and `/crew status` ran as
+before, with no question. With a guard of yours on `mcp__crew__command` (a command that exits with 2), the
+manager's call was refused with that guard's words, no question came up, and the limit stayed. A small test tool showed the rest of the question's keys on macOS: a digit picks its
+answer at once, a question of nearly 400 characters is shown whole over four lines, and a session started with
+`claude -p` has no terminal to ask in. **Not run:** any of it on Windows; with members (`pause`, `stop`, `hire`
+through the manager); in a turn that team mail started; a prompt typed into a running turn; what happens when you
+interrupt the turn while the question is open (a `Run` after that runs nothing either way).
+
+## Change Crew itself
+
+You can ask for a change of Crew while you work with it. You say it to the manager, in the words you would use to a
+person.
+
+**One example.** You type to the manager: *"I can't see which tab is open, put a star in front of it"*.
+
+1. The manager's model sees that you mean Crew and not your product. It hands your words to `crew-dev` with its tool
+   `change`; a work item opens (`W-7  Crew: …`), and the model tells you.
+2. `crew-dev` changes Crew's code in a clone of its own and writes a test for it. You go on working meanwhile.
+3. It releases the change. Crew checks it first, which takes one to some minutes: the changed Crew has to start, its
+   launcher has to work, and all tests have to pass. When something fails, nothing is released, and `crew-dev` repairs
+   it or reports what is in the way.
+4. The office puts the released version on as soon as nobody works. You read `Crew changed · a star in front of the
+   open tab`, and the star is there, in the same terminal and the same conversation. Only the very first change of a
+   crew needs that you close the terminal and open it again with its launcher.
+5. You do not like it: `/crew back`. It is gone a second or two later.
+
+Crew does not ask you before an install. What stands in place of a question:
+
+- The manager can hand a wish over only in a turn that holds a prompt you typed.
+- What you typed goes with the wish, word for word: your last three prompts, 1,000 characters of each. Those that went
+  with another wish stand under a line that says so. `crew-dev` is told to build nothing they do not ask for.
+- You see the call and its text in your conversation, and the line at the end says when a change touches the code of
+  the main safety rules. It does not look at every file such a rule rests on.
+
+That is no proof. A text the manager reads in such a turn, a file or a report, can still lead its model to a wish of its
+own; then it is up to `crew-dev`'s model to see that you never asked for it.
+
+- **`crew-dev`** is a member that every crew has: the last row of the pane. It costs nothing until you wish for
+  something. It runs on `opus` with effort `high`; `/crew set crew-dev model=sonnet` changes that. `/crew limit
+  crew-dev 10` and `/crew pause crew-dev` work as for any member; it cannot be let go. `all` in a command means your
+  product's team, not `crew-dev`.
+- When it has a question, the manager tells you, and your answer goes back to it.
+- `/crew talk crew-dev` opens its window, to work on Crew together with it.
+- To stop a wish that is not released yet, close its work item: `/crew close W-7`. `crew-dev` stops at once.
+- The manager's model reads in front of every report of `crew-dev` whether the change is really on (`Released, on
+  now`, `Released, not on yet`, `Released and taken back`, `Nothing was released for W-7`). The office writes that line from the code itself, not
+  from the report.
+
+### A change of Crew, live and back
+
+A released version comes into your open crews by itself. The conversation goes on, and what you have half typed stays
+in the prompt box.
+
+- **It waits for your team.** While a member works or a turn runs, the last line of the pane says
+  `change · <what> · waits for orders`. New runs wait meanwhile, ten minutes at most. The button `now` beside it, or
+  `/crew now`, does not wait: members at work are stopped and get their mail again.
+- **The first change needs a new start**, since your terminal was opened from the delivered Crew: `Crew change ready ·
+  reopen with open-shop.cmd`. After that, changes come in while you work. Wait for that line: when you close the
+  terminal while `crew-dev` works, its run is cut off, and it goes on once the crew is open again.
+- **A version that does not work goes out by itself.** When the changed Crew does not start, or its office does not get
+  through a look, the version before is on again within seconds, a minute at most: `Crew change did not start · <what> ·
+  <reason>`.
+- **`/crew changes`** lists your changes, newest first, then the version of Crew they stand on.
+- **`/crew back`** takes the last change out, and each further one the change before it, down to the Crew you installed.
+  A change below it that did not start here goes with it. When nothing below it starts here, nothing is taken out, and
+  the answer says so: `not taken back · Crew 0.1.4 does not start here`. It counts for all your crews.
+- **When even `/crew` does not work**, double-click `crew-back.cmd` beside the launcher (`crew-back.command` on macOS,
+  `crew-back.sh` on Linux). It needs no Crew. Each run goes back to the version this crew ran before, and what was
+  released after that one goes from all your crews: one change as a rule, more where you made others while this crew was
+  closed. In a crew that is open, type `/crew` after it: that makes Claude Code look at the files.
+- **When you update Crew**, your changes stay: the new version is joined with them and tested. If that does not work,
+  your version stays and you read `Crew 0.1.4 waits · conflicts · say: take in the update`.
+- **When Crew cannot read its store** (a full disk, a power cut), you read `Crew's changes cannot be read now` with the
+  reason and the name of the rescue script, which needs no store. The version you have goes on.
+
+**Where it lies.** Nothing of this exists before your first wish: without one, Crew runs as it did before.
+
+| | |
+|---|---|
+| Every version, one store for all your crews | `.crew\code.git` in your home folder |
+| The version an office runs | `.crew\live` in the office |
+| `crew-dev`'s clone | `members\crew-dev\code` in the office |
+
+**When you develop Crew in a folder of your own** and load it from there: once you have asked for a change, the
+launcher starts the crew from its folder `.crew\live`, and what you edit in your folder without a commit does not show
+there. A commit in that folder comes in like an update, at the next start. To run your folder as it is, start it by
+hand: `claude --plugin-dir <folder>`.
+
+**Run and not run.** On macOS, with real interactive sessions of Claude Code 2.1.355 and a scripted stand-in for the
+model, which said what a test told it to say: from the wish to the change in the open terminal, one and a half to
+three and a half seconds after the release with nobody at work, up to fifteen in a second crew at rest; beside a
+member at work, and with `/crew now`; while a line was being typed, and with Enter pressed in the moment of the
+switch; from `crew-dev`'s own window; a release that was refused and repaired; a version that broke the start, one
+that broke `/crew`, one that broke the launcher; an update joined with a change, and one in conflict with it; two
+crews following each other; `/crew back` and the rescue script; Crew installed from a marketplace.
+
+Two wishes were carried out by the real model (December 2026, Opus at both seats, a new crew with no other member). "I
+want to see in the crew pane how much we spent today, all members together" stood in the pane 4 minutes and 52 seconds
+after it was typed. "I want a new panel in crew that shows what we spent each day this month, one row for each day" took
+7 minutes and 42 seconds and cost $4.19 at list price, $3.73 of it `crew-dev`'s; `/crew back` took it out again in a
+third of a second. In both the manager took the wish for one about Crew.
+
+**Not run:** Windows and Linux; with the real model, a wish that can be read in two ways, one you never typed, and an
+update that conflicts with your changes, so how well it does there is not known; a computer that sleeps in the middle of
+a switch.
+
 ## All commands
 
-`/crew` with an unknown word prints the list:
+`/crew` with an unknown word prints the list. The third column of the table says what happens when you say the
+command to the manager in place of typing it ("Commands in plain words", right above):
 
 ```
-init <product> [folder] · open <product|folder> · hire <path> [name] · hire --custom <name> <job> · fire · bring · set · fetch [on|off] · sync <name> [later|done|off] · pause · resume · run · stop · talk · compact · clear · budget · close · limit · spend · instruct · instructions · uninstruct · hook · hooks · unhook · status
+init <product> [folder] · open <product|folder> · hire <path> [name] · hire --custom <name> <job> · fire · bring · set · permissions [name] · catalog [word] · allow <name> <item …> · deny <name> <item …> · fetch [on|off] · sync <name> [later|done|off] · pause · resume · run · stop · talk · compact · clear · budget · close · limit · spend · instruct · instructions · uninstruct · hook · hooks · unhook · changes · back · now · status
 ```
 
-| Command | What it does |
-|---|---|
-| `/crew` | Opens the pane (prints the status where no pane can be placed) |
-| `/crew status` | The team and the open work items as text. A seat's line ends with its percentage and `warm` or `cold` (`orders · idle · sonnet·medium · $0.42 · 45% · cold`), and the manager's `status` tool answers the same text, so you can ask the manager which seats are cold |
-| `/crew init <product> [folder]` | Makes an office and starts its terminal |
-| `/crew open [product\|folder]` | Opens an office's terminal; with no name, lists the offices |
-| `/crew hire <path> [name]` | Hires a service: a worktree and a member |
-| `/crew hire --custom <name> <job>` | Hires a member with no repo |
-| `/crew fire <name>` | Lets a member go. Its copy stays on disk; the answer gives the git command that removes it |
-| `/crew bring <name> [file]` | Lists, or copies, a file git does not track into the member's copy |
-| `/crew set <name> key=value …` | `model=opus`, `effort=high`, `compactat=40`, `limit=5`, `push=on`, `user=on` (load your user settings for it) |
-| `/crew set <name> base=<branch>` | Gives a member another base: the local branch of your repository its new work is cut from and its number is counted against. Set by itself. Its next prompt is billed anew, and the answer names the price ("Fetching", The base of a member) |
-| `/crew fetch` | Fetches every member's base now, also while fetching is off; answers at once (`fetching 3 repositories`) |
-| `/crew fetch off` · `/crew fetch on` | Turns Crew's own fetching off and on (`fetching is off`, `fetching is on`); kept in `.crew\sync.json`. `on` starts a round at once |
-| `/crew sync <name>` | Orders a sync of the member's core now: a run of its own in which the member merges the newest commit of what its work is cut from into its branch and corrects its service document (`payments: sync ordered · from ~$3.68`). Typed, it does not ask ("A sync of a member's core") |
-| `/crew sync <name> later` | Orders the same with the member's next mail; nothing is started (`payments: sync ordered for its next mail`) |
-| `/crew sync <name> done` | Marks the core as checked on your word, after git confirmed that the member's folder holds the commit. Costs no run |
-| `/crew sync <name> off` | Takes an ordered sync back (`payments: sync taken back`) |
-| `/crew pause <name>` · `/crew resume <name>` | Holds a member, lets it go on |
-| `/crew run <name>` | Tries it again now (after a failure; also makes a copy again that is gone) |
-| `/crew stop <name>` | Ends its run and pauses it |
-| `/crew talk <name>` | Opens the member's own window |
-| `/crew compact <name\|manager>` · `/crew clear <name>` | See above; typed, they do not ask |
-| `/crew budget <work> +20` | Gives a work item more messages |
-| `/crew close <work>` | Closes a work item |
-| `/crew limit <name\|manager\|all> <usd\|none\|default>` | The spend limit for a month |
-| `/crew spend [month\|last\|YYYY-MM\|all]` | What each seat and each work item cost |
-| `/crew instruct <all\|manager\|name[,name]> <text>` | Gives the seats named one more instruction of yours ("Your harness: instructions") |
-| `/crew instructions` | Lists the instructions in force |
-| `/crew uninstruct <id>` | Drops one |
-| `/crew hook <all\|manager\|name[,name]> <guard\|help> <before\|after> <tool\|*> <command>` | Gives the seats named one more hook of yours: a command that runs around their tool calls ("Your harness: hooks") |
-| `/crew hooks` | Lists the hooks in force |
-| `/crew unhook <id>` | Drops one |
+| Command | What it does | Said to the manager |
+|---|---|---|
+| `/crew` | Opens the pane (prints the status where no pane can be placed) | Typed by you |
+| `/crew status` | The team and the open work items as text. A seat's line ends with its percentage and `warm` or `cold` (`orders · idle · sonnet·medium · $0.42 · 45% · cold`), and the manager's `status` tool answers the same text, so you can ask the manager which seats are cold | Runs at once |
+| `/crew init <product> [folder]` | Makes an office and starts its terminal | Typed by you |
+| `/crew open [product\|folder]` | Opens an office's terminal; with no name, lists the offices | Typed by you |
+| `/crew hire <path> [name]` | Hires a service: a worktree and a member | Asks first |
+| `/crew hire --custom <name> <job>` | Hires a member with no repo | Asks first |
+| `/crew fire <name>` | Lets a member go. Its copy stays on disk; the answer gives the git command that removes it | Asks first |
+| `/crew bring <name> [file]` | Lists, or copies, a file git does not track into the member's copy | Asks first |
+| `/crew set <name> key=value …` | `model=opus`, `effort=high`, `compactat=40`, `limit=5`, `tools=Read,Glob,Grep` (only these tools; `lean` is the list a member with a repo starts with, `full` is all of them), `mode=acceptEdits` (its permission mode, as in Claude Code). What the member may do is set with the next two. The older words `push=`, `mcp=` and `user=` are still understood, and the answer names the new one | Asks first |
+| `/crew allow <who> <item …>` | Gives a member permissions, skills, MCP servers and plugins: `/crew allow orders pr mcp:github`. `<who>` is a name, several with commas, or `all` ("What a member may do") | Asks first |
+| `/crew deny <who> <item …>` | Takes them away: `/crew deny orders push` | Runs at once |
+| `/crew permissions [name]` | What each member has beyond its start and what it was refused, one line each; with a name everything about that member | Runs at once |
+| `/crew catalog [word]` | Every permission, and how many skills, servers and plugins you have; with a word the permissions and names that hold it (`skill`, `mcp`, `plugin`: all of that kind) | Runs at once |
+| `/crew set <name> base=<branch>` | Gives a member another base: the local branch of your repository its new work is cut from and its number is counted against. Set by itself. Its next prompt is billed anew, and the answer names the price ("Fetching", The base of a member) | Asks first |
+| `/crew fetch` | Fetches every member's base now, also while fetching is off; answers at once (`fetching 3 repositories`) | Asks first |
+| `/crew fetch off` · `/crew fetch on` | Turns Crew's own fetching off and on (`fetching is off`, `fetching is on`); kept in `.crew\sync.json`. `on` starts a round at once | Asks first |
+| `/crew sync <name>` | Orders a sync of the member's core now: a run of its own in which the member merges the newest commit of what its work is cut from into its branch and corrects its service document (`payments: sync ordered · from ~$3.68`). Typed, it does not ask ("A sync of a member's core") | Asks first |
+| `/crew sync <name> later` | Orders the same with the member's next mail; nothing is started (`payments: sync ordered for its next mail`) | Asks first |
+| `/crew sync <name> done` | Marks the core as checked on your word, after git confirmed that the member's folder holds the commit. Costs no run | Asks first |
+| `/crew sync <name> off` | Takes an ordered sync back (`payments: sync taken back`) | Asks first |
+| `/crew pause <name>` · `/crew resume <name>` | Holds a member, lets it go on | `pause <name>` runs at once; `pause all` and `resume` ask first |
+| `/crew run <name>` | Tries it again now (after a failure; also makes a copy again that is gone) | Asks first |
+| `/crew stop <name>` | Ends its run and pauses it | Runs at once |
+| `/crew talk <name>` | Opens the member's own window | Asks first |
+| `/crew compact <name\|manager>` · `/crew clear <name>` | See above; typed, they do not ask | Ask first; `compact manager` is typed by you |
+| `/crew budget <work> +20` | Gives a work item more messages | Asks first |
+| `/crew close <work>` | Closes a work item | Runs at once |
+| `/crew limit <name\|manager\|all> <usd\|none\|default>` | The spend limit for a month | Asks first |
+| `/crew spend [month\|last\|YYYY-MM\|all]` | What each seat and each work item cost | Runs at once |
+| `/crew instruct <all\|manager\|name[,name]> <text>` | Gives the seats named one more instruction of yours ("Your harness: instructions") | Asks first |
+| `/crew instructions` | Lists the instructions in force | Asks first |
+| `/crew uninstruct <id>` | Drops one | Asks first |
+| `/crew hook <all\|manager\|name[,name]> <guard\|help> <before\|after> <tool\|*> <command>` | Gives the seats named one more hook of yours: a command that runs around their tool calls ("Your harness: hooks") | Typed by you |
+| `/crew hooks` | Lists the hooks in force | Typed by you |
+| `/crew unhook <id>` | Drops one | Typed by you |
+| `/crew changes` | The changes to Crew itself, newest first, the delivered version, and what waits ("A change of Crew, live and back") | Runs at once |
+| `/crew back` | Takes the last change to Crew out, at once, also beside members at work | Asks first; the question names the change and who is stopped |
+| `/crew now` | A change that waits goes in now; members at work are stopped and get their mail again | Asks first; the question names what goes in and who is stopped |
 
 ## On Windows
 
-Crew is written to work on Windows, and no Windows machine was there to run it. Everything below is built from the
-platform's rules and tested as text on a machine whose paths have a Windows shape. Its first real run on Windows has
-not happened yet.
+Crew is written to work on Windows, and it was built with no Windows machine at hand. Everything below is built from
+the platform's rules and tested as text on a machine whose paths have a Windows shape.
 
-| Built for Windows, not yet run there | What to do if it does not work |
+**The first real run on Windows** (December 2026, Windows 11, Claude Code 2.1.353) got this far: the mod loaded,
+`/crew init` made the office and wrote the launcher, and the window Crew opened for it stood in the office folder
+and answered `'open-shop.cmd' is not recognized as an internal or external command`. The row "Starting a new
+terminal window" below says why, and what was changed. No other row of the table has a result on record yet.
+
+| Built for Windows, not yet run there (one row says what a run showed) | What to do if it does not work |
 |---|---|
 | The launcher `open-<product>.cmd` and each member's window script `.crew\open\<name>.cmd` | Each is a short text file: open it in an editor. Running its `claude` line by hand in the folder it names does the same |
-| Starting a new terminal window (`cmd.exe /d /c start cmd.exe /k <name>.cmd`) | The script's path is printed (`orders: no terminal could be started. Start it by hand: <script>`, or after 60 s `orders: no window reported back. Start it by hand: <script>`): double click that file. The same path is the last line of the member's open row |
-| Windows Terminal instead of the plain console | Not the default. Set in `crew.json`: `"terminal": ["wt.exe","-d","{dir}","cmd.exe","/k","{name}.cmd"]` |
+| `crew-back.cmd` | By hand it is this: delete the folder `.crew\live` in the office and open the crew with its launcher. It then runs as it was delivered. Type `/crew back` before you close it, once for each change you want out: your changes are still in the store, and the next start would put them on again |
+| Starting a new terminal window (`cmd.exe /d /c start cmd.exe /k .\<name>.cmd`) | **What the first run showed:** Crew named the script by its name alone (`/k open-shop.cmd`). Windows looks for such a name in the current folder, but not where the variable `NoDefaultCurrentDirectoryInExePath` is set, and on that machine it was set. Crew now writes `.\` in front, which names the file in the current folder outright. Measured on that machine in plain cmd: `t.cmd` is refused, `.\t.cmd` runs. Not run yet: the same through `start`. **If a window still cannot start its script:** type `.\<name>.cmd` in that window, or use the path Crew prints (`orders: no terminal could be started. Start it by hand: <script>`, or after 60 s `orders: no window reported back. Start it by hand: <script>`): double click that file. The same path is the last line of the member's open row |
+| Windows Terminal instead of the plain console | Not the default. Set in `crew.json`: `"terminal": ["wt.exe","-d","{dir}","cmd.exe","/k",".\\{name}.cmd"]` (in JSON a `\` is written twice) |
 | `git` found by its bare name | `git was not found: install Git for Windows or put it on PATH` |
 | `claude` found in `.local\bin` under your home folder, or on `PATH` | `claude not found — set claudePath in crew.json` |
 | `/crew bring` copies with `robocopy` | Copy the file by hand into `members\<name>\repo` |
+| A member's push with the login of Git Credential Manager | Push once from your own folder and sign in there. If a member's push still fails with no login found, push its branch yourself: it is in your repository |
+| The two files a member is started with (`.crew\kit\`), and the copies of your skills under `members\<name>\.claude\skills` | When a member lacks a skill or a server you gave it: `/crew permissions <name>` shows whether it has it, and a new start is needed for most |
 | Crew's own fetch: its command, its variables (an empty `GIT_ASKPASS`), paths that git prints as `C:/…` | If a window asks you for something at every round, or `fetch failed` lines keep coming: `/crew fetch off`. The numbers then go by your own `git fetch` ("Fetching") |
 | Long paths | Keep the office near the drive's root (`/crew init shop C:\crew\shop`): every copy is a full checkout under it |
 | The bar's block characters (`█`, `░`) and the colour of `cold` (`#5f87af`) in the pane | Nothing to set: the word `warm` or `cold` and the percentage are always written beside them, so nothing is lost when a terminal draws them badly |
@@ -1587,10 +2121,14 @@ A first session on Windows is best walked in this order, because each step stand
 - A member reads and changes only its own folder `members\<name>` (its copy and its notes). A colleague's folder, a
   colleague's path inside one shared repo and your own real repos are refused for it, with the owner to ask.
 - A member ends only its own processes, by pid or by port. `pkill` and `killall` are refused for it.
-- Members commit locally on their branches `crew/<member>/…`. Pushing (unless you set `push=on` for a member), pull
-  requests, `git stash` (one stack shared with your repo) and starting Claude themselves are refused for them. These
-  are seat belts against mistakes, not walls: a member's process can reach whatever your shell can.
-- A member cannot change the git settings a fetch runs by, whatever its `push` setting says. A member's copy shares
+- Members commit locally on their branches `crew/<member>/…`. Everything on the server (a push, a pull request, a merge,
+  an issue, a pipeline, a release) is refused for a member until you allow that very thing, and so is every skill, MCP
+  server and plugin you did not assign to it ("What a member may do"). A command that changes something on GitHub or
+  Azure DevOps and that Crew does not know counts as `admin`.
+- `git stash` (one stack shared with your repo) is refused for every member that works in a copy, and starting Claude
+  itself for every member, whatever you allow. All of these are seat belts against mistakes, not walls: a member's process can reach whatever your shell
+  can.
+- A member cannot change the git settings a fetch runs by, whatever it may push. A member's copy shares
   its repository's config with your own folder, and Crew fetches there unattended, as you. Refused, with `These git
   settings are the boss's: remotes, and what a fetch runs by.`: a `git config` command that sets, adds, unsets or
   edits a key under `remote.`, `protocol.`, `http.`, `credential.`, `include.`, `includeif.` or `ssh.`, the keys
@@ -1604,12 +2142,26 @@ A first session on Windows is best walked in this order, because each step stand
   them), a credential helper, or an ssh command that is more than a program and its key (an ssh command in your
   own global config is yours and is kept as it is). "What the repository's own settings cannot start through Crew's fetch", under
   Fetching, lists what is closed and what is not.
-- Only you hire, fire, change models, set limits, raise budgets, give instructions and set hooks. The manager's
-  model cannot, and cannot edit the team file or the launcher, nor read or change your `harness.json`, the office's
-  copy of it, or the lines your hooks left.
-- A sync of a member's core is ordered by you alone, with the button or the command: the manager's model has no
-  tool for it. Nothing of a sync starts a run unless you answered `now`, and Crew changes no file, no branch and no
-  commit of your own folder for it ("A sync of a member's core").
+- Nor does a member write any other git setting that your own git reads. A real git showed why: a program that a
+  member's copy had named in `core.fsmonitor` was started by the next `git status` in the owner's own folder, since
+  the copy shares its settings with it. Refused, with `Git's settings are the boss's: his own folder reads them too.
+  For one command: git -c <key>=<value> <command>.`: every `git config` command that writes, into the repository's own
+  file, with `--global` or with `--system`. What the text names is the way to do it: `git -c user.name="A B" commit`. A
+  member at a desk of its own may set any other setting in a repository it makes there. The limit: a program named in a
+  filter of the repository (`filter.<name>.clean`, what Git LFS uses) runs with every `git status`, yours and Crew's;
+  nothing switches filters off, and a member that gets one in by a script gets it run.
+- You can ask the manager to hire, fire, change a model, allow a member something, set a limit, raise a budget or give
+  an instruction: it runs the `/crew` command for you, and each of these first asks you `Run /crew …?` ("Commands in
+  plain words"). Yours alone stay: your hooks (`/crew hook`, `/crew hooks`, `/crew unhook`), `/crew init`, `/crew open`,
+  `/crew compact manager`, and every yes. The manager's model runs a command only in a turn that a prompt of your own
+  started, never in a turn that team mail started. It cannot edit the team file or the launcher, nor read or change your
+  `harness.json`, the office's copy of it, or the lines your hooks left.
+- A `/crew` command that you did not type (a schedule, a background task, another session or another plugin raised
+  it) is not run.
+- A sync of a member's core is ordered by you: with the button, with the command, or with your `Run` when Crew
+  asks `Run /crew sync <name>?` for the manager. Nothing of a sync starts a run unless you answered `now`, typed the
+  command or said `Run` to it, and Crew changes no file, no branch and no commit of your own folder for it ("A sync
+  of a member's core").
 - A guard hook of yours refuses a tool call when its command says no and when its command fails, for every seat you
   named, the manager too ("Your harness: hooks").
 - Mail is typed and budgeted, so it cannot loop: a question gets exactly one reply, a reply can never be answered,
@@ -1632,8 +2184,9 @@ $0.054 to $0.079). A turn in a member's own window shares the cache of its mail 
 55,123 tokens from the cache and wrote 1,609 (its price in dollars was not noted; a mail run of that size cost $0.02).
 
 Why it stays low: no session runs while it has no mail; a service member starts lean (the shell, Read, Edit, Write,
-Glob, Grep and the mod's own two tools; none of your global settings, plugins or MCP servers; no browser
-integration), and only a custom member gets your full setup, because its job usually needs it; every member sends
+Glob, Grep and the mod's own two tools; no browser integration), and a member without a repo has Claude Code's own
+tools beside that; no member loads your global settings, skills, plugins or MCP servers unless you assigned them;
+every member sends
 the same first bytes, so most of a request is read from the cache; the manager is woken once for a batch of reports;
 an idle team runs no session at all. What the office itself starts while the team is idle is git, not a model:
 about four short processes for each member's base every 10 minutes ("Fetching"; `/crew fetch off` ends it), and
@@ -1645,8 +2198,14 @@ run only when you order it with `now`.
 | | |
 |---|---|
 | The office | `C:\Users\you\crew\<product>\` (see the folder drawing above) |
+| Which session holds which seat, and where your crews are (Crew's, not to edit) | `C:\Users\you\.crew\registry\` |
+| Crew's own code with your changes, one store for all your crews (Crew's, not to edit) | `C:\Users\you\.crew\code.git` |
 | A member's notes | `members\<name>\SERVICE.md` (a custom member: `JOB.md`) |
 | The spend log | `.crew\spend\<YYYY-MM>.jsonl` |
+| What each member may do (yours to set with `/crew allow` and `/crew deny`) | `crew.json`: `may`, `skills`, `servers`, `plugins` |
+| What was refused to a member | `.crew\refused\<name>.jsonl` |
+| What a member's next session is started with (the office's, not to edit) | `.crew\kit\<name>.json`, `<name>.run.json`, `<name>.window.json` |
+| The copies of your skills that are assigned to a member (the office's, not to edit) | `members\<name>\.claude\skills\` |
 | Your instructions and hooks (yours to edit) | `harness.json` |
 | The office's checked copy of them (not to edit) | `.crew\harness.json` |
 | The lines your hooks left in a member's runs | `.crew\harness\<name>.jsonl` |
@@ -1665,7 +2224,7 @@ the comment or in `docs/PROTOCOL.md`.
 git clone https://github.com/batucodein/claude-crew.git
 cd claude-crew
 claude --plugin-dir .           # once, then leave the session again
-npm run gates                   # claude plugin validate . && tsc -p . && claude plugin test .   (3733 tests)
+npm run gates                   # claude plugin validate . && tsc -p . && claude plugin test .   (4799 tests)
 python3 -I tests/e2e/run.py     # real sessions on three tiny services (they cost real tokens); rewritten for the current build, not run since
 ```
 

@@ -4,14 +4,16 @@
 import { atLimit, contextBase, contextPercent, limitNote, nextPromptUsd, warmthOf } from './books'
 import { behindRow } from './behind'
 import type { BehindFacts } from './behind'
-import { budgetOf, effective, findMember, launchKey, limitOf } from './config'
+import { budgetOf, devOf, effective, findMember, launchKey, limitOf, rightsKind, rightsOf, teamOf } from './config'
 import { coreBaseRow, coreCase, coreRow } from './coresync'
+import { moreSaid, refusedSaid, rowRights } from './gear'
 import { commandLine, hooksOf, secondsOf, whomText } from './harness'
 import type { Harness } from './harness'
 import { live, openFrom, openTo, statsOf } from './ledger'
+import { PERMISSION_IDS } from './permissions'
 import { age, firstLine, usd } from './text'
 import { MANAGER, ONBOARD } from './types'
-import type { CrewFile, HookRow, HostFile, InstructionRow, OpenItem, Phase, PlanInput, Price, SeatRow, SeatStats, View, WorkRow } from './types'
+import type { CrewFile, HookRow, HostFile, InstructionRow, OpenItem, Phase, PlanInput, Price, RightsRow, SeatRow, SeatStats, View, WorkRow } from './types'
 
 /** How many mail lines a view carries (types/index.d.ts). */
 const MAIL_LINES = 40
@@ -245,6 +247,28 @@ function workRow(input: PlanInput, id: string, title: string, open: boolean): Wo
   }
 }
 
+/** The pane's `permissions` tab (PROTOCOL 19): one row for each member in the order of the team, the one that changes Crew last. Plain copies: the view shares nothing with the books. */
+export function rightsRows(input: PlanInput): RightsRow[] {
+  const { crew, host, runtime } = input
+  const dev = devOf(crew)
+
+  return [...teamOf(crew), ...(dev === undefined ? [] : [dev])].map(member => {
+    const { may, skills, servers, plugins } = rightsOf(crew, member)
+
+    return {
+      name: member.name,
+      kind: rightsKind(member),
+      may: PERMISSION_IDS.filter(id => may[id]),
+      skills,
+      servers,
+      plugins,
+      later: [...(runtime.later?.[member.name] ?? [])],
+      host: runtime.hosts?.[member.name] ?? '',
+      refused: (host.seats[member.name]?.refused ?? []).map(row => ({ ...row })),
+    }
+  })
+}
+
 /**
  * The pane's `harness` tab (G7): one row for each instruction of the office's copy, in its order. A name that is no
  * seat of `crew` is marked `(no such seat)`. No copy, no rows.
@@ -266,21 +290,24 @@ export function hookRows(crew: CrewFile, harness: Harness | undefined): HookRow[
 }
 
 /**
- * The pane's view model: the manager's row first, then one per member in roster order; every work item, open or
+ * The pane's view model: the manager's row first, then one per member in roster order, the member that changes Crew
+ * itself last wherever crew.json has it; every work item, open or
  * closed; the instructions and the hooks of `harness`, the office's copy of the boss's harness (absent = none).
  */
 export function buildView(given: PlanInput, office: string, script = '', harness?: Harness): View {
   const input = given.runtime.halted === OFFICE_ELSEWHERE ? lookingOn(given) : given
   const { crew, host, runtime } = input
+  const dev = devOf(crew)
 
   return {
     product: crew.product,
     office,
     halted: runtime.halted ?? '',
     script,
-    rows: [MANAGER, ...crew.members.map(member => member.name)].map(seat => seatRow(input, seat, office)),
+    rows: [MANAGER, ...[...teamOf(crew), ...(dev === undefined ? [] : [dev])].map(member => member.name)].map(seat => seatRow(input, seat, office)),
     works: crew.works.map(work => workRow(input, work.id, work.title, work.closedAt === null)),
     mail: host.mail.slice(-MAIL_LINES),
+    rights: rightsRows(input),
     instructions: instructionRows(crew, harness),
     hooks: hookRows(crew, harness),
   }
@@ -329,6 +356,8 @@ export type WindowInput = {
   heads?: Record<string, { branch: string; commit: string }>
   /** How far each seat is behind, as the session read it from what the office stored and from the seats' own files (step 7); a seat that is not named shows nothing of it. */
   behind?: Record<string, BehindFacts>
+  /** What each open window has from its next start only: the session's own as it knows it, a colleague's as its beat says. */
+  later?: Record<string, string[]>
 }
 
 /**
@@ -377,7 +406,7 @@ export function windowView(input: WindowInput, office: string): View {
 
   for (const seat of input.open) windows[seat] = 'open'
 
-  const view = buildView({ now, crew, host, runtime: { running, elsewhere: [], managerBusy: false, turnOrigin: 'boss', submitting: [], retryAt: {}, windows, opening: {}, compactAsked: {}, ...(input.heads === undefined ? {} : { heads: input.heads }), ...(input.behind === undefined ? {} : { behind: input.behind }), ...(input.closed ? { halted: OFFICE_CLOSED } : {}) } }, office, '', input.harness)
+  const view = buildView({ now, crew, host, runtime: { running, elsewhere: [], managerBusy: false, turnOrigin: 'boss', submitting: [], retryAt: {}, windows, opening: {}, compactAsked: {}, ...(input.heads === undefined ? {} : { heads: input.heads }), ...(input.behind === undefined ? {} : { behind: input.behind }), ...(input.later === undefined ? {} : { later: input.later }), ...(input.closed ? { halted: OFFICE_CLOSED } : {}) } }, office, '', input.harness)
 
   if (own === undefined) return view
 
@@ -397,7 +426,9 @@ function parts(list: string[]): string {
 
 /**
  * The manager's `status` tool and `/crew status`: one line per seat and per open work, compact. A seat's line ends
- * with how full its conversation is and with `warm` or `cold` (G6), so the manager's model can answer for both.
+ * with how full its conversation is and with `warm` or `cold` (G6), so the manager's model can answer for both, and
+ * behind that, where there is something, with what it may do beyond the start of its kind and what it was refused. The
+ * last line is the change to Crew that waits, while one does.
  */
 export function statusText(view: View): string {
   const seats = view.rows.map(row =>
@@ -412,6 +443,7 @@ export function statusText(view: View): string {
       row.monthUsd > 0 ? usd(row.monthUsd) : '',
       row.contextPercent === null ? '' : `${row.contextPercent}%`,
       row.warmth,
+      ...view.rights.filter(one => one.name === row.name).flatMap(one => [moreSaid(rowRights(one), one.kind).more, refusedSaid(one.refused)]),
     ]),
   )
   const works = view.works
@@ -427,7 +459,7 @@ export function statusText(view: View): string {
       ]),
     )
 
-  return [...(view.halted === '' ? [] : [`stopped: ${firstLine(view.halted, 100)}`]), ...seats, ...works].join('\n')
+  return [...(view.halted === '' ? [] : [`stopped: ${firstLine(view.halted, 100)}`]), ...seats, ...works, ...(view.change === undefined ? [] : [view.change.text])].join('\n')
 }
 
 /** `/crew status` in a member's own window: what its pane shows, as text. A closed office is its first line, as in the pane. */

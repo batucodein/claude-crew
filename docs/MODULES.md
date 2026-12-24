@@ -25,6 +25,8 @@ Two helpers of `text.ts` that the books rest on: `usd(amount)` (`$0.42`, how eve
 `localMonth(ts, offsetMin)` (`YYYY-MM` of a moment in a zone `offsetMin` minutes east of UTC: the calendar month spend
 is counted in; the zone itself is read in `src/io/sys.ts`). `localDay(ts, offsetMin)` is `YYYY-MM-DD` on the same
 calendar, and `''` for a time that is none (0 too): the day in the block a new conversation reads (PROTOCOL 7).
+`hash16(text)` is 16 hex digits that tell texts apart (two FNV-1a runs; not for secrets): the digest of a list of
+instructions (`harnessDigest`) and the name of a row's file in the registry are made with it.
 Two readings of `paths.ts` that hold on Windows alone (PROTOCOL 1): `expandHome(p, home)` under a Windows home reads
 `/c/x` and `/mnt/c/x` as `C:\x`, and `resolve(cwd, p)` reads a `p` that starts with one slash as the root of the
 drive `cwd` stands on.
@@ -32,8 +34,8 @@ drive `cwd` stands on.
 ### `src/core/types.ts` — the shared shapes
 
 Plain JSON data and function types; nothing in it imports the engine. The shapes the pane draws (`Kind`, `Phase`,
-`SeatRow`, `WorkRow`, `MailLine`, `InstructionRow`, `HookRow`, `View`, `PaneUi`) live in `types/index.d.ts` and are
-passed on from here.
+`SeatRow`, `WorkRow`, `MailLine`, `InstructionRow`, `HookRow`, `RightsRow`, `RefusedRow`, `GearRow`, `View`, `KeptName`, `PaneUi`)
+live in `types/index.d.ts` and are passed on from here.
 Constants: `MANAGER`, `BOSS`, `OFFICE`, `ONBOARD` (the pseudo work id of the onboarding order), `PLUGIN`. Fields a
 builder would not guess:
 
@@ -60,6 +62,17 @@ builder would not guess:
   (untracked files copied into the copy), `tree?` (the linked worktree of his the hire was typed in) and `worktree`
   (the copy, `<office>/members/<name>/repo`). `worktree` and `root` are worked out from the office at every load and
   never stored.
+- `Member.dev?: true` — the member Crew adds itself, to change Crew's own code (PROTOCOL 17). Found by this mark
+  (`devOf`), never by its name.
+- `MemberSettings.may`, `.skills`, `.servers`, `.plugins` (PROTOCOL 19) — what the member may do as far as that differs
+  from the start of its kind, and the names assigned to it (`['*']` = every one). Nobody reads them but
+  `src/core/config.ts`: everything else asks `rightsOf`. They took the place of `push`, `mcp` and `userSettings`.
+- `SeatStats.refused?: RefusedRow[]` (PROTOCOL 19) — what was refused to a member, newest first, one row for each
+  `need`, at most 8. `.refusedTold?: Record<string, number>` — by need, the count the manager was last told of under a
+  report of the member's; absent = none. `.refusedAt?: number` — the time of the newest line of the seat's file that is
+  in the books: a row goes long before its line leaves the file. `Runtime.hosts?` = seat → the server its repository lies on (`GitHub`, `Azure DevOps`; not named:
+  another one, none, or not looked at yet). `Runtime.later?` = seat → what a member with an open session has from its
+  next start only, as it is typed. Both in memory only.
 - `MemberSettings.limit` (US dollars a month, `null` = none) and `.compactAt` (a whole percentage 10 to 95, `null` =
   the team's growth rule alone). `CrewFile.manager.limit?` / `.compactAt?` (absent = none), `CrewFile.terminal?` (how a
   terminal is started for a window; absent = the platform's own way).
@@ -85,9 +98,11 @@ builder would not guess:
   takes both away; a clear keeps both.
 - `SeatStats.harnessSeen?: { sessionId, digest }` (PROTOCOL 15) — what the seat's conversation has read of the
   boss's instructions: the conversation's id and the digest of the list it was last given (`harnessDigest`;
-  `HARNESS_UNKNOWN` once that conversation was compacted). Set where the prompt that carried the list was read: a
-  run that ended well, a prompt of the manager that entered, a turn in the member's own window. Absent: that
-  conversation holds no instructions. `SeatStats.harnessBefore?: { sessionId, digest }[]` — the manager's seat only:
+  `HARNESS_UNKNOWN` once that conversation was compacted); for a member with a second half behind a `#`, the hash of
+  what it was told it may do (PROTOCOL 19). Set where the prompt that carried them was read: a
+  run that ended well, a prompt of the manager that entered, a turn in the member's own window. A run that failed after
+  its model had answered leaves `harnessForgotten` of what headed its mail, each half it carried as `?`. Absent: that
+  conversation holds neither. `SeatStats.harnessBefore?: { sessionId, digest }[]` — the manager's seat only:
   the conversations it held before the one `harnessSeen` names, oldest first, at most `MAX_BEFORE` (20); a member's
   seat has none.
 - `SeatStats.arrival?: { sessionId: string; left?: SeatRecord }` (PROTOCOL 7 What a new conversation is given) — a
@@ -114,14 +129,22 @@ builder would not guess:
   tokens the run's own conversation wrote to the provider's cache, by how long the entry lives (five minutes, one
   hour); a subagent's writes are not in it; both 0 when the result does not say (a compaction, a run that ended
   without a result).
-- `WindowBeat` = `{ sessionId, at, open }`, `WindowLine` (one turn the boss had in a member's window), `Platform` =
+- `WindowBeat` = `{ sessionId, at, open, later?, from? }` (`later`: what works from that window's next start only, as it is typed;
+  absent where there is nothing, and from an older Crew; `from`: the conversation a window that was moved went on from), `WindowLine` (one turn the boss had in a member's window), `Platform` =
   `windows | mac | linux | wsl`. `WindowLine.harness?: string` — the turn's prompt gave the conversation the boss's
-  instructions: the digest of the list it read, `''` when it was told that he took them back; absent (which is not
-  `''`) when the prompt carried nothing of them. `WindowLine.arrival?: true` — the turn's prompt was the first of a
+  instructions, or what the member may do: the digest `harnessDelivery` gave with it, `''` when it was told that
+  everything was taken back; absent (which is not `''`) when the prompt carried nothing of them. `WindowLine.arrival?: true` — the turn's prompt was the first of a
   new conversation, and the window gave it what a new one is given (the service document and what the conversation
   before left, as far as there was either; also when there was neither). The office then gives that conversation
   neither again. Absent on every other line; never `false`.
-- `Sys.storeKeys()` — every key the store holds (asked only by `/crew open` with no name).
+- `Sys.storeGet(key)`, `.storeSet(key, value)`, `.storeEnsure(key, value)`, `.storeKeys(prefix?)` — the registry
+  (PROTOCOL 2; `src/io/registry.ts`). The names are from when the rows lay in the engine's store. `storeGet` answers
+  undefined for no row and rejects for one that cannot be read. `storeEnsure` writes the row unless the registry's own
+  file holds exactly this value, and answers whether it wrote: `storeGet` cannot tell that, since it answers with an
+  older Crew's row too. `storeKeys`: every key, or those that start with `prefix` (asked only by `/crew open` with no
+  name).
+- `Sys.remove(path)` — takes away one file or one empty folder; false when nothing was removed, never a rejection.
+  `Sys.rename(from, to)` — one regular file in one step, over one that is there; rejects when it cannot.
 - `Sys.exec(argv, opts?: ExecOpts): Promise<ExecEnd>` — the machine interface's call that runs a command to its end,
   by its words as they are (no shell). `ExecOpts` = `{ cwd?: string; timeoutMs?: number; stdin?: string; env?:
   Record<string, string> }`: `stdin` is a text the command reads on its standard input, which is then closed
@@ -135,6 +158,9 @@ builder would not guess:
   none (`readSettings`). Before hooks
   the call took `{ cwd?, timeoutMs? }` and answered `{ code, stdout, stderr }`; every older caller reads it as it
   did.
+- `Sys.claude: { folder: string; file: string } | undefined` — where Claude Code keeps what is the boss's own: the
+  folder with their skills, and the file with their MCP servers. `CLAUDE_CONFIG_DIR` moves both; undefined when neither
+  that nor the home folder is known.
 - `Sys.sshEnv(): Promise<{ command?: string; program?: string }>` — what this process's environment says about the
   ssh program git starts: `GIT_SSH_COMMAND` as `command`, `GIT_SSH` as `program`; one that is unset or empty is left
   out. Read at each call, with no process.
@@ -159,8 +185,8 @@ export const DEFAULT_POLICY: Policy
 // runTimeoutMs 2_700_000
 export const LEAN_TOOLS = 'Bash,PowerShell,Read,Edit,Write,Glob,Grep'
 export const FULL_DISALLOWED = 'SendMessage,ListAgents,CronCreate,CronDelete,CronList,ScheduleWakeup,RemoteTrigger,PushNotification'
-export const SERVICE_DEFAULTS: MemberSettings // sonnet, medium, auto, LEAN_TOOLS, userSettings false, mcp false, autocompact '200k', push false, limit null, compactAt null
-export const CUSTOM_DEFAULTS: MemberSettings  // the same with tools null, userSettings true, mcp true
+export const SERVICE_DEFAULTS: MemberSettings // sonnet, medium, auto, LEAN_TOOLS, may {}, no skills, servers or plugins, autocompact '200k', limit null, compactAt null
+export const CUSTOM_DEFAULTS: MemberSettings  // the same with tools null
 export const RESERVED_NAMES: readonly string[] // manager boss office all crew me onboard constructor + con prn aux nul com1-9 lpt1-9
 export const EFFORTS: readonly Effort[]
 
@@ -173,13 +199,36 @@ export function memberDir(office: string, name: string): string
 export function worktreeOf(office: string, name: string): string
 /** The folder of the boss's that a member answers for: `source` joined with `owns` for a member that works in a copy, else its root. What the overlap rule compares. */
 export function claimOf(member: Member): string
-/** Any JSON → a complete CrewFile (a missing or wrongly typed field takes its default); undefined when it is not an object with `v: 1` and a product. A product name that is no valid name is read as its nearest safe form (`safeName`). For a member with `source`, and for a custom member whose desk is its own folder, `worktree` and `root` are worked out from `office` (read with no office, such a member stays only when the file names a root). A member is dropped when it lacks name or sessionId, when its name is no seat name or is taken by an earlier member, when its `owns` names a path outside the repo, or when its root breaks a rule a hand edit could break (PROTOCOL 1 Roots). `base` is read as none when it holds anything a shell reads as more than a name; `bring` keeps only `relPath`s; `manager.limit` is kept when above 0, `manager.compactAt` when it is 10 to 95, `terminal` when it is a list of non-empty words. A work item with an unusable or repeated id is dropped. A tag that is missing, malformed or held by an earlier member is made again; `nextWork` is raised above every `W-<n>`; `dayExtra` is kept when it is 1 or more. `prices` is carried when at least one entry of it is whole (four numbers, none below 0; the key trimmed): an entry that lacks a figure is left out, never filled in, since a rate read as 0 would price a prompt at nothing. */
+/** Any JSON → a complete CrewFile (a missing or wrongly typed field takes its default); undefined when it is not an object with `v: 1` and a product. A product name that is no valid name is read as its nearest safe form (`safeName`). For a member with `source`, and for a custom member whose desk is its own folder, `worktree` and `root` are worked out from `office` (read with no office, such a member stays only when the file names a root). A member is dropped when it lacks name or sessionId, when its name is no seat name or is taken by an earlier member, when its `owns` names a path outside the repo, or when its root breaks a rule a hand edit could break (PROTOCOL 1 Roots). `base` is read as none when it holds anything a shell reads as more than a name; `bring` keeps only `relPath`s; `manager.limit` is kept when above 0, `manager.compactAt` when it is 10 to 95, `terminal` when it is a list of non-empty words. A work item with an unusable or repeated id is dropped. The three switches of an older file (`push`, `mcp`, `userSettings`) are read as what they gave (PROTOCOL 19, The data), as long as the entry does not hold the newer keys; the defaults' own are read only where they are a choice of the boss's. A tag that is missing, malformed or held by an earlier member is made again; `nextWork` is raised above every `W-<n>`; `dayExtra` is kept when it is 1 or more. `prices` is carried when at least one entry of it is whole (four numbers, none below 0; the key trimmed): an entry that lacks a figure is left out, never filled in, since a rate read as 0 would price a prompt at nothing. */
 export function normalizeCrew(raw: unknown, office?: string): CrewFile | undefined
 /** A member's own overrides over the defaults of its kind; `null` is a value of its own. `limit` and `compactAt` follow the same rule. */
 export function effective(crew: CrewFile, member: Member): MemberSettings
+/** What a member may do and what is assigned to it (PROTOCOL 19), every permission with a yes or a no: the start of its kind, the kind's default, its own. `edit`, `run`, `web` and `agents` begin with the tool list where the boss set one by hand; over a list of the member's own, what was given to everybody does not come back, and what was taken from everybody stays off. What everybody but this file reads. */
+export function rightsOf(crew: CrewFile, member: Member): Rights
+/** What a member's own tool list holds and the member may not all the same, since it was taken from everybody: for the line behind `/crew set <name> tools=…`. */
+export function listedOff(crew: CrewFile, member: Member): PermissionId[]
+/** `service` or `custom`: whose start and defaults a member has. The member that changes Crew counts as `service`. */
+export function rightsKind(member: Pick<Member, 'kind' | 'dev'>): 'service' | 'custom'
+/** What a command changed for one member. `items`: what it has now and had not, or the other way round; empty when nothing changed. `still`: what had come along and stays (`deny`). `stuck`: names it has with something wider (`deny`). `cold`: its next prompt reads nothing of what is cached (`launchKey` differs). */
+export type RightsStep = { name: string; items: Item[]; still: PermissionId[]; stuck: Stuck[]; cold: boolean }
+/** `/crew allow` and `/crew deny`, and the pane's press, on the crew. The names in `grants` are found already (`src/core/gear.ts`). `all`: the defaults of both kinds and every member; `allow` leaves the member that changes Crew as it was, `deny` takes from it too. A name that is no member, and `manager`, are an error, and nothing is changed. Only what differs from the member's kind is written. */
+export function changeRights(crew: CrewFile, verb: 'allow' | 'deny', grants: readonly Grant[]): { crew: CrewFile; steps: RightsStep[] } | { error: string }
+/** What the members of a crew.json from before the catalog had and have no longer (custom ones by default; one with a repository the plugins, and with the tool `Skill` the skills, that came with the boss's settings), as the words for `/crew allow`; for the one line at the first start. `raw` is the file as it parses. Undefined for a file that knows the catalog. */
+export function lostRights(raw: unknown): { name: string; words: string[] }[] | undefined
 /** What a seat may spend in one calendar month, in US dollars; null when it has no limit (and for a name that is no seat). A member's is its effective setting; the manager's is `crew.manager.limit`. */
 export function limitOf(crew: CrewFile, seat: string): number | null
 export function findMember(crew: CrewFile, name: string): Member | undefined
+export const DEV_NAME = 'crew-dev', DEV_JOB = 'Crew itself'
+/** The member that changes Crew itself, by its mark; undefined in a crew that has none yet. `normalizeCrew` gives the mark back to a custom member with that name (`crew-dev`, `crew-dev-<n>`) and that job, and keeps it on the first one only. */
+export function devOf(crew: CrewFile): Member | undefined
+/** The product's team: every member but that one. It is what `all` means, and whom the members know of. `effective` passes the defaults of the crew by for it as well. */
+export function teamOf(crew: CrewFile): Member[]
+/** Adds it at the end of the roster: a custom member at its desk, with settings of its own; the first of `crew-dev`, `crew-dev-2` … that nobody has or had. */
+export function addDev(crew: CrewFile, input: { office: string; sessionId: string; now: number }): { crew: CrewFile; member: Member } | { error: string }
+/** `Crew: `: how the title of a wish begins, which tells it from any other work item. */
+export const WISH_TITLE: string
+/** `<product>-<when the crew was made>/<work>`: the name of a wish in the store, which all offices of the computer share. Two crews may bear one product name, and one that is made anew counts its work from W-1 again. */
+export function wishName(crew: Pick<CrewFile, 'product' | 'createdAt'>, work: string): string
 /** `manager` or a member. */
 export function isSeat(crew: CrewFile, name: string): boolean
 /** Whether `name` has the shape of a seat name (PROTOCOL 1 Names). It says nothing of who is on a team: `manager` and `all` have it too. */
@@ -196,14 +245,14 @@ export function tagFor(name: string, crew: CrewFile): string
 export function tagOf(crew: CrewFile, seat: string): string
 /** PROTOCOL 1 Roots. `protect` = folders a root may not equal, contain or lie inside besides the office (the plugin folder, `<home>/.claude`). `home` = the home folder: a root may not be it or contain it. A service hired into a copy (`source` given, with `owns`, `base` and `tree`): `root` is the folder the boss typed; it and `source` both pass the rules, the member is refused when what it answers for holds, or lies inside, what another member answers for (`<root> overlaps what <other> owns (<its path>).`), and the member's own root becomes `worktreeOf(office, name)` joined with `owns`. `tree` is kept when it is not `source`. A service without `source` is refused when its root overlaps another member's. A custom member's desk is `memberDir(office, name)`, or a folder below `<office>/desks`. Refuses an empty session id and one already held by the manager or a member. The caller has already resolved `root` to its real path and checked it exists. */
 export function addMember(crew: CrewFile, input: { name?: string; kind: 'service' | 'custom'; root: string; office: string; protect: string[]; home?: string; job?: string; sessionId: string; now: number; source?: string; owns?: string; base?: string; tree?: string }): { crew: CrewFile; member: Member } | { error: string }
-/** The crew as crew.json holds it in the office `office` (what `saveCrew` writes): a member that works in a copy without `root` and `worktree`, a custom member at its own desk without `root`. They follow from the office the file lies in. */
+/** The crew as crew.json holds it in the office `office` (what `saveCrew` writes): a member that works in a copy without `root` and `worktree`, a custom member at its own desk without `root`. They follow from the office the file lies in. Both defaults also say `push`, `mcp` and `userSettings` `false`, for an older Crew that reads the file. */
 export function storedCrew(crew: CrewFile, office: string): Record<string, unknown>
 /** Notes a file the boss had copied into a member's copy, so that it is copied again when the copy is made anew. Once per file. Refuses an unknown member, one that has no copy, and a name that is no `relPath`. */
 export function addBring(crew: CrewFile, name: string, file: string): CrewFile | { error: string }
 /** Removes the member and records its name and tag in `retired`. */
 export function removeMember(crew: CrewFile, name: string): CrewFile | { error: string }
-export type MemberPatch = { [K in keyof MemberSettings]?: MemberSettings[K] | 'default' } & { paused?: boolean }
-/** Sets overrides; `'default'` removes one. Refuses an effort outside EFFORTS, an unknown member, and a value that could not be one argv word. */
+export type MemberPatch = { [K in keyof MemberSettings]?: MemberSettings[K] | 'default' } & { paused?: boolean; drop?: readonly PermissionId[] }
+/** Sets overrides; `'default'` removes one. `may` is joined with what the member has, id by id; `drop` names permissions that go back to the start of its kind; a new tool list takes the member's own yes or no for the four permissions of tools away, but for a yes to a tool the list holds. Refuses an effort outside EFFORTS, an unknown member, and a value that could not be one argv word. */
 export function setMember(crew: CrewFile, name: string, patch: MemberPatch): CrewFile | { error: string }
 /** `/crew set <name> base=<branch>`: the member's base is `base` from here on. `No member named <name>.` for an unknown name, `<name> has no copy` for a member without `source` or `worktree`, `"<base>" cannot be a base` for a name `baseOf` does not give back as it is, or `''`. Whether the name is a branch of the repository is the caller's to ask git. */
 export function setBase(crew: CrewFile, name: string, base: string): CrewFile | { error: string }
@@ -211,7 +260,7 @@ export function setBase(crew: CrewFile, name: string, base: string): CrewFile | 
 export function setLimit(crew: CrewFile, who: string, word: string): { crew: CrewFile; kept: string[] } | { error: string }
 /** `/crew set <name|manager> compactat=<n|default>`: a member's own value (`default` removes it), or `crew.manager.compactAt` (`default` and `none`: the engine's own autocompact decides). Not a whole percentage from 10 to 95: `compactAt is a whole percentage from 10 to 95, or default.` */
 export function setCompactAt(crew: CrewFile, who: string, word: string): CrewFile | { error: string }
-/** `model=opus effort=high`, `model opus`, `mode=acceptEdits`, `tools=default`, `mcp=on`, `push=off`, `user=on` (userSettings), `autocompact=150k`, `limit=5` (`none`, `default`), `compactat=40` (also `compact-at`, `40%`, `none`, `default`), `paused=true` → a patch. `compact` and `autocompact` mean the engine's flag. */
+/** `model=opus effort=high`, `model opus`, `mode=acceptEdits`, `tools=default`, `autocompact=150k`, `limit=5` (`none`, `default`), `compactat=40` (also `compact-at`, `40%`, `none`, `default`), `paused=true` → a patch. `compact` and `autocompact` mean the engine's flag. The switches from before the catalog are still read: `push=on` gives `may.push`, `push=off` shuts all nine permissions of the remote side, `mcp=` is `servers`, `user=` is `may.settings`. */
 export function parseSet(words: string[]): { patch: MemberPatch } | { error: string }
 export function openWork(crew: CrewFile, title: string, now: number): { crew: CrewFile; work: Work } // id `W-<nextWork>`
 export function closeWork(crew: CrewFile, id: string, now: number): CrewFile | { error: string }
@@ -222,31 +271,298 @@ export function isOpenWork(crew: CrewFile, id: string): boolean
 export function budgetOf(crew: CrewFile, scope: string): number
 /** Adds to a work's extraBudget; for a `day:` scope to `dayExtra`, which holds for every day. Refuses an unknown or closed work item and an amount that is not a whole number above 0. */
 export function raiseBudget(crew: CrewFile, work: string, extra: number): CrewFile | { error: string }
-/** PROTOCOL 8. `claude` is the resolved executable as argv prefix. No free text in argv. */
-export function launchArgv(input: { claude: string[]; crew: CrewFile; member: Member; pluginRoot: string; office: string; fresh: boolean }): { argv: string[]; env: Record<string, string> }
-/** The command of a member's own window: the flags of `launchArgv` (called with `fresh: false`) less the headless ones (`-p`, `--input-format`, `--output-format`, `--verbose`, `--permission-prompts`, each with its value) and less `--resume <id>`: the script adds the conversation itself. Built from `launchArgv`, so the two lists cannot drift apart (a test holds them together). `settings`: a settings file, added as `--settings <path>` at the end. `env`: the no-push variables unless push is on, and the `core.longpaths` pair for an office on Windows; no `CREW_SEAT`, `CREW_OFFICE` or `CREW_RUN`. */
-export function windowArgv(input: { claude: string[]; crew: CrewFile; member: Member; pluginRoot: string; office: string; settings?: string }): { argv: string[]; env: Record<string, string> }
-/** The settings that decide the start every request of a seat has in common (PROTOCOL 12 The stamp), as one plain text: the model, the effort, the tool list, `mcp` or nothing, `user` or nothing, joined by `|` (`sonnet|medium|Bash,PowerShell,Read,Edit,Write,Glob,Grep||`); a setting that is `null` is written as nothing, as `launchArgv` leaves its flag out. Two runs with the same key send the same system prompt and tools to the same model. Call it with `effective(crew, member)`. Not run: that these five are all the cached start depends on (an update of Claude Code between two runs changes it too). */
+/** The tools a member is started with (PROTOCOL 19): `only` its list, less those of what it may not do, plus those of what it may, plus `Skill` where a skill or a plugin is assigned; `without` for a member with the engine's whole set. The same rights give the same bytes. */
+export function toolsOf(settings: MemberSettings): { only: string[] } | { without: string[] }
+/** What the office laid ready for one start (`src/io/kit.ts`), as the flags name it. `file` = `CREW_KIT`; `settings` = `--settings`; `servers` = the boss's own file for `--mcp-config`, absent when none of those is assigned; `strict` = `--strict-mcp-config`; `dir` = the folder the skills were copied below, for a member that is not given its own folder anyway. */
+export type Kit = { file: string; settings: string; servers?: string; strict: boolean; dir?: string; copied?: boolean }
+/** PROTOCOL 8. `claude` is the resolved executable as argv prefix. No free text in argv. Every start has a `kit`; without one (a call that only asks for the flags) no MCP server is started. */
+export function launchArgv(input: { claude: string[]; crew: CrewFile; member: Member; pluginRoot: string; office: string; fresh: boolean; change?: string; kit?: Kit }): { argv: string[]; env: Record<string, string> }
+/** The command of a member's own window: the flags of `launchArgv` (called with `fresh: false`) less the headless ones (`-p`, `--input-format`, `--output-format`, `--verbose`, `--permission-prompts`, each with its value) and less `--resume <id>`: the script adds the conversation itself. Built from `launchArgv`, so the two lists cannot drift apart (a test holds them together). Its settings file is the kit's own for a window, which the fullscreen layout stands in too: the engine reads one such file. `env`: `CREW_KIT` and `remoteEnv(…, true)`; no `CREW_SEAT`, `CREW_OFFICE` or `CREW_RUN`. */
+export function windowArgv(input: { claude: string[]; crew: CrewFile; member: Member; pluginRoot: string; office: string; kit?: Kit }): { argv: string[]; env: Record<string, string> }
+/** What git, `gh` and `az` read from the environment of a member's session, by what it may do (PROTOCOL 19, the table of the environment). `window`: the boss sits there, so in one that may push git may ask for a password. */
+export function remoteEnv(rights: Pick<Rights, 'may'>, office: string, window: boolean): Record<string, string>
+/** Counted up whenever the rules every member is started with or the texts of its tools change; part of `launchKey`. A test holds it to those texts. */
+export const START_STAMP = 2
+/** What decides the start every request of a seat has in common (PROTOCOL 12 The launch key), as one plain text of seven parts joined by `|`: the model, the effort, the tools (`toolsOf`; for the engine's whole set those left out beyond the usual, each behind a `-`), the servers, `user` or nothing, the plugins, `s<START_STAMP>` (`sonnet|medium|Bash,PowerShell,Read,Edit,Write,Glob,Grep||||s2`); a setting that is `null` is written as nothing, as `launchArgv` leaves its flag out. A skill more or less is not in it: only the first one changes the tool list (`Skill`). Two runs with the same key send the same system prompt and tools to the same model. Call it with `effective(crew, member)`. Not run: that these are all the cached start depends on (an update of Claude Code between two runs changes it too). */
 export function launchKey(settings: MemberSettings): string
+/** The folder a member is given beside the one it starts in: `kit.dir`, else its folder in the office where it works in a copy. A run names it with `--add-dir`, and so does a window where skills were copied below it (`kit.copied`), since the flag alone loads them; any other window has it in its settings file (`kitSettings`, `folder`). */
+export function extraDir(office: string, member: Member, kit: Pick<Kit, 'dir'> | undefined): string | undefined
 /** Rows of `claude agents --json`; undefined when the text is not a JSON array (warning lines before the array are skipped). Only rows with a string `sessionId` are kept. */
 export function parseAgents(stdout: string): { sessionId: string; kind: string; pid?: number; name?: string; status?: string }[] | undefined
 ```
 
 `launchArgv` order: `[...claude, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
 fresh ? '--session-id' : '--resume', sessionId, '-n', '<product>-<name>', ('--model', m)?, ('--effort', e)?,
-('--add-dir', memberDir(office, name))? (a member that works in a copy: its service document lies one folder above
-its start folder), '--permission-mode', mode, '--permission-prompts', 'none', '--plugin-dir', pluginRoot, '--no-chrome'
-(no browser integration: a window started without it did not share the runs' prompt cache), ('--tools', list)? |
-('--disallowedTools', FULL_DISALLOWED)?, ('--setting-sources', 'project,local')?, ('--strict-mcp-config')?,
-('--autocompact', n)?]`. env: `CREW_SEAT`, `CREW_OFFICE`, `CREW_RUN` = the member's session id (the mark everything
-the run starts inherits, `src/io/procs.ts`), `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '1000'`, and when
-`push` is off the five no-push forms: `GIT_TERMINAL_PROMPT: '0'`, `GH_TOKEN: 'crew-no-push'`, `GIT_CONFIG_COUNT: '5'`,
-`GIT_CONFIG_KEY_0..4: 'url.crew-no-push://blocked/.pushInsteadOf'`, `GIT_CONFIG_VALUE_0..4: 'https://', 'http://',
-'ssh://', 'git://', 'git@'` (git reads each pair as config and rewrites the push URL of that remote form to a scheme no
-transport handles: `git push` exits 128, fetch is untouched). A seat belt, not a wall (PROTOCOL 8). For an office on
-Windows (`office` stands under a drive letter or on a share), push on or off, one pair more is counted in:
-`GIT_CONFIG_KEY_<n>: 'core.longpaths'`, `GIT_CONFIG_VALUE_<n>: 'true'` (`n` is 5 and `GIT_CONFIG_COUNT` is `'6'` with
-the no-push pairs, 0 and `'1'` without). `windowArgv` carries the same pairs.
+('--add-dir', kit.dir ?? memberDir(office, name))? (a member that works in a copy: its service document lies one
+folder above its start folder; and any member whose kit names a folder), '--permission-mode', mode,
+'--permission-prompts', 'none', '--plugin-dir', pluginRoot, '--no-chrome' (no browser integration: a window started
+without it did not share the runs' prompt cache), ('--tools', list) | ('--disallowedTools', list),
+('--setting-sources', 'project,local')?, ('--mcp-config', kit.servers)?, ('--strict-mcp-config')?, ('--settings',
+kit.settings)?, ('--autocompact', n)?]`. The two lists are `toolsOf(settings)`. env: `CREW_SEAT`, `CREW_OFFICE`,
+`CREW_RUN` = the member's session id (the mark everything
+the run starts inherits, `src/io/procs.ts`), `CREW_CHANGE` = `change` when it is given (the wish the run works on),
+`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '1000'`, `CREW_KIT` = `kit.file`, and what `remoteEnv` gives:
+- `GIT_TERMINAL_PROMPT: '0'` and `GCM_INTERACTIVE: 'never'`, but not in a window that may push;
+- `GH_TOKEN` and `AZURE_DEVOPS_EXT_PAT`, both `'crew-no-push'`, while no permission of the remote side is on;
+- pairs of `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, counted in `GIT_CONFIG_COUNT` (absent when there is none):
+  for a member that may not push `'url.crew-no-push://blocked/.pushInsteadOf'` with `'https://'`, `'http://'`,
+  `'ssh://'`, `'git://'`, `'git@'` (git reads each pair as config and rewrites the push URL of that remote form to a
+  scheme no transport handles: `git push` exits 128, fetch is untouched); for one with `push` and not `push-any`
+  `'push.default'` with `'nothing'`; for an office on Windows (`office` stands under a drive letter or on a share)
+  `'core.longpaths'` with `'true'`.
+
+A seat belt, not a wall (PROTOCOL 8). `windowArgv` gives the same with `window` true.
+
+### `src/core/permissions.ts` (PROTOCOL 19) — the catalog, what a member has, and the words for both
+
+Which command needs which permission is `src/core/remote.ts`; what refuses a call is `src/core/guard.ts`.
+
+```ts
+export type PermissionId = 'edit' | 'run' | 'push' | 'push-any' | 'read-remote' | 'pr' | 'merge' | 'issues' | 'pipelines' | 'publish' | 'admin' | 'web' | 'agents' | 'settings'
+/** `label`: what stands behind "may". `not`: what stands behind "You may not" where a member is refused it (the label with `or` for `and`, unless the entry names its own). `start`: what a member with and one without a repository has. `needs`: what it is of no use without. `holds`: what it holds in itself. `tools`: the engine's tools offered only with it, those a member is given first. */
+export type Permission = { id: PermissionId; label: string; not: string; start: { service: boolean; custom: boolean }; needs: readonly PermissionId[]; holds: readonly PermissionId[]; tools: readonly string[] }
+/** Every permission, in the order it is listed in. An id is written into crew.json: add one, never rename or remove one. */
+export const CATALOG: readonly Permission[]
+export const PERMISSION_IDS: readonly PermissionId[], REMOTE_IDS: readonly PermissionId[], TOOL_IDS: readonly PermissionId[]   // all; the nine of the remote side; those that are a choice of tools
+export function permissionOf(id: PermissionId): Permission
+export function isPermission(word: string): word is PermissionId
+/** What a refusal was for; `claude` = Claude Code's own check. */
+export type Need = PermissionId | `skill:${string}` | `mcp:${string}` | `plugin:${string}` | 'claude'
+export function needLabel(need: string): string                  // a permission by its label, `skill x`, `MCP server x`, `Claude Code's own check`
+export const EVERY = '*'
+/** What a member may do, every permission with a yes or a no, and the names assigned to it (`*` = every one). */
+export type Rights = { may: Record<PermissionId, boolean>; skills: string[]; servers: string[]; plugins: string[] }
+export function startMay(kind: 'service' | 'custom'): Record<PermissionId, boolean>
+export function startRights(kind: 'service' | 'custom'): Rights
+/** One of the nine is on, so the member's programs can reach the boss's login. */
+export function reachesRemote(rights: Pick<Rights, 'may'>): boolean
+/** A plugin's own name, of `<name>@<marketplace>`; a server's name as it stands in its tools' names; the plugin a server or a skill comes with. */
+export function pluginName(id: string): string
+export function serverKey(name: string): string
+export function pluginOfServer(name: string): string | undefined
+export function pluginOfSkill(name: string): string | undefined
+/** Assigned by its own name, with its plugin, or with every one. A server is told by its `serverKey`, a skill also with a `/` in front. */
+export function mayUseSkill(rights: Pick<Rights, 'skills' | 'plugins'>, name: string): boolean
+export function mayUseServer(rights: Pick<Rights, 'servers' | 'plugins'>, name: string): boolean
+/** The assigned server a tool `mcp__…` belongs to, told by the front of its name (a server's name may hold `__` itself). `''`: every server is assigned. Undefined: no server's tool, or its server is not assigned. */
+export function serverOfTool(rights: Pick<Rights, 'servers' | 'plugins'>, tool: string): string | undefined
+export function serverInTool(tool: string): string | undefined   // as far as the name alone tells it
+export function toolInTool(tool: string): string                 // `create_issue` of `mcp__github__create_issue`
+export type ItemKind = 'may' | 'skill' | 'mcp' | 'plugin'
+export type Item = { kind: 'may'; id: PermissionId } | { kind: 'skill' | 'mcp' | 'plugin'; name: string }
+/** One item as typed (`pr`, `prs`, `skill:x`, `mcp:x`); undefined when it is none. A name is taken as it stands, on one line. */
+export function itemOf(word: string): Item | undefined
+export function itemWord(item: Item): string                     // as it is typed
+export function itemLabel(item: Item): string                    // as it reads behind "may"
+/** `everything`: that word, `all` or `*` was among them. */
+export type ItemsRead = { items: Item[]; everything: boolean }
+/** Each item once, in the order typed; a comma cuts a word. `error`: `no permission or item "x" · /crew catalog`. */
+export function readItems(words: readonly string[]): ItemsRead | { error: string }
+/** `orders pr / payments skill:x mcp:y / docs,catalog web`: one grant for each part. `usage` when a part names nobody or nothing. */
+export type Grant = ItemsRead & { who: string[] }
+export function readGrants(words: readonly string[], usage: string): { grants: Grant[] } | { error: string }
+export function givenWith(id: PermissionId): PermissionId[]      // itself, what it holds, what it needs
+export function takenWith(id: PermissionId): PermissionId[]      // itself, what holds it, what is of no use without it
+export function listOf(kind: 'skill' | 'mcp' | 'plugin'): 'skills' | 'servers' | 'plugins'
+/** `added`: what was not there before, in the catalog's order, then the names. */
+export function allowed(rights: Rights, items: readonly Item[]): { rights: Rights; added: Item[] }
+/** A name that could not be taken: it is had with something wider (`mcp:*`, a plugin). It is out of its own list all the same. */
+export type Stuck = { item: Item; through: Item }
+/** `still`: what had been given along with something that went, and stays. */
+export function denied(rights: Rights, items: readonly Item[]): { rights: Rights; removed: Item[]; still: PermissionId[]; stuck: Stuck[] }
+export function everyItem(): Item[]                              // `allow … everything`
+export function beyondStart(rights: Rights, kind: 'service' | 'custom'): Item[]   // `deny … everything`
+export function rightsLine(rights: Rights): string               // `edit · run · push · skill x · mcp github · plugin y`; `nothing`
+export function differs(rights: Rights, kind: 'service' | 'custom'): { more: Item[]; less: Item[] }
+/** What a permission that is off does not stop, because a program can do it too: `run` for `edit` and `web`. */
+export function openThrough(rights: Pick<Rights, 'may'>, id: PermissionId): PermissionId | undefined
+export type RemoteHost = 'GitHub' | 'Azure DevOps'
+/** Which of the two servers the address of a git remote names. */
+export function hostOf(address: string): RemoteHost | undefined
+export const HOST_COMMANDS: Readonly<Record<RemoteHost, string>> // `gh pr, gh issue, gh run` · `az repos, az boards, az pipelines`
+/** The first line of `rightsText`, and what a member reads in its place once everything was taken back. */
+export const RIGHTS_HEAD: string, RIGHTS_BACK: string
+/** What a member reads of its rights at the head of a prompt; '' when it was given nothing. `own`: what its branches begin with; `desk`: it works at a desk of its own, where no form of a command passes by itself, so the line about the form is left out; `later`: what works from its next start only. The same rights give the same bytes. */
+export type RightsTold = { own: string; host?: RemoteHost; desk?: boolean; later?: readonly Item[] }
+export function rightsText(rights: Rights, told: RightsTold): string
+```
+
+Called by `src/core/config.ts`, the guard, the kit, the commands, the pane and both roles.
+
+### `src/core/remote.ts` (PROTOCOL 19 Which command needs what) — what a command does to the server, as permissions
+
+```ts
+/** What one command asks of the remote side. `needs`: every permission it needs, the one it is about first. `what`: the command as it is told and kept: program, group, verb, a bare number, nothing else that was typed. `push`: it is a `git push` or a relative of it; `wish`: what a member asks for that has neither permission to push (`push` where the words name no other branch and no force). */
+export type Asked = { needs: PermissionId[]; what: string; push?: { wish: 'push' | 'push-any' } }
+/** How the words are to be read. `own`: what the names of the member's branches start with. `sure`: a shell runs them for sure (false: a script for Python, `find -exec`). `more`: more words come at run time (`… | xargs gh pr`). `cut`: the command goes on behind a `$(…)` and is asked again as a whole. `mine`: whether a folder named with `git -C` is the member's own; absent: none is. */
+export type How = { own: string; sure: boolean; more?: boolean; cut?: boolean; mine?: (folder: string) => boolean }
+/** The needs of one command, its words from the program on, redirections left out. Undefined: nothing of the catalog. The package tools are read only where `sure`. */
+export function needsOf(words: readonly string[], how: How): Asked | undefined
+/** The same for a tool of GitHub's or Azure DevOps' own MCP server, by its own name (without the server's) and what its arguments say (`action`, else `method`, by a table for the tools that do several things; `event`, `status`, `vote`, `autoComplete`). Empty: it reads. */
+export function toolNeeds(tool: string, input: Record<string, unknown>): PermissionId[]
+/** The text is a command as this module words it (`Asked.what`), so the office may repeat it to another model. */
+export function isWorded(what: string): boolean
+export function commandName(word: string): string                // `git` of `C:\Program Files\Git\bin\git.exe`
+export function remoteName(word: string | undefined): boolean    // a remote as a plain name: no address, no path
+/** `alone` takes no value; the others do: any text, a file it reads, the name of a branch, a number, a program for `jq`. */
+export type FlagKind = 'alone' | 'text' | 'file' | 'name' | 'number' | 'jq'
+export type FlagTable = ReadonlyMap<string, { name: string; kind: FlagKind }>   // by `--name` and by `-n`
+/** `title:t= body-file:F@ draft:d base:B# jq:q%`: the long name, its letter behind a `:`, and the kind (`=` text, `@` file, `#` name, `+` number, `%` jq, nothing: alone). */
+export function flagTable(text: string): FlagTable
+export type FlagsRead = { flags: { name: string; kind: FlagKind; value: string }[]; plain: string[]; odd: boolean }
+/** The flags of a command as `gh` and git read them (`--title x`, `--title=x`, `-t x`, `-tx`, `-df`). `odd`: one is not in the table. */
+export function readFlags(args: readonly string[], known: FlagTable): FlagsRead
+export const GIT_VALUED: ReadonlySet<string>, GH_VALUED: ReadonlySet<string>    // the switches in front of the verb that take the next word
+export const PUSH_WIDE: ReadonlySet<string>                      // the flags of `git push` that change what is sent and start nothing
+export const REMOTE_PROGRAMS: ReadonlySet<string>                // git, gh, az: read wherever in a command they stand
+```
+
+It reads `git push` and its like, `gh`, `az` and the package tools by tables, word by word; what changes something on the
+server and is not known needs `admin`, and so does a verb a variable holds. `needsOf` is called by `src/core/guard.ts`
+for every command of a member's, and by `src/core/shapes.ts`; `toolNeeds` by the guard alone; `isWorded` by
+`src/core/gear.ts`. The tables are in PROTOCOL 19; a command that is missing there is a line in this file.
+`tests/truth.test.ts` holds it against what `gh` and `az` themselves asked a server for, line by line
+(`tests/helpers/truth-rows.ts`): a change that needs less than the truth fails there.
+
+### `src/core/shapes.ts` (PROTOCOL 19 The guard, at two places) — the shell lines that pass without the engine's own check
+
+```ts
+/** Where a line is typed. `own`: what the names of the member's branches start with. `top`: the place `path` stands for from the folder `base`, when it is the top of the member's own repository, else undefined. `inside`: it lies in that repository. */
+export type Place = { cwd: string; own: string; top: (base: string, path: string) => string | undefined; inside: (base: string, path: string) => boolean }
+/** Every command of the line has a known shape, and at least one does something on the remote side. `sh` for the tool Bash, `ps` for PowerShell. */
+export function knownLine(line: string, shell: 'sh' | 'ps', place: Place): boolean
+```
+
+A positive list: `cd` to the top of the repository, the local git commands, `git push`, and the commands of `gh` and `az`
+with the flags of two tables. False says only "not known here", and the engine then judges the line. Whether the member
+may do it is not asked here. Called by `granted` of `src/core/guard.ts`, for a line in which the guard found nothing. A
+flag is added to a table only when it names no file, no other repository and no program.
+
+`commandsOf` reads the words here, and not the readers of `src/core/lines.ts` and `src/core/windows.ts`: those may never
+miss a command that would run, this one may never say it knows a line that it did not read exactly as the shell does. So
+it gives no answer for any word that a shell cuts, changes or expands. In a POSIX shell that is any line with a carriage
+return; in PowerShell what is glued behind a closing quote (`'x'--approve`), a switch with one dash and a dot in it
+(`-q.number`, `PS_BARE`), an empty word, a quote right behind a dot, a backtick right behind a word at the end of a line,
+and a list but of plain names and numbers (`title,body,state` passes); in both any white space but a blank, a tab and a
+line end, and a `2>&1` in front of a command. A word with a blank in it that ends in a backslash gets none in PowerShell
+either.
+
+### `src/core/kit.ts` (PROTOCOL 19 The kit of a start) — what a start is laid ready with, as data
+
+```ts
+/** The file `CREW_KIT` names. `also`: the second name of an assigned skill, and the one it is assigned by. `loads`: the full ids of the plugins this start brings, whole or for one skill or server. `hosts`: of the assigned servers those that are GitHub's or Azure DevOps' own, by `serverKey`. `host`: the server the member's repository lies on, where it is one of the two. */
+export type KitFile = { v: 1; may: PermissionId[]; skills: string[]; servers: string[]; plugins: string[]; also: Record<string, string>; loads: string[]; hosts: Record<string, RemoteHost>; host?: RemoteHost }
+/** Nothing is assigned: what holds for a file that is not there or cannot be read. */
+export const SHUT: Readonly<KitFile>
+export function kitFile(rights: Rights, hosts: Readonly<Record<string, RemoteHost>>, more?: { host?: RemoteHost | undefined; also?: Readonly<Record<string, string>>; loads?: readonly string[] }): KitFile
+/** The file as it was read. Anything but an object with `v: 1` is `SHUT`; of such an object whatever has another shape is left out. */
+export function readKit(text: string | undefined): KitFile
+/** What was given since that start and works from the next one only: a tool, the settings, a push address, the first login, a name. What the guard alone kept back is not in it. */
+export function laterItems(rights: Rights, kit: KitFile): Item[]
+/** The same for an open window whose beat says it too (`WindowBeat.later`): `items`, and of `said` what is not among them and the member still has. */
+export function withSaid(items: readonly Item[], said: readonly string[], rights: Rights): Item[]
+/** What of the rights holds in a session that was started with this kit: `may` as it is now; a name when it is assigned now and was at the start; a skill's second name with it. */
+export function heldTo(rights: Rights, kit: KitFile): Rights
+/** The settings file of a start, for `--settings`. */
+export type KitSettings = { env: Record<string, string>; enabledPlugins?: Record<string, boolean>; allowedMcpServers?: { serverName: string }[]; deniedMcpServers?: { serverName: string }[]; disableClaudeAiConnectors?: boolean; permissions?: { additionalDirectories: string[] }; tui?: 'fullscreen' }
+/** `plugins`: the ids to load. `known`: every server the office knows of. `connectors`: a connector, or every server, is assigned. */
+export function kitSettings(input: { env: Record<string, string>; rights: Rights; plugins: readonly string[]; known: readonly string[]; connectors: boolean; folder?: string; fullscreen?: boolean }): KitSettings
+/** Something that is assigned and that a session is started without; `why` is one of the three texts, or why a skill was not copied (`src/io/kit.ts`). */
+export type Left = { item: Item; why: string }
+export const LEFT_GONE = 'not found any more', LEFT_UNREAD = 'could not be looked up', LEFT_THERE = 'its repository has a skill of that name'
+export function leftLine(seat: string, left: Left): string       // `orders starts without skill x: not found any more`
+/** What of a member's names a start brings. `rights`: without what is left out. `copies`: the boss's own skills to copy, by folder. `plugins`: the ids to load. `yours`: one of the boss's own servers is assigned (`--mcp-config`). `strict`: `--strict-mcp-config`. `connectors`: as in `kitSettings`. */
+export type Assigned = { rights: Rights; copies: { name: string; path: string }[]; also: Record<string, string>; plugins: string[]; yours: boolean; strict: boolean; connectors: boolean; hosts: Record<string, RemoteHost>; left: Left[] }
+/** The names held against what there is. One that is gone or could not be looked up is left out, but for a connector, and for a skill that may be built in while the session's list is unread. Another member's repository is no place of this one's. */
+export function assigned(rights: Rights, gear: Gear, seat: string): Assigned
+/** Which of the two a claude.ai connector is, by its name; and which a server's definition names, by its address or its program. Nothing of the definition is kept. */
+export function connectorHost(name: string): RemoteHost | undefined
+export function hostOfServer(definition: unknown): RemoteHost | undefined
+```
+
+The assigned servers are named in `allowedMcpServers` where the engine takes each of the names there (letters, digits,
+`_` and `-`) and no plugin is assigned; else the known ones that are not assigned are named in `deniedMcpServers` (none
+for `*`). The office writes both files (`src/io/kit.ts`); the member's session reads the first (`src/member/kit.ts`,
+`src/member/member.ts`).
+
+### `src/core/gear.ts` (PROTOCOL 19) — what the boss has to assign, and the answers about it
+
+```ts
+export type { GearRow } from '../../types'
+export type GearFrom = GearRow['from']                           // 'yours' | 'plugin' | 'built-in' | 'connector' | 'repository'
+/** One skill, server or plugin. `name` as it is assigned; `of`: the plugin's id, or the member whose repository holds it; `also`: a skill's second name; `path`: the folder of a skill of the boss's or of a repository; `host`: a server that is GitHub's or Azure DevOps' own; `off`: a plugin that is switched off: it can be assigned by its name, and `*` does not mean it. */
+export type GearItem = { kind: GearRow['kind']; name: string; from: GearFrom; of?: string; also?: string; path?: string; host?: RemoteHost; off?: true }
+/** The three places that may give no answer: `claude plugin list`, the boss's own file with the servers, the manager's session. */
+export type GearSource = 'plugin' | 'yours' | 'session'
+/** `at`: when it was read. `missing`: what could not be read, one line each. `unread`: the places that gave no answer. */
+export type Gear = { at: number; items: GearItem[]; missing: string[]; unread?: GearSource[] }
+export const NO_GEAR: Readonly<Gear>
+export type Named = Exclude<Item, { kind: 'may' }>
+/** `unknown`: nothing of that name is there, so a new look at what the boss has may find it. */
+export type Found = { item: Item } | { error: string; unknown: boolean }
+/** What was typed behind `allow`, for one member (undefined: for `all`, for whom nothing of a repository is found): the name itself, a server's name as it stands in its tools, a skill's second name, a short name that fits one thing only. `error`: the nearest name, or both places of a name that is also in the member's repository. */
+export function findItem(gear: Gear, item: Item, member?: string): Found
+/** The same behind `deny`: first among what is held and what was refused, since a thing can be taken that is no longer installed. */
+export function findHeld(held: readonly Rights[], refused: readonly RefusedRow[], gear: Gear, item: Item, member?: string): Found
+/** The grants with every name found, one grant for each member. `refused`: by seat. A `who` that is no member is handed on alone, for `changeRights` to refuse. */
+export function findGrants(input: { gear: Gear; crew: CrewFile; verb: 'allow' | 'deny'; grants: readonly Grant[]; refused?: Readonly<Record<string, readonly RefusedRow[] | undefined>> }): { grants: Grant[] } | { error: string; unknown: boolean }
+/** The names among these that only the member's own repository holds. */
+export function fromTheirs(gear: Gear, items: readonly Item[], member: string): string[]
+export function hiredRights(crew: CrewFile, kind: 'service' | 'custom'): Rights   // of a member the moment it is hired
+/** What a yes to the question before `allow` is about: the grants with every name found, and what they come to. */
+export type AllowAsked = { grants: Grant[]; gains: string }
+/** What each member gains, whoever is hired later too, and every place a thing of such a name lies at, as one text to compare. */
+export function gainsOf(gear: Gear, steps: readonly RightsStep[], hired: readonly Item[]): string
+export const ASK_AGAIN: string   // nothing was given: what it would give changed while the question stood · run it again
+export const ALLOW_USAGE: string, DENY_USAGE: string
+// what a change is answered with
+/** What the office knows beside the step: what was typed, `anew` = the next prompt is billed anew (with the price where one is known), the rights after it, what works from the next start only and which session is open, the servers that are one of the two's own, the names of the member's repository alone. */
+export type StepFacts = { asked: readonly Item[]; everything?: boolean; anew?: { price?: string }; rights: Rights; later: readonly Item[]; open?: 'window' | 'run'; hosts?: readonly string[]; theirs?: readonly string[] }
+export function stepLine(verb: 'allow' | 'deny', step: RightsStep, facts: StepFacts): string   // one member, one line
+export function changeText(verb: 'allow' | 'deny', steps: readonly { step: RightsStep; facts: StepFacts; named: boolean }[], hired: readonly Item[], kept?: readonly Item[]): string   // the whole answer; `named`: by its own name, not by `all`; `kept`: what whoever is hired later has all the same, after a `deny`
+export function askLines(steps: readonly { step: RightsStep; facts: StepFacts }[], hired: readonly Item[]): string[]   // the lines under the question
+export function rightsBetween(was: Rights, now: Rights): { gained: Item[]; lost: Item[] }
+/** The three older switches of `/crew set` as the commands they are called now. */
+export function switchedTo(name: string, patch: Pick<MemberPatch, 'may' | 'servers'>): { verb: 'allow' | 'deny'; items: Item[]; line: string }[]
+// what was refused
+export function rowsLeft(rows: readonly RefusedRow[], grant: Pick<Grant, 'items' | 'everything'>): RefusedRow[]   // the rows a `deny` does not answer
+export function refusedWord(row: Pick<RefusedRow, 'need' | 'what' | 'n'>, bare?: boolean): string   // `merge (gh pr merge 12) 2×`; `bare`: without the command
+/** The same for the manager's model: a name only where the boss has a thing of that name (`known`), else `a skill 1×`; a command only where `isWorded`, or one of the catalog's own tools. */
+export function refusedPlain(row: Pick<RefusedRow, 'need' | 'what' | 'n'>, known: (item: Named) => boolean): string
+/** The row with nothing in it that a member's model wrote: for the lists the manager's model asks for (`status`, `permissions`). */
+export function plainRow<Row extends Pick<RefusedRow, 'need' | 'what' | 'n'>>(row: Row, known: (item: Named) => boolean): Row
+export function refusedSaid(rows: readonly RefusedRow[]): string // `refused merge 2×, web 1×`; '' for none
+// the lists
+export function rowRights(row: Pick<RightsRow, 'may' | 'skills' | 'servers' | 'plugins'>): Rights
+export function moreSaid(rights: Rights, kind: 'service' | 'custom'): { more: string; less: string }   // `may push, pr` · `may not run`
+export function teamText(rows: readonly RightsRow[], hired: Readonly<Record<'service' | 'custom', Rights>>): string   // `/crew permissions`
+export function memberText(row: RightsRow, more: { mode: string; now: number }): string                              // `/crew permissions <name>`
+export function catalogText(gear: Gear): string                                                                    // `/crew catalog`
+export function catalogNames(gear: Gear, word: string, members: readonly { name: string; rights: Rights }[]): string   // `/crew catalog <word>`, at most 200 names
+/** A name on the boss's screen: one line, at most 80 characters, none that draws nothing; and an item as it can be typed, in quotes where it holds a space. */
+export function plainName(name: string): string
+export function typedItem(item: Item): string
+```
+
+Called by the office; `refusedPlain` by `src/core/frames.ts`, `moreSaid`, `refusedSaid` and `rowRights` by
+`src/core/view.ts`. A name of a repository's is a stranger's text: it goes through `plainName` before it is shown.
+
+### `src/core/refused.ts` (PROTOCOL 19 Refusals) — what was refused to a member, as lines and rows
+
+```ts
+export type RefusedLine = { at: number; need: string; what: string }      // one line of the seat's file
+export const MAX_REFUSED_LINES = 50, MAX_REFUSED_ROWS = 8, REFUSED_MS = 14 * 24 * 60 * 60_000
+/** A line as it may be written or taken from a file; undefined for anything else. Its texts are cut and made one line. */
+export function refusedLineOf(value: unknown): RefusedLine | undefined
+export function refusedLines(text: string | undefined): RefusedLine[]   // a line that is none is left out
+export function withRefused(text: string | undefined, line: RefusedLine): string   // the file with one line more, its newest 50
+/** The member has what this was refused for; never for `claude`. */
+export function hasNeed(rights: Rights, need: string): boolean
+/** The rows of the books with these new lines taken in: one for each need, newest first, at most 8; without what the member has now and what is older than 14 days. `lines`: only those that are not in the books yet. */
+export function foldRefused(rows: readonly RefusedRow[], lines: readonly RefusedLine[], rights: Rights, now: number): RefusedRow[]
+```
+
+The member's session writes the lines (`src/io/refused.ts`), the office folds them into `SeatStats.refused`.
 
 ### `src/core/stream.ts`
 
@@ -280,13 +596,52 @@ export type RunState = {
   outcome?: RunOutcome
 }
 export function newRunState(): RunState
-/** The state after one more event. The `result` event of the run's own turn sets `outcome`; a `result` whose `origin.kind` is `task-notification` (the engine closing the notification of a background task an earlier run left behind, before this run's turn has begun) only adds what it spent to `carried`. The outcome's cost is the sum of the per-model `costUSD` of `model_usage_since_last_result` (what this wake spent); when that field is missing, `total_cost_usd` (the whole conversation) for a run that succeeded and $0 for one that failed. Its tokens are the per-model counts when there are any (the `usage` field is all zero for a /compact wake and leaves out subagents), else `usage`. `sessionUsd` is the result's `total_cost_usd`, `model` the init's, `contextWindow` that model's window as the result's usage names it (0 when it names none). */
+/** The state after one more event. The `result` event of the run's own turn sets `outcome`; a `result` whose `origin.kind` is `task-notification` (the engine closing the notification of a background task an earlier run left behind, before this run's turn has begun) only adds what it spent to `carried`. The outcome's cost is the sum of the per-model `costUSD` of `model_usage_since_last_result` (what this wake spent); when that field is missing, `total_cost_usd` (the whole conversation) for a run that succeeded and $0 for one that failed. Its tokens are the per-model counts when there are any (the `usage` field is all zero for a /compact wake and leaves out subagents), else `usage`. `sessionUsd` is the result's `total_cost_usd`, `model` the init's, `contextWindow` that model's window as the result's usage names it (0 when it names none). A result with the subtype `success` is a run that ended well also with `is_error`, when every one of its errors ends in `[auto_mode_unchecked]`: some calls were refused because the engine's own check does not run in that session, and the member did the rest. */
 // The outcome's `cacheWrite` is read from the result's `usage.cache_creation` (`ephemeral_5m_input_tokens`, `ephemeral_1h_input_tokens`): the main conversation's requests alone. Recorded: a member's run on a subscription names one-hour tokens and no five-minute ones, and a compaction names neither. Not run: a result of an account whose own conversation gets five-minute entries.
 export function reduceRun(state: RunState, event: StreamEvent, pluginName: string): RunState
 /** The `result` event's outcome when there was one. Else a failed outcome: `cannot start` (that reason, or exit code -1 without a reason) with the stderr tail after it (`cannot start: <why>`); else our own reason (`timeout`, `stopped`); else the stderr tail (last 400 chars); else `no result` / `no result, exit <code>`. A run that saw init without the mod is failed with error `no mod`, whatever else happened. */
 export function finishRun(state: RunState, end: { code: number | null; stderr: string; reason?: 'timeout' | 'stopped' | 'cannot start' }): RunOutcome
 /** PROTOCOL 6 Failures: `hold` for `no mod`, `cannot start` and `cannot start: …`; `fresh` for "No conversation found"; `resume` for a session id that is "already in use"; else `retry`. (`stopped` is the boss's own halt: the caller does not ask.) */
 export function failureMove(outcome: RunOutcome): FailureMove
+```
+
+### `src/core/lines.ts` (PROTOCOL 9 Text in a command) — a line as a POSIX shell cuts it
+
+```ts
+/** A word of a command. `redirect`, `out`: it follows a redirection, one that writes. `heredoc`: the body of one, or (`here`) a here-string of PowerShell's of more than one word. `runs`: the commands a shell runs inside it. `maybe`: texts in it that only some shell runs. `torn`, `glob`, `rest`: what could not be read for sure. `sets`: PowerShell, it fills a variable or an entry of `@{…}`; its plain value begins there in `text`, else a command follows. `parts`: PowerShell, the parts of a list. */
+export type Word = { text: string; alt?: string; quoted: boolean; redirect: boolean; out: boolean; heredoc?: boolean; here?: boolean; runs?: string[]; maybe?: string[]; torn?: boolean; rest?: string; glob?: boolean; sets?: number; parts?: string[] }
+/** What stands between two commands. `glued`: a closing bracket behind which the word goes on. */
+export type Item = Word | { op: string; glued?: boolean }
+export type Cut = { items: Item[]; end?: number }
+export const MAX_NEST = 8
+/** `sure`: a shell runs the text, it is none of another language. */
+export function cutSh(src: string, sure: boolean): Item[]
+export function markAt(src: string, i: number): { mark: string; live: boolean; end: number }
+export function endsBehind(src: string, i: number, mark: string, tabs: boolean, inside: boolean): boolean
+export function leftOpen(src: string, i: number): string | undefined
+```
+
+### `src/core/windows.ts` (PROTOCOL 9 Text in a command) — a line as PowerShell and cmd cut it
+
+```ts
+export function cutPs(src: string, sure: boolean): Item[]
+/** The text behind `cmd /c`. */
+export function cutCmd(src: string): Item[]
+```
+
+The rules of PowerShell at the top of the file were watched in version 7.7.1; those of `cmd` are the documented ones.
+
+### `src/core/held.ts` (PROTOCOL 9 Text in a command) — what a line puts into its own variables
+
+```ts
+/** What one variable is filled with: each time a word or a list of words. `once`: at one place alone, and with nothing that is not known. */
+export type Held = { values: string[][]; once: boolean }
+/** `cut`: reads what stands in a `$(…)` between quotes. */
+export function heldIn(items: readonly Item[], ps: boolean, cut: (text: string) => readonly Item[]): ReadonlyMap<string, Held>
+/** The line with each program that a bracket looks up at the start of a command in the bracket's place (`& (Get-Command git) push`); what stood in it goes in front, as a command of its own. */
+export function lookedUp(items: Item[], ps: boolean, cut: (text: string) => readonly Item[]): Item[]
+/** The command with those values in the place of the variables: one reading where each is known for sure, else the words as they stand and one for each value. Undefined: more than 20,000 characters for the whole text. */
+export function fillings(words: Word[], at: number, held: ReadonlyMap<string, Held>, ps: boolean, spent: { chars: number }, rest: (words: Word[]) => boolean): Word[][] | undefined
 ```
 
 ### `src/core/guard.ts` (PROTOCOL 9)
@@ -299,6 +654,8 @@ export type GuardCtx = {
   office: string
   /** The user's home folder (`Sys.home`). Without it home is read off the office, cwd, plugin folder and roots when they have a home's shape; a `~` path is ignored when that fails too. */
   home?: string
+  /** Where Claude Code keeps what is the boss's own, in every spelling (`claudePlaces`): closed to a member as `<home>/.claude` is, which stays closed without it. */
+  claude?: readonly string[]
   pluginRoot: string
   /** A member's own root (a custom member's desk lies inside the office and is still its own). For a service that works in a copy it is the member's folder in the office, `<office>/members/<name>`. */
   ownRoot?: string
@@ -314,9 +671,19 @@ export type GuardCtx = {
   mailTurn: boolean
   /** Session names of crew seats (`<product>-<name>`), for the native SendMessage rule. */
   sessionNames: string[]
-  /** Member only: the boss lets this member push and open pull requests (its `push` setting), so the push rule is not applied. */
-  push?: boolean
-  /** Manager only: what else in the office only the boss may change, as full paths: the launchers, and `CLAUDE.md`, `CLAUDE.local.md`, `.claude` and `.mcp.json` where a session started in the office would load them. */
+  /** Member only: what it may do and what is assigned to it (PROTOCOL 19), as it holds in this session (`heldTo`). Absent: nothing beyond the start of a member with a repository. */
+  rights?: Rights
+  /** Member only: what the names of its own branches start with (`crew/orders/`). Absent: `crew/<seat>/`. */
+  own?: string
+  /** Member only: the kind whose start it has (`granted` leaves what it had from the start to the engine). Absent: `service`. */
+  start?: 'service' | 'custom'
+  /** Member only: the assigned servers that are GitHub's or Azure DevOps' own, by the name in their tools: only there are tools told apart. */
+  hosts?: Readonly<Record<string, RemoteHost>>
+  /** The folder Crew is delivered from, where that is another one than `pluginRoot`: closed as that one is (a member neither reads nor writes there; the manager's model reads). */
+  delivered?: string
+  /** Only for the member that changes Crew: its clone. The three check commands (`claude plugin validate [--strict] .`, `claude plugin test .`) pass there, alone or after one `cd`. */
+  clone?: string
+  /** Manager only: what else in the office only the boss may change, as full paths: the launchers and the rescue script, and `CLAUDE.md`, `CLAUDE.local.md`, `.claude` and `.mcp.json` where a session started in the office would load them. */
   sealed?: string[]
 }
 /** The form paths are compared in (PROTOCOL 9 Path comparison): home expansions, `/c/x` and `/mnt/c/x` → `c:/x`, `key`, lower-cased. */
@@ -327,36 +694,100 @@ export function toolPaths(tool: string, input: Record<string, unknown>, cwd: str
 export function guardPath(ctx: GuardCtx, path: string, mode: { write: boolean; search: boolean }): string | undefined
 /** Tokens of a shell command that look like paths, quotes resolved, `--x=/a/b` split at `=`, home forms expanded when `home` is given. Best effort; never throws. */
 export function commandPaths(command: string, home?: string): string[]
-/** Deny reason for a Bash or PowerShell command: the path rules on every word that can be a path, and for a member the push rule (without `push`), the kill rule, the stash rule (in a copy) and the rule against starting Claude. The command is read as a POSIX shell and as PowerShell would cut it. */
+/** Deny reason for a Bash or PowerShell command: the path rules on every word that can be a path, and for a member what it may not do (PROTOCOL 19), the kill rule, the stash rule (in a copy) and the rule against starting Claude. The command is read as a POSIX shell and as PowerShell would cut it. */
 export function guardCommand(ctx: GuardCtx, command: string): string | undefined
 /** Whether a tool call may have changed files: what the line of a turn in a member's own window calls `changed`. `Edit`, `Write` and `NotebookEdit` do; a shell command does unless every command of the line is one the guard lists as reading, with no writing flag (`find -delete`), no output sent to a file (other than `/dev/null` or another stream) and no `$(…)` that is not all readers. A command that cannot be read counts as a change. Never throws. */
 export function changesFiles(tool: string, input: Record<string, unknown>): boolean
 /** One entry point for the `tool.call` hook. `real` maps a path (as `toolPaths` gives it) to its link-resolved form when the caller resolved it: both forms are then judged. Member: every tool, a `command` argument by the command rules and every path argument by the path rule. Manager: the members' zones (their folders in the office open for reading with readRepos outside a mail turn; repos outside the office open whole with readRepos), the boss's own repos (`sources`) never, the office's own files, `sealed` and desk settings in any turn, and in a mail turn only the crew tools (`mcp__crew__*`) and Read/Glob/Grep/Edit/Write pass, reading inside the office and writing under `work/` and to `ARCHITECTURE.md`. `SendMessage` whose `to` is a crew session name → deny, for either role. */
 export function guardTool(ctx: GuardCtx, tool: string, input: Record<string, unknown>, real?: Record<string, string>): string | undefined
+/** Why a call is refused: the text its model reads; `need`: what of the catalog would have opened it, where anything would; `what`: the call as it is told (`gh pr create`: program, group, verb, a bare number, nothing else that was typed). */
+export type Refusal = { deny: string; need?: Need; what?: string }
+/** `guardTool` with what the refusal was for. The member's session asks this one, at `tool.call` and at `tool.check`. */
+export function judgeTool(ctx: GuardCtx, tool: string, input: Record<string, unknown>, real?: Record<string, string>): Refusal | undefined
+/** The boss gave this member exactly this (PROTOCOL 19 The guard, at two places): where the engine would ask, the call is let through. True for an assigned skill, a tool of an assigned server, `WebSearch` and `WebFetch` for a kind that does not start with them, and a line `knownLine` knows, for a member with a permission of the remote side that has no desk of its own. False for the manager, without `rights`, for Crew's own tools, for whatever is more than what was given, and for what `judgeTool` refuses. */
+export function granted(ctx: GuardCtx, tool: string, input: Record<string, unknown>): boolean
+/** What Claude Code keeps in its folder and reads from there: `.claude.json`, `.credentials.json`, the two settings files, `CLAUDE.md`, `skills`, `plugins`, `agents`, `commands`, `hooks`, `rules`, `output-styles`. */
+export const CLAUDE_KEEPS: readonly string[]
+/** The places of Claude Code's own that no member may touch, and none can be hired in: each as it is; of a folder that holds the office too, only what `CLAUDE_KEEPS` names in it. */
+export function claudeClosed(places: readonly string[], office: string): string[]
 ```
 
 Deny texts (the model acts on them, keep them exact):
 - a colleague's zone (its repo or desk, its folder in the office, and its path inside the member's own copy when both work in one repo): `<path> belongs to <owner>. Ask <owner> with the crew send tool (kind=ask).`
 - an ancestor of someone's zone (search/command; inside one's own copy only for a file tool's search): `Stay inside your own repo: <path> reaches into <owner>'s.`
 - one of the boss's own repos (`sources`), for either role: `That folder is the owner's own copy.` — for a member that works in a copy (`writes` is set): `That folder is the owner's own copy. Work in your worktree.`
-- office, plugin folder, `<home>/.claude`, `<home>/.claude.json`: `That is the team's office or the crew tool itself; use the crew tools.` (a member may read a `*.md` file that lies directly in `<home>/.claude`, by the Read tool or a read-only command; no write, no wildcard, nothing deeper). The same text for a member's write inside `ownRoot` that is in none of its `writes`.
+- office, plugin folder, `<home>/.claude`, `<home>/.claude.json`, `<home>/.crew`: `That is the team's office or the crew tool itself; use the crew tools.` (a member may read a `*.md` file that lies directly in `<home>/.claude`, by the Read tool or a read-only command; no write, no wildcard, nothing deeper). The same text for the manager's write in `<home>/.crew`, which it may read.
+- a member's write inside `ownRoot` that is in none of its `writes`: `In your folder of the office you change repo/ and SERVICE.md, nothing else. A scratch file belongs in the system's temp folder.`
 - write under own `.claude/`: `Ask the boss to change this repo's Claude settings.`
 - a member's command that ends processes by name (`pkill`, `killall`, `taskkill /IM`, `Stop-Process -Name`, `kill $(pgrep …)`): `That ends every process of that name: a colleague's and the boss's too. End your own by its pid (keep $! when you start it) or by the port it listens on.`
 - a member in a copy, `git stash` in any form but `git stash list` and `git stash show`: `Commit to your branch instead.`
-- a member's command that starts Claude (the command word `claude`, as a path too, with `.exe`, `.cmd` or `.bat`; behind `env`, `sudo`, `nohup`, `time`, `exec`, `xargs`, `timeout` and their flags; through `npx`, `bunx`, `pnpx`, `pnpm dlx|exec|run`, `yarn dlx|exec|run`, `npm exec|x`, `bun x|run`, or the bare `yarn|pnpm|bun claude`, naming `claude`, `claude-code` or `@anthropic-ai/claude-code`; not `command -v claude`, not `npm run claude`): `Starting a session is the office's job.`
+- a member's command that starts Claude (the command word `claude`, as a path too, with `.exe`, `.cmd` or `.bat`; behind `env`, `sudo`, `nohup`, `time`, `exec`, `xargs`, `timeout` and their flags; through `npx`, `bunx`, `pnpx`, `pnpm dlx|exec|run`, `yarn dlx|exec|run`, `npm exec|x`, `bun x|run`, or the bare `yarn|pnpm|bun claude`, naming `claude`, `claude-code` or `@anthropic-ai/claude-code`; not `command -v claude`, not `npm run claude`): `Starting a session is the office's job.` For `crew-dev` (a `clone` in the ctx) a `claude plugin validate|test` that is not one of the three plain checks: `release runs these checks and names what fails. By hand each is a command of its own, nothing beside it: claude plugin validate --strict . or claude plugin test .`
 - manager on a member's zone (a desk under `desks/` is part of the office and is the manager's to read): `<owner> owns <path>. Ask or order <owner> instead.`
 - manager, mail turn — a tool other than the crew tools and Read/Glob/Grep/Edit/Write, a path outside the office, a write outside `work/**` and `ARCHITECTURE.md`: `This turn was started by team mail. In it only the crew tools work, and Read, Glob, Grep, Edit and Write inside the office (writes: work/ and ARCHITECTURE.md). Anything else only the boss can ask for: say so in your last line.`
 - manager, any turn, a write (file tool) or any command path on `crew.json`, `crew.bak.json`, `harness.json`, `.crew/**`, `cards/**` of the office (the list `OWN_FILES`) and on what `sealed` lists (in a command also the bare words `crew.json`, `crew.bak.json`, `harness.json`, `cards`, `open-*.cmd|command|sh`, `CLAUDE.md`, `CLAUDE.local.md`: `OWN_WORD`): `That file is the office's own; the boss changes the team with /crew.` (reading them with Read/Glob/Grep is allowed, but for the two below)
 - manager, any turn, any file tool, reading ones too, on `<office>/harness.json`, `<office>/.crew/harness.json` or anything in the folder `<office>/.crew/harness/` (the lines the boss's hooks left, PROTOCOL 16) by its own plain path (the list `CLOSED_FILES`): the same text. A path with a wildcard, and a search that starts in a folder above the file (`Grep path=<office>`), is judged as it always was and may show a line of it. A member needs no such rule: all three lie in the office zone
 - manager, any turn, a write (file tool, or a command that is not read-only) to `.claude/**` or `.mcp.json` in a desk (`members/<name>/…`, `desks/<name>/…`): `Ask the boss to change this repo's Claude settings.`
-- push / PR, member without `push`: `Local commits only; the boss pushes and opens pull requests.`
+- a permission the member lacks, for a command and for a tool of the catalog's alike: `You may not <not> here. Do the
+  rest, and say in your report what is left for the boss.` (`not` of the catalog's entry)
+- a push in another form than `push` covers, by a member that has it: `You may push only branches of your own, each by
+  its name and without force: git push -u origin crew/<name>/<work>.` It has no `need`, so nothing is written down
+- the tool `Skill` with a skill that is not assigned: `The skill "x" is not assigned to you. Go on without it, and say
+  in your report that you need it.`; a tool of a server that is not assigned: `The MCP server "x" is not assigned to
+  you. Go on without it, and say in your report that you need it.` The tools that read a server's resources are judged
+  by the server they name
+- a member's command that sets or takes away `CREW_SEAT`, `CREW_OFFICE`, `CREW_RUN`, `CREW_KIT` or `CLAUDE_CONFIG_DIR`,
+  in a line a shell runs for sure: the text of the office. No permission opens it
 - member, a command read as a POSIX shell reads it, with a group glued to a word (`pay(ments)`, a name pattern in zsh): `The crew guard cannot read ( ) inside a path. Spell the path out, or quote the text.`
+- member, the same with a `'` in a `"${…}"` or a `((…))` that bash and zsh end at different places: `The crew guard cannot tell where a ${…} or a ((…)) with a ' in it ends. Put that text into a variable first.`
+- any of these behind the text of a script for an interpreter (`python3 - <<'E'`, `node -e "…"`; not a shell): the text, then ` If that only stands in text you write to a file: use Edit or Write.` (`TEXT_HINT`)
+- member, a command that names more than 60 programs of the catalog, or a text that would grow beyond 20,000 characters
+  with its variables: `The crew guard cannot read a command that long. Put that text into a file first.`
 - SendMessage: `Use the crew send tool to reach <name>.`
 
 How a command line is judged (the limits are listed at the top of the file):
+- `readings` has the line cut into words by the shell that runs it, by each where that is not known, and by a POSIX shell
+  twice where it holds a carriage return (something in front of the shell may have taken that off). A command inside a
+  command leaves a `$` where its output would stand and follows as one of its own: `$(…)`, backticks, `<(…)`,
+  PowerShell's `(…)`. A heredoc body is one marked word (`Word.heredoc`), and so is a here-string of PowerShell's with a
+  blank in it (`Word.here`), which `lacking` reads as a word of the command. `Word.runs` holds what the shell itself runs
+  inside a word: what stands in `$(…)` or backticks between double quotes, or in a heredoc whose mark is not quoted; in
+  a figure `$((…))` and in `${…}` only what stands in such brackets again. A `$(` or a quote that nothing closes: no
+  shell runs such a line, or the guard misread it, so what follows is judged as commands. `judge` expands an unquoted
+  `{a,b}` first.
+- Where shells differ. `((…))` is a figure only where two brackets close it together, else a subshell begins the
+  command (`((a) | (b))`); what stands in a figure `((…))` is judged as well, as what may be a command line
+  (`Word.maybe`), for a shell that knows no figures. A `'` between the double quotes of a `"${…}"`, and any quote in a
+  figure, quotes for bash and not for zsh: `expansionAt` looks for the end both ways, and where both find one and not
+  the same, the word is `torn` and the command refused. Neither is read further than 300 characters (`MAX_EXPANSION`).
+- A heredoc ends at a line that is its mark (`endsBehind`), and the mark is what the shell makes of the word (`markAt`:
+  `'a b'`, `""`). Where no line is, all that follows is its text, but only for a plain mark outside brackets in a text
+  that a shell runs for sure: `1 << n` in a script for Python, `a[1<<2]` and `1 << 2` are figures shifted. The text of
+  `<<1` is judged as `maybe` too.
+- A command that goes on behind such brackets is judged twice: where it is cut, and as a whole where it ends (`Scope`,
+  `joined`; `git -C $(pwd) push`). One of more than 200 words, or with a word of more than 400 characters put together
+  this way, is not followed any further; where it names `git`, `gh` or `az` it is refused.
+- `fillings` puts what the line fills its variables with in their place: in the command word, and in the words behind it
+  for a command whose words decide (`decides`: `git`, `gh`, `az`, a shell, `Start-Process`, a program that publishes).
+  `toldIn` finds the texts that only fill a variable which is used as text; they are not read as what may be a command
+  line. `wholeScripts` gives the scripts a command puts together of several words: `eval a b`, `cmd /c a b`, `env -S`, and
+  what `echo` prints for a shell. All of it only for a member, in a text that a shell runs for sure.
 - Every word that can be a path is resolved against the folder the line is in at that point (`cd`, `pushd`,
   `Set-Location`, `git -C`, a subshell) and judged as written: a command's words are not resolved through links. A
   quoted string or heredoc that holds a command line of its own is read the same way, three levels deep.
+- Text (PROTOCOL 9 Text in a command). `proseOf` names the words of a command that are only text to it: what `echo` and
+  its like print, the value of a flag of `PROSE_FLAGS` behind the commands of `GIT_PROSE` and `GH_PROSE`, the pattern of a search (`PATTERN_FIRST`,
+  `git grep`), and what `putAway` finds, a text of several words alone: the name of a test, what a file is to hold, one side
+  of a comparison, the text of a pull request in `az`. `patternsOf` finds the pattern. It reads the flags as the command does, letter by letter (`Flags`,
+  `flagOf`): the pattern is what a flag brings, else the first plain word; where a flag brings it or its file, every
+  plain word is a file. A flag that stands neither in the table nor in `LONG_PLAIN` leaves the pattern undefined: every
+  word is judged then, and for a search the folder it stands in too. No rule reads such words but for their `runs`; the
+  strings of an awk program that calls `system`, `getline` or a pipe are read as commands (`awkRuns`). A heredoc is a script where it feeds one of the
+  `RUNNERS`, through a pipe too (`fed`), or where what prints it hands it to a shell (`Guard.handed`: `bash <(cat <<'E'
+  …)`), else text. `givenTo` says which shell runs the texts of a command, and they are read as that one reads them;
+  `eval`, `trap`, `watch` and `cmd` count as the command itself alone, being ordinary words elsewhere. `ran` says
+  whether a shell runs the text for sure. Where it does not (`false`: a script for an interpreter, a string of more than
+  one word), a word that only looks like a path passes (`loose`), a place in the office is judged only when an office
+  has it (`officeHolds`), and a write beside `writes` passes (`Mode.maybe`).
 - Member: every such word is a search, so a folder above a colleague's root, the office or the crew tool is refused like
   the place itself. One exception: inside its own copy a command that starts above a colleague's path passes (`cd ../..
   && make`), where a file tool's search from there is refused. Manager: a word is a search only for a command that
@@ -367,36 +798,55 @@ How a command line is judged (the limits are listed at the top of the file):
   od strings type get-content gc get-childitem gci get-item gi test-path resolve-path select-string sls set-location sl
   push-location`, and an input redirection. `find` with `-delete -exec -execdir -ok -okdir -fprint -fprint0 -fprintf
   -fls` and `rg --pre` are not.
-- The push rule, for a member whose `push` is off (what `echo` and `printf` print is not read): `git … push`,
-  `gh … pr create`, `gh … pr merge`; `git send-pack`, `git subtree push`, `git remote set-url`; `gh api`, `gh release`,
-  `gh auth`, `gh repo create|sync|fork|edit|delete|rename|archive|unarchive|deploy-key|set-default`; any word that names
-  `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`,
-  `GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_PARAMETERS`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_ASKPASS`, `GH_TOKEN`,
-  `GH_ENTERPRISE_TOKEN`, `GITHUB_TOKEN` or `GH_HOST`; a `git` command with a word that holds `insteadof`, `pushurl`,
-  `credential.`, `core.sshcommand` or `core.hookspath`. The switches of git itself that take the next word
-  (`GIT_VALUED`) now hold `--attr-source` too, so `git --attr-source HEAD push` is read as a push.
-- The rule for the settings a fetch runs by (`fetchSettings`, not exported; PROTOCOL 9), for **every** member,
-  whatever its `push` says, behind the push rule in `judge` (so a command both rules refuse gets the push rule's
-  text from a member that may not push) and never for what `echo` and `printf` print: deny `These git settings are
-  the boss's: remotes, and what a fetch runs by.` For each `git` in the command, the subcommand is the first plain
-  word behind git's own switches. `git remote` with the first plain word `add`, `set-url`, `rename`, `remove`, `rm`
-  or `set-branches` is refused. `git config` is judged on its key, never on every word: a word that starts with
-  `-` is a switch whether it was typed in quotes or not (git gets its words with the quotes taken off); behind `--`
-  every word is plain; the word behind `-f`, `--file`, `--blob`, `-t`, `--type`, `--default`, `--comment`,
-  `--value` and `--url` is that switch's value and no key. Then, first match: `--edit` or `-e` → refused; with
-  `--rename-section` or `--remove-section` → refused when a plain word names a section `remote`, `protocol`,
-  `http`, `credential`, `include`, `includeif`, `ssh`, `url` or `core`; with `--add`, `--replace-all`, `--unset`
-  or `--unset-all` → refused when the first plain word is a fetch key; with a switch that reads (`--get`,
-  `--get-all`, `--get-regexp`, `--get-urlmatch`, `--get-color`, `--get-colorbool`, `-l`, `--list`) → passes; with
-  a subcommand of newer gits as the first plain word: `edit` → refused, `set` and `unset` → by the word behind it,
-  `rename-section` and `remove-section` → by the sections, `list` and `get` → pass; else `git config <key>
-  <value>` (two plain words) → refused when the key is a fetch key, and `git config <key>` passes. A fetch key,
-  in any case of letters: one under `remote.`, `protocol.`, `http.`, `credential.`, `include.`, `includeif.` or
-  `ssh.`; `core.gitproxy`, `core.sshcommand`, `core.hookspath`, `core.alternaterefscommand`; any key that ends
-  in `insteadof`. The file the
-  command names (`--global`, `--file`) makes no difference. `git -c <key>=<value> <command>` passes: it is
-  written nowhere. Not caught, and listed at the top of the file: an editor or a script on the config file, a key
-  held in a variable, `git branch --set-upstream-to`.
+- What a member may do (PROTOCOL 19; words that are only text are not read), in `lacking`: `needsOf` of
+  `src/core/remote.ts` says what the command needs, and one need the member lacks refuses it. `git`, `gh` and `az` are
+  read wherever in the command they stand, a package tool only as the command itself. A `git` whose verb only the run
+  knows (`hiddenVerb`: `git $V`, `git "$@"`, `git push${x}`) needs `push-any`; the refusal ends with `Crew cannot see what
+  a variable will run: type the word behind git out.` The block of the environment is not the member's
+  to take off: any word that names `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n`, `GIT_CONFIG_GLOBAL`,
+  `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_PARAMETERS`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_ASKPASS`,
+  `GIT_TERMINAL_PROMPT` or `GCM_INTERACTIVE` needs `push-any` (but for `GIT_TERMINAL_PROMPT=0` and
+  `GCM_INTERACTIVE=never`, which the run has anyway); one that names `GH_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_TOKEN`,
+  `GITHUB_ENTERPRISE_TOKEN`, `GH_HOST` or `AZURE_DEVOPS_EXT_PAT` needs `admin` while nothing of the remote side is on, but for a command that only asks
+  whether it is set (`ASKS`, `ASKED`: `[ -z "$GH_TOKEN" ]`, `if (-not $env:GH_TOKEN)`) or prints one of the two that hold
+  the block's own word (`ASKED_HELD`: `printenv GH_TOKEN`). A
+  `git` command needs `push-any` where it is `git remote set-url`, or a word of it holds `insteadof`, `pushurl`,
+  `credential.`, `core.sshcommand` or `core.hookspath`; where the next rule refuses it as well, the refusal has no
+  `need`, since no permission opens it. The switches of git itself that take the next word
+  (`GIT_VALUED` of `src/core/remote.ts`) hold `--attr-source` and `--shallow-file` too, so `git --attr-source HEAD push` is read as a push.
+- The two rules for git's settings (`writesSettings`, not exported; PROTOCOL 9), for **every** member, whatever it
+  may push, behind the rule before this one in `judge` (so a command that one refuses too is answered with its text)
+  and never for words that are only text. It answers the text to refuse with, or undefined.
+  First the settings a fetch runs by: `These git settings are the boss's: remotes, and what a fetch runs by.` For
+  each `git` in the command, the subcommand is the first plain word behind git's own switches. `git remote` with the
+  first plain word `add`, `set-url`, `rename`, `remove`, `rm` or `set-branches` is refused. `git config` is judged on
+  its key, never on every word, and its words are read as git reads them (`readConfig`, not exported; watched with git
+  2.50.1): the quotes are taken off; switches stand before the first plain word and once more between a subcommand
+  (`list`, `get`, `set`, `unset`, `rename-section`, `remove-section`, `edit`) and the plain word behind it, and from
+  there on every word is a key or a value (`git config <key> x --get` sets); `--` ends the switches; a long switch may
+  be cut short, and one that fits several counts for each (an error to git); short ones may stand in one word; the
+  word behind `-f`, `--file`, `--blob`, `-t`, `--type`, `--default`, `--comment`, `--value` and `--url` is that
+  switch's value and no key; a switch that starts with `--no-` has no value, and `--no-file`, cut short or not, takes
+  the file named before it back. Then, first match, by a switch or the subcommand of that name: `edit` → refused;
+  `rename-section` and `remove-section` → refused when a plain word names a section `remote`, `protocol`, `http`,
+  `credential`, `include`, `includeif`, `ssh`, `url` or `core`; `add`, `replace-all`, `unset`, `unset-all` and `set` →
+  refused when the first plain word is a fetch key; what reads (`get`, `get-all`, `get-regexp`, `get-urlmatch`,
+  `get-color`, `get-colorbool`, `list`) → passes; else `git config <key> <value>` (two plain words) → refused when the
+  key is a fetch key, and `git config <key>` passes. A fetch key, in any case of letters: one under `remote.`,
+  `protocol.`, `http.`, `credential.`, `include.`, `includeif.` or `ssh.`; `core.gitproxy`, `core.sshcommand`,
+  `core.hookspath`, `core.alternaterefscommand`; any key that ends in `insteadof`. The file the command names
+  (`--global`, `--file`) makes no difference. Then every other setting, by the same reading of what writes: `Git's
+  settings are the boss's: his own folder reads them too. For one command: git -c <key>=<value> <command>.` It is
+  refused where the boss's own git reads it: always, for a member that works in a copy (`writes`) or in his folder
+  itself (an `ownRoot` outside the office); with `--global` or `--system` for a member at a desk (`atDesk`: an
+  `ownRoot` inside the office and no `writes`) too; and with `--file` for any file but the project's own
+  `.gitmodules` and `.lfsconfig` (`CONFIG_TRACKED`). `git -c <key>=<value> <command>` passes: it is written nowhere.
+  Not caught, and listed at the top of the file: an editor or a script on the config file, a key that a variable or
+  another command holds, a tool that writes settings for its own work, `git branch --set-upstream-to`.
+- Measured with 6,000 lines of Crew's own source, a line at a time, in each of the forms a model writes a file with:
+  `cat > f <<'E'`, `tee`, `git apply`, `sed -i`, a commit message in any form and PowerShell's here-strings are never
+  refused for what the line says; a script for Python or Node is for 2 lines in 100, most of them lines of the guard's
+  own tests and documents, which do hold such commands.
 
 ### `src/core/cards.ts`
 
@@ -504,26 +954,34 @@ export type FrameCtx = {
   doc?: string
   /** A sync of the member's core rides this mail (PROTOCOL 10 A sync of a member's core): the office's own part that asks for it, every line at column zero (`syncMailText` of `src/core/coresync.ts`). It stands as a part of its own in front of the count line and the messages; a frame with it, no message and no note has no count line. Absent or `''`: none. */
   sync?: string
-  /** The office's own line behind a message, by the message's id: where an order's branch is still to be made, the commit to make it from (`branchLine` of `src/core/coresync.ts`). It is the last line of that message, at column zero, behind the files and cards the message brings. Absent: no message is followed by one. */
+  /** The office's own line behind a message, by the message's id: where an order's branch is still to be made, the commit to make it from (`branchLine` of `src/core/coresync.ts`); under a member's report, as the manager reads it, what that member was refused (`refusedNote`). It is the last line of that message, at column zero, behind the files and cards the message brings. Absent: no message is followed by one. */
   after?: Record<string, string>
+  /** The office's own words ahead of a message, by the message's id: what really came of the wish a report of `crew-dev` is about. The first line at column zero, behind `[crew] `; the ones under it are notes a model wrote and stand set in by two spaces. */
+  before?: Record<string, string>
+  /** Lines of the office in front of the mail, each behind `[crew] `: what `crew-dev` has to know of its clone before it begins. */
+  notes?: string[]
 }
 /** What the mod answers a step with when the seat's spend limit is reached: `[crew] The office stopped this turn here: this seat's spend limit is reached. The work is not finished.` The office knows a run that was cut by this text. */
 export const LIMIT_CUT: string
 /** What a session that a member's model started gets in place of every step, and of `/crew`: `[crew] This session was started from inside a member's run. Starting sessions is the office's job.` */
 export const NESTED_SESSION: string
+/** The same for a background session that holds a member's kit and no seat: `[crew] This session holds no seat. Open the member again from the manager's terminal: /crew talk <name>` */
+export const COPY_SESSION: string
 /** `done`: what the mod answers a hosted run's last step with in place of the model, and the word the receipt of a last report tells the model to end with. */
 export const CLOSING_WORD: string
 /** A turn's final text that is the mod's own and says nothing of the work: the closing word (also `Done.` and `done!`, as a model writes it), `LIMIT_CUT`, `NESTED_SESSION`. Such a text is never the `last` of a seat's record. */
 export function ownWords(text: string): boolean
 export function indent(text: string): string                          // two spaces before every line
+/** `[crew] refused to orders: merge (gh pr merge 12) 2×`: the line under a member's report; `''` for no rows. Each row by `refusedPlain` of `src/core/gear.ts`: a name only where the boss has a thing of that name (`known`). */
+export function refusedNote(seat: string, rows: readonly RefusedRow[], known: (item: Named) => boolean): string
 /** The prompt of one run or one manager turn. The count line (`[crew] 2 messages`, with `(sent again: your last run was cut off)` when `again`, or the limit's form when `cut`) leaves `ride` notes out; they stand under `[crew] Work the boss did with a member himself`, and a batch of notes alone has no count line. `ctx.harness`, when it is not empty, is the first part, one empty line above the rest. The order of the parts (PROTOCOL 7), each but the mail absent when it has nothing: `ctx.harness`; `ctx.left`; the head of a new conversation with `ctx.doc` under it (for `ctx.lost`: `[crew] your earlier conversation is gone. Your service document[ and your open orders]:`, or the old `…; re-read <document>…` head when `ctx.doc` is empty; without `ctx.lost`: `docPart(ctx.doc)`, or nothing) and behind it the lost conversation's orders and asks; the mail; the `ride` notes; the directory. With `left` and `doc` absent or `''` the frame is byte for byte what it was. */
 export function renderBatch(batch: Envelope[], ctx: FrameCtx): string
 /** A member's service document as a part of its own, for a new conversation whose frame is not headed as one whose earlier conversation is gone (a new hire's first mail, and the context block of a member's own window): `[crew] your conversation is new. Your service document:` and `section` on the next line. `section`: what `docSection` made; not `''`. Not run: neither this head nor the one of a conversation that is gone was ever read by a real model. */
 export function docPart(section: string): string
-export const MEMBER_RULES: string                                      // byte-identical for all members: no name, no roster; at most 265 words (a test counts)
+export const MEMBER_RULES: string                                      // byte-identical for all members: no name, no roster; at most 300 words (a test counts); a change of them counts `START_STAMP` up
 /** Seat, kind, product, root, the service document, and the member's branches (the shared rules only say "your branches"). A service in a copy is told what the copy is, the one path it may change when it owns less than the repo, how an order's branch is cut (`git switch -c crew/<name>/<work> <base>`, never checking out `<base>` itself) and the branch for what the boss asks it himself (`crew/<name>/direct`). A service that works in place: `crew/<work>`. */
 export function memberIdentity(member: Member, crew: CrewFile): string
-export function managerRules(crew: CrewFile, office: string): string   // a section of the manager's system prompt; once as prompt context for a conversation that had already talked (PROTOCOL 7)
+export function managerRules(crew: CrewFile, office: string): string   // a section of the manager's system prompt; once as prompt context for a conversation that had already talked (PROTOCOL 7); fewer than 380 words (a test counts)
 export function onboardText(member: Member, crew: CrewFile): string
 export function nudgeText(asks: OpenItem[], orders: OpenItem[]): string
 /** The sync notice: `cards changed: a, b. Update <office>/ARCHITECTURE.md.` and under it the text of each named card (`renderCard`; a missing one as its `(no card yet)` line). No name: `the team changed. Update …`. `exists` false (there is no ARCHITECTURE.md yet): `Create` in place of `Update`. */
@@ -537,9 +995,16 @@ export const NOT_SENT = 'NOT SENT: '                                   // prefix
 export function stdinLine(text: string): string                        // {"type":"user","message":{"role":"user","content":text}} + '\n'
 /** Context blocks for a boss prompt: held mail under "Team mail the boss has not seen; his message does not answer it.", the office's `ride` notes as a block of their own under "Work the boss did with a member himself", and, when `owed` is not empty, "waiting on you: …". Empty array when there is nothing. */
 export function bossContext(batch: Envelope[], owed: OpenItem[], ctx: FrameCtx): string[]
+/** `<desk>/code`, where `crew-dev` has its clone of Crew's code. */
+export function devClone(member: Member): string
+/** `unfinished work of another wish: branch left/<…> in code/`, for the branches of `Clone.left`. */
+export function leftNote(left: readonly string[]): string
+/** The text of an order about Crew: the prompts he typed for an earlier wish, under a line that says so, then those that came after it, each set in by two spaces, then the manager's words. At most `max` characters: his oldest prompts go first, then the end. */
+export function wishText(typed: Typed, text: string, max: number): string
 export type ToolSpec = { name: string; description: string; inputSchema: Record<string, unknown> }
 export const MEMBER_TOOLS: readonly ToolSpec[]                         // send, card
-export const MANAGER_TOOLS: readonly ToolSpec[]                        // send, card, work, status, spend
+export const DEV_TOOLS: readonly ToolSpec[]                            // send, release: the member that changes Crew
+export const MANAGER_TOOLS: readonly ToolSpec[]                        // send, card, work, status, spend, command, change
 ```
 
 Tool inputs (schemas must match):
@@ -548,6 +1013,13 @@ Tool inputs (schemas must match):
 - member `card`: `{ of?, purpose?, stack?, owns?, provides?, consumes?, ask_me? }` — with `of` (or no field at all) it reads (`of` omitted = the directory); with `purpose` it writes the caller's own card. manager `card`: `{ of? }`, read only.
 - manager `work`: `{ action: 'open'|'close'|'list', title?, work? }`. manager `status`: `{}`. manager `spend`:
   `{ period?: string }` (`month, last, YYYY-MM or all.`).
+- manager `command` (`MANAGER_COMMAND`, PROTOCOL 10 Commands through the manager): `{ command: string }`, required
+  `command`: one `/crew` command as the boss types it after `/crew`, on one line. The tool's description is one line
+  of fewer than 60 words: it runs one `/crew` command for the boss, only in a turn his prompt started; `help` lists
+  the forms; a change first asks him to confirm, `deny` does not; full paths; no quotes around the text of an instruction or of a
+  job. The field's description, fewer than 25 words, gives the form with one example (`limit orders 5`).
+- manager `change` (PROTOCOL 17): `{ text: string, change?: string }`, required `text`. `crew-dev`'s `release`:
+  `{ note: string }`, required `note`.
 Descriptions are short, state the caps, and never change between versions without need (changing one drops every
 session's prompt cache).
 
@@ -565,6 +1037,8 @@ export function frameSize(env: Envelope, policy: Policy, sizes?: Record<string, 
 export function retryDelay(attempts: number, policy: Policy): number
 /** Mail of the manager's queue that may ride on a boss prompt: done/partial reports, replies, and the office's notes about work he did with a member himself (`ride`). */
 export function rideAlong(queue: Envelope[]): Envelope[]
+/** What `crew-dev` is handed of its queue: the mail of one wish (`wish`, the one ordered first) and mail that names no work. `plan` cuts its batch from this, and gives it a place of its own beside `maxParallel`. */
+export function wishMail(queue: Envelope[], ledger: Ledger, dev: string): { wish?: string; mail: Envelope[] }
 /** Everything the office should do now. Each action's precondition is removed by applying it, so applying all of them and planning again yields nothing new for an unchanged world. */
 export function plan(input: PlanInput): Action[]
 /** The seats a plan would start (a run or a compaction) if no session were open elsewhere: what is worth the live-session check and the fast tick. Empty while nothing can start. */
@@ -597,19 +1071,21 @@ export function phaseOf(input: PlanInput, seat: string): { phase: Phase; note: s
 export function buildView(input: PlanInput, office: string, script?: string, harness?: Harness): View
 /** The pane's `harness` tab: one row `{ id, whom, text }` for each instruction of the copy, in its order; `whom` is `whomText` against the team's seats (the manager's too), so a name that is no seat reads `ghost (no such seat)`; `text` is whole. No copy, no rows; a hook is no row among them. */
 export function instructionRows(crew: CrewFile, harness: Harness | undefined): InstructionRow[]
-/** The same tab's hook rows (PROTOCOL 16): one `HookRow` for each hook of the copy (`hooksOf`), in its order; `whom` as in an instruction's row; `match` is `''` for none; `run` is the command as one line (`commandLine`); `timeoutSec` is the seconds in force (`secondsOf`: 30 where the entry sets none). No copy, no rows; none either for a copy whose hooks cannot be read. */
+/** The pane's `permissions` tab (PROTOCOL 19): one row for each member in the order of the team, the one that changes Crew last, from `rightsOf`, `SeatStats.refused`, `Runtime.hosts` and `Runtime.later`. Plain copies. */
+export function rightsRows(input: PlanInput): RightsRow[]
+/** The `harness` tab's hook rows (PROTOCOL 16): one `HookRow` for each hook of the copy (`hooksOf`), in its order; `whom` as in an instruction's row; `match` is `''` for none; `run` is the command as one line (`commandLine`); `timeoutSec` is the seconds in force (`secondsOf`: 30 where the entry sets none). No copy, no rows; none either for a copy whose hooks cannot be read. */
 export function hookRows(crew: CrewFile, harness: Harness | undefined): HookRow[]
 /** `office closed`: the first line of the pane in a member's own window when no office runs the team. */
 export const OFFICE_CLOSED: string
 /** `the office is running in another terminal`: why an office is not working while another one holds its folder; the office and the wiring share it. */
 export const OFFICE_ELSEWHERE: string
 /** What a member's own window knows of the team: the books as they are on disk, whom the office is using by them, whose own window is open (by its beat), whether an office is there at all (`closed`), and the session's own figures as it has them now (`own`): its context as the engine reads it (`tokens` 0 = no reading), when its last turn in this window ended and which model answered it (`turnAt` 0 or absent = none yet), and whether a turn of it is in progress (`busy`). */
-export type WindowInput = { now: number; crew: CrewFile; host: HostFile; running: string[]; compacting: string[]; open: string[]; closed: boolean; own?: { seat: string; tokens: number; window: number; turnAt?: number; model?: string; busy?: boolean }; /** The office's copy of the boss's harness as the session read it; absent when there is none or it cannot be read. `windowView` hands it to `buildView`. */ harness?: Harness; /** The branch each seat's folder stands on now, as the session read it itself; a seat that is not named shows none. `windowView` hands it on as `Runtime.heads`. */ heads?: Record<string, { branch: string; commit: string }>; /** How far each seat is behind, as the session read it from what the office stored and from the seats' own files (`lookOn` of `src/io/behind.ts`); a seat that is not named shows nothing of it. `windowView` hands it on as `Runtime.behind`. */ behind?: Record<string, BehindFacts> }
+export type WindowInput = { now: number; crew: CrewFile; host: HostFile; running: string[]; compacting: string[]; open: string[]; closed: boolean; own?: { seat: string; tokens: number; window: number; turnAt?: number; model?: string; busy?: boolean }; /** The office's copy of the boss's harness as the session read it; absent when there is none or it cannot be read. `windowView` hands it to `buildView`. */ harness?: Harness; /** The branch each seat's folder stands on now, as the session read it itself; a seat that is not named shows none. `windowView` hands it on as `Runtime.heads`. */ heads?: Record<string, { branch: string; commit: string }>; /** How far each seat is behind, as the session read it from what the office stored and from the seats' own files (`lookOn` of `src/io/behind.ts`); a seat that is not named shows nothing of it. `windowView` hands it on as `Runtime.behind`. */ behind?: Record<string, BehindFacts>; /** What each open window has from its next start only: the session's own as it knows it, a colleague's as its beat says. `windowView` hands it on as `Runtime.later`. */ later?: Record<string, string[]> }
 /** The team as a member's own window shows it: the rows `buildView` makes, built by a session that runs no office. With the office closed nobody is drawn as working and `halted` is `OFFICE_CLOSED`. The window's own row takes its context from `own` when that has a reading, and its warmth from the window's own last turn (PROTOCOL 12 Warm and cold): warm while `busy`; else by `turnAt`, when that is later than the books' `lastRequestAt`, with the model `own` names and without a launch key (a window runs with what it was started with); else the books' word. Not run: how long the provider keeps what a turn typed in a window wrote; the row takes the hour measured for a run. */
 export function windowView(input: WindowInput, office: string): View
 /** `2 waiting · close to deliver`: the status line of a member's own window while mail waits for its seat; undefined when none does. */
 export function waitingLine(host: HostFile, seat: string): string | undefined
-/** The manager's `status` tool and `/crew status`: one line per seat and per open work, compact. A seat's amount is the month's. A seat's line ends with its context percentage and its word (`orders · idle · sonnet·medium · $0.42 · 45% · cold`), each left out while there is none. */
+/** The manager's `status` tool and `/crew status`: one line per seat and per open work, compact. A seat's amount is the month's. A seat's line ends with its context percentage and its word (`orders · idle · sonnet·medium · $0.42 · 45% · cold`), and behind them what the member may do beyond the start of its kind and what it was refused (`may push, pr`, `refused merge 2×`), each left out while there is none. */
 export function statusText(view: View): string
 /** `/crew status` in a member's own window: `halted` as the first line when there is one, then the status text. */
 export function windowText(view: View): string
@@ -774,8 +1250,10 @@ export const HARNESS_BACK: string
 export function harnessDigest(list: Instruction[]): string
 /** `?`: what stands in the books in place of a digest once a conversation was compacted. No digest reads like this, so the seat gets its list again, and a seat whose list is empty by then is told so. */
 export const HARNESS_UNKNOWN = '?'
-/** What a seat's next prompt carries of the harness. `seen`: the digest its present conversation last read (`''` = none, `HARNESS_UNKNOWN` after a compaction). Undefined when the conversation holds the list as it is. Else `text` (the whole list, or `HARNESS_BACK`) and the `digest` to remember once the prompt was read. */
-export function harnessDelivery(harness: Harness, seat: string, seen: string): { text: string; digest: string } | undefined
+/** What a seat's next prompt carries of the harness, and of what the boss lets it do (PROTOCOL 19). `seen`: the digest of what its present conversation last read (`''` = nothing, `HARNESS_UNKNOWN` after a compaction). `rights`: a member's `rightsText`; `''` = nothing beyond its own folder, and for the manager. Undefined when the conversation holds both as they are. Else `text` (each half that changed, whole, or the line that takes it back) and the `digest` to remember once the prompt was read: the list's, and behind a `#` the hash of `rights` where there is any. */
+export function harnessDelivery(harness: Harness, seat: string, seen: string, rights?: string): { text: string; digest: string } | undefined
+/** What the books hold once the conversation that read `seen` was compacted: each half it had read is `?`, one it had not stays away. */
+export function harnessForgotten(seen: string): string
 export const INSTRUCT_USAGE: string     // usage: /crew instruct <all|manager|name[,name]> <text>
 export const UNINSTRUCT_USAGE: string   // usage: /crew uninstruct <id>
 /** One more instruction, with the next id; `typed` is stored safe. `error`: the usage line for a text with nothing in it, else `instruction: 640 of 600 characters` or `instructions: 20 of 20. Drop one: /crew uninstruct <id>`. */
@@ -801,8 +1279,12 @@ export type HookKind = 'guard' | 'help'
 export type HookWhen = 'before' | 'after'
 /** A command of the boss's that runs around a tool call of the seats it is for. `id`: given by the office from a counter of the hooks' own, from 1 up, never given twice (an instruction may have the same number). `when`: a guard is always `before`. `tool`: a tool's name as the engine has it, or `*` (every tool but Crew's own). `match`: a text the call must contain (`hooksFor`); absent = every call of the tool. `run`: the command as words, started as they are; at least one. `timeoutSec`: 1 to `MAX_HOOK_SECONDS`; absent = `HOOK_SECONDS`. */
 export type Hook = { id: number; for: Whom; kind: HookKind; when: HookWhen; tool: string; match?: string; run: string[]; timeoutSec?: number }
-/** `mcp__crew__`: how the engine's names of Crew's own tools begin. A hook's `tool` that begins so is refused, in the file and in the command. (Which tools are Crew's own when one is called is `ownTool` of `src/core/hooks.ts`: five whole names.) */
+/** `mcp__crew__`: how the engine's names of Crew's own tools begin. A hook's `tool` that begins so is refused, in the file and in the command (`unhookable`), but for `COMMAND_TOOL`. (Which tools are Crew's own when one is called is `ownTool` of `src/core/hooks.ts`: five whole names.) */
 export const OWN_TOOLS: string
+/** `mcp__crew__command`: the manager's tool `command`, the one tool of Crew's own that the boss's hooks hold for (PROTOCOL 16). */
+export const COMMAND_TOOL: string
+/** A hook's `tool` that names a tool of Crew's no hook applies to: it begins `mcp__crew__` and is not `COMMAND_TOOL` (in whatever case). */
+export function unhookable(tool: string): boolean
 /** `*`: the word for every tool but Crew's own. */
 export const EVERY_TOOL = '*'
 /** A hook's `tool` as it is stored: `*`, or a tool's name of 1 to 100 of the chars `A-Z a-z 0-9 _ . : -`. One of twelve names of the engine in other letters is stored as the engine writes it (`bash` → `Bash`; the twelve: Bash, PowerShell, Read, Edit, Write, NotebookEdit, Glob, Grep, Agent, Task, WebFetch, WebSearch), so a list and the pane show the tool's own name; any other name stays as written. Undefined for what is no name. */
@@ -835,6 +1317,10 @@ One entry of `hooks` is checked by one private function (`hookOfEntry`) for his 
 messages are listed in PROTOCOL 16. "A character that is no text" in `match` or in a word of `run` is anything
 `safeText` would take out or change, a tab and a line end too.
 
+`byName(harness: Harness): Harness` is the harness as `crew-dev` has it (PROTOCOL 17): without the instructions for
+`all` and without the `after` hooks for `all`; a hook `before` a call that is for `all` stays, and a harness whose
+hooks cannot be read stays one.
+
 ### `src/core/hooks.ts` (PROTOCOL 16) — the rules of the boss's hooks
 
 Pure, imports only `src/core`. Which hooks apply to one tool call, which tools have a guard for a seat, the line a
@@ -842,7 +1328,7 @@ command reads on its standard input, what a command's end means, and the lines a
 starts a command or reads a file: that is `src/io/hooks.ts`.
 
 ```ts
-/** Whether a tool is one of Crew's own, by its whole name: `mcp__crew__send`, `…card`, `…work`, `…status`, `…spend` (the tools of `MANAGER_TOOLS` and `MEMBER_TOOLS`). No hook applies to one. Never by how the name begins: a tool of another server that is also called `crew` (`mcp__crew__shell`) is not Crew's. */
+/** Whether a tool is one of Crew's own, by its whole name: `mcp__crew__send`, `…card`, `…work`, `…status`, `…spend`, `…change`, `…release` (the tools of `MANAGER_TOOLS`, `MEMBER_TOOLS` and `DEV_TOOLS` but `command`, which the boss's hooks hold for). No hook applies to one. Never by how the name begins: a tool of another server that is also called `crew` (`mcp__crew__shell`) is not Crew's. */
 export function ownTool(tool: string): boolean
 /** Whether a hook's `tool` names the tool that is called: the same name in whatever case, `Bash` for the PowerShell tool too, `*` for every tool. Never one of Crew's own. */
 export function hookNames(hook: Pick<Hook, 'tool'>, tool: string): boolean
@@ -998,8 +1484,9 @@ writes to the manager, and the text of the scripts that open a window and the ma
 export const WINDOW_FRESH_MS = 90_000    // a window counts as open while its beat is younger than this
 export const WINDOW_BEAT_MS = 30_000     // how often a member's own session writes its beat
 export const WINDOW_TEXT_CHARS = 600     // how much of the member's answer a line carries
-/** The store key of a seat's beat: `window:<key(office)>:<seat>`. */
+/** The registry's key of a seat's beat: `window:<key(office)>:<seat>`. */
 export function beatKey(office: string, seat: string): string
+/** A beat as it was stored. `later` is kept as far as it is a list of words; anything else in its place is left out, and the beat counts. */
 export function beatOf(raw: unknown): WindowBeat | undefined
 /** `open` and younger than 90 s; a beat from the future is as stale as an old one. */
 export function isOpen(beat: WindowBeat | undefined, now: number): boolean
@@ -1036,12 +1523,14 @@ export function scriptText(platform: Platform, parts: ScriptParts): { text: stri
 export const TERMINAL_MS = 5000          // how long the start of a terminal is waited for
 /** Whether a terminal start counts as made (PROTOCOL 14 Opening): `code` is what the command answered (-1: it could not be started, or the engine ended it at its time limit), `tookMs` how long the call lasted. True for 0, and for a -1 that came at nine tenths of `limitMs` or later (a command that did not come back by itself: on Windows `cmd /c start` lasts as long as the new window). False for a command that came back with an error, and for a -1 before that. */
 export function terminalStarted(code: number, tookMs: number, limitMs: number): boolean
-/** How a terminal is started for a script, run in the script's folder with the bare script name: `cmd.exe /d /c start cmd.exe /k <name>.cmd` · `open <name>.command` · one `sh -c` that tries five terminal programs. `custom` (crew.json `terminal`) takes the table's place, with `{script}`, `{dir}` and `{name}` filled in. Undefined under WSL with no `custom`. */
+/** How a terminal is started for a script, run in the script's folder with the script named from that folder: `cmd.exe /d /c start cmd.exe /k .\<name>.cmd` (the `.\` because cmd does not look in the current folder for a name alone where `NoDefaultCurrentDirectoryInExePath` is set) · `open <name>.command` · one `sh -c` that tries five terminal programs with `./<name>.sh`. `custom` (crew.json `terminal`) takes the table's place, with `{script}`, `{dir}` and `{name}` filled in. Undefined under WSL with no `custom`. */
 export function terminalArgv(input: { platform: Platform; name: string; dir: string; script: string; custom?: string[] | null }): string[] | undefined
 /** `open-shop.cmd` on Windows, `open-shop.command` on macOS, `open-shop.sh` elsewhere; it lies in the office folder. */
 export function launcherFile(product: string, platform: Platform): string
-/** The text of an office's launcher (PROTOCOL 2): into the `manager` folder beside itself, then `--resume <id>` and, on an error, `--session-id <id>`; one start without an id while `sessionId` is empty or more than a plain word. `plugin`: the mod's folder, when it is not installed. */
+/** The text of an office's launcher (PROTOCOL 2): into the `manager` folder beside itself, then `--resume <id>` and, on an error, `--session-id <id>`; one start without an id while `sessionId` is empty or more than a plain word. The live folder `../.crew/live` when its hooks/hooks.json is there at the start, else `plugin`: the mod's folder, when it is not installed. Both ways always stand in the text. */
 export function launcherText(platform: Platform, parts: { claude: string[]; plugin?: string; sessionId: string }): { text: string } | { error: string }
+/** The folder a launcher's text names for an office without a live folder (`plugin` above), read back; undefined for an installed Crew and for a text that is no launcher's. */
+export function launcherPlugin(platform: Platform, text: string | undefined): string | undefined
 ```
 
 The Windows form of a member's script, as `scriptText` writes it (CRLF line ends):
@@ -1052,7 +1541,7 @@ chcp 65001 >nul
 setlocal                                             what the block sets and the folder it enters leave with the script
 (
 cd /d "<root>" || (echo crew: the folder of this member cannot be entered & pause & exit /b 1)
-set "GIT_TERMINAL_PROMPT=0"                          one line per no-push variable, unless push is on; then the long-paths pair
+set "GIT_TERMINAL_PROMPT=0"                          one line per variable of `windowArgv`: the kit, and what keeps the remote side shut
 call "<claude>" -n "<product>-<name>" … --resume "<id>"
 if errorlevel 1 call "<claude>" -n "<product>-<name>" … --session-id "<id>"
 if errorlevel 1 pause
@@ -1063,7 +1552,120 @@ exit /b
 The sh form is two lines: `#!/bin/sh`, then `cd '<root>' || exit 1; export NAME='value'; …; <command> --resume '<id>'
 || <command> --session-id '<id>'; exit`. A flag is written bare, every other word quoted. On a `call` line a `%` is
 written four times and a closing `\` is doubled; on the `cd` and `set` lines a `%` is written twice. The launcher
-(`launcherText`) has no `setlocal`: it sets no variable.
+(`launcherText`) has no `setlocal`: it sets no variable. It has two such blocks, `if exist "..\.crew\live\hooks\hooks.json"
+( … exit /b )` with the live folder and `( … exit /b )` as described, and in sh one line `if [ -f … ]; then …; else …; fi; exit`.
+
+### `src/core/change.ts` — Crew's own code and the changes to it, as text
+
+A **version** is one complete copy of Crew's code, named by a commit; the **store** is the bare repository
+`<home>/.crew/code.git`: its branch `upstream` is Crew as it was delivered, its branch `live` is that plus the owner's
+changes, one commit each. A change he took back stays below `refs/undone/`.
+
+```ts
+/** One commit of `live` as the owner reads it. `removed`: how many tests it took out. `safety`: it touched the code of a safety rule. `update`: the delivered version it is or brought in. `wish`: what it was made for. */
+export type Change = { commit: string; at: number; note: string; removed: number; safety: boolean; update?: string; wish?: string }
+/** A version ready for the checks, not on `live` yet. `base`: the commit of `live` it was compared with. `clean`: git alone made it (an update). */
+export type Candidate = { folder: string; commit: string; tree: string; base: string; update?: string; note: string; safety: boolean; clean?: true }
+/** What the store holds after `prepare`. `waiting`: a delivered version `live` does not contain. `missed`: why the delivered Crew could not be looked at this time. */
+export type Prepared = { live: string; upstream: string; version: string; waiting?: { version: string }; missed?: string }
+export type Source = …                                 // source.json: the installed plugin of an id, or a folder
+/** A change as one line for him: the note, then `with Crew 0.1.4`, `2 tests removed`, `safety rule changed` where they are true. */
+export function noteText(change: Pick<Change, 'note' | 'removed' | 'safety' | 'update'>): string
+export function noteError(note: string): string | undefined   // why a note is none: empty, more than one visible line, over 100 characters
+export function wishLine(wish: string): string         // the name of a wish as `Change.wish` keeps it: compare with this
+export function isCommit(text: string | undefined): text is string     // a full commit id, 40 hex digits
+export function isCommitStart(text: string): boolean                   // the first 7 to 40 of them
+```
+
+The rest is what src/io/code.ts runs git with (`gitEnv`, `storeConfig`, `cloneConfig`, `ownConfig`: none of the owner's
+settings counts, and none a model wrote in its clone), what of a folder is a delivered Crew (`isDelivered`), and the
+refusals a model reads (`conflictText`, `undoneText`, `fixedText`). `SAFETY_FILES`, `SAFETY_CALLS` say what `safety` means;
+`FIXED_PATHS` are the files the way back rests on, which no change may touch.
+
+### `src/core/live.ts` (PROTOCOL 2 The live folder, The rescue script) — the live folder, as text
+
+```ts
+export const BACKS = 3                   // how many versions the way back reaches: back1.json … back3.json
+/** A version's id: the first 12 digits of its commit. Answers for any text; `isCommit` of src/core/change.ts says whether it was one. */
+export function shortId(commit: string): string
+/** A version's id, which is also the name of its folder: 12 hex digits. */
+export function isId(id: string): boolean
+/** Whether a session loaded from this folder runs from an office's live folder, any office's: `…/.crew/live`, or a folder in it. */
+export function isLiveFolder(folder: string): boolean
+export const LIVE_PLUGIN: string         // the live folder's plugin.json
+/** The text of hooks/hooks.json, and of a back file, that switches a version on. */
+export function slotText(id: string): string
+/** The version such a text names; undefined for every text that is not exactly that (line ends and blanks do not count). */
+export function slotOf(text: string | undefined): string | undefined
+/** state.json. `trying`: a version that was switched on and has not proved itself (`from`: the one before it, absent when the delivered Crew ran; `say`: the lines to show once it has; `note`: what it is called when it does not start; `halted`: why the office stood still at the switch). `say`: lines the version that ran wrote for the next one. `failed`: a version that did not start in this office; `told` once he was told. */
+export type LiveState = { trying?: { to: string; from?: string; at: number; say: string[]; note?: string; halted?: string }; say?: string[]; failed?: { id: string; note: string; reason: string; at: number; told?: boolean } }
+/** state.json field by field; a part that names no version is left out, a text that is none of ours is {}. */
+export function readState(text: string | undefined): LiveState
+export function stateText(state: LiveState): string
+/** tried.json, oldest first: the versions of which a look got to its end in this office, and those that did not start here. In neither list: never at work here. */
+export type Tried = { ran: string[]; failed: string[] }
+export const TRIED_KEPT = 200            // the most of each that are kept
+export function readTried(text: string | undefined): Tried
+/** With what a version showed now, which counts whatever it did before. The same object when nothing is new. */
+export function withTried(was: Tried, id: string, how: keyof Tried): Tried
+export function triedText(tried: Tried): string
+/** `crew-back.cmd` · `crew-back.command` · `crew-back.sh`. */
+export function rescueFile(platform: Platform): string
+/** The rescue script: the same text for every office, ASCII alone. */
+export function rescueText(platform: Platform): string
+```
+
+The .cmd texts (the launcher with two blocks, the rescue script) were never run on Windows. The sh texts were run on
+macOS, in a folder whose name holds a blank, `%`, `&`, `'`, `$` and letters outside ASCII; the rescue script also killed
+before each of the programs it starts and run once more.
+
+### `src/core/golive.ts` (PROTOCOL 18) — when a changed Crew goes live, and every line about it
+
+```ts
+/** What a load of new code would run into. `busy`: something that lasts (a question, a turn being handed over); `brief`: what is over in a moment. `released`: this run has released what waits. */
+export type Way = { runs: { seat: string; released?: boolean }[]; turn: boolean; busy: boolean; brief: boolean }
+/** `switch` now; `soon`: put this look off, begin nothing; `wait`. `urgent`: `/crew back` and `/crew now`, which do not wait for runs. */
+export function due(way: Way, urgent?: boolean): 'switch' | 'soon' | 'wait'
+export const HOLD_MS: number              // ten minutes
+export type Hold = { since: number; past?: string[] }
+/** Whether new runs are kept back. `past`: what was in the way when the ten minutes were over; when all of it has ended they begin anew. */
+export function holding(hold: Hold | undefined, way: Way, now: number): { hold: Hold; keep: boolean }
+/** What a switch brings and takes away, newest first. */
+export type Step = { added: Change[]; removed: Change[] }
+export function isWish(title: string | undefined): boolean        // a work item about Crew itself, by its title
+export function wishOf(crew: Pick<CrewFile, 'product' | 'createdAt'>, work: string): string     // the name a release carries (`wishName`), as `Change.wish` keeps it
+/** The pane's line; `until` is its end, which `fitted` keeps where the pane is narrow. */
+export function waitLine(step: Step, until: Until): { text: string; until: string }
+export function fitted(line: { text: string; until: string }, room: number): string
+/** What became of a wish: every change released for it since its newest order, newest first, and where the newest stands in this crew. */
+export type Outcome = { changes: Change[]; at: 'on' | 'back' | { failed: string } | Until }
+/** What the office says in front of a report about it: one line of its own, and under it, set in by two spaces, a line for each note. */
+export function outcomeText(work: string, outcome: Outcome): string
+export function unknownLine(work: string): string                  // the same when the store does not answer: not knowing is said too
+/** What the question before `/crew back` and `/crew now` says: `removes: <note>` for each, `puts on: <notes>`, `stops: orders, payments`. */
+export function commandFacts(step: Step, stops: string[]): string[]
+/** `Crew's changes cannot be read now · <reason>`, and the way out where a changed version is on that `script` could take out. */
+export function unreadLine(reason: string, script?: string): string
+/** `not taken back · Crew 0.1.4 does not start here`: below what `/crew back` would take, nothing starts in this crew. */
+export function deadEndLine(to: Change): string
+// The rest are texts alone: switchedLines, backLine, notesOf, stepText, readyLine, failedLine, wayOut, brokenLine,
+// toldLine, changesText, whyOff, updateLine, notTakenLine.
+/** joining.json: how long another office may still be at joining that version with the changes, a quarter of an hour at most; 0: nobody is. */
+export function joiningFor(text: unknown, version: string, now: number): number
+/** What a session keeps of the prompts he typed (the last three) and of the open turn, for a load of the code in the middle of it. The same prompt twice in a row is one, but not when the first went with a wish. */
+export function withTyped(note: TurnNote, text: string, at: number): TurnNote
+/** A prompt that was stopped on its way in is off the record again; `before`: what was on it then. */
+export function withoutTyped(note: TurnNote, before: readonly TypedPrompt[], text: string): TurnNote
+/** The order for `wish` took these prompts along: they stay, marked with it. What he typed since is not marked. */
+export function withOrdered(note: TurnNote, texts: readonly string[], wish: string): TurnNote
+/** The prompts for an order: `before` went with another wish; `now` are new, or went with `wish`, which the order goes on with. */
+export type Typed = { before: string[]; now: string[] }
+export function typedOf(typed: readonly TypedPrompt[], wish?: string): Typed
+/** Undefined: no turn runs. `by`: who started it; `his`: it holds a prompt of his. */
+export function withTurn(note: TurnNote, turn: { by: 'boss' | 'office'; his: boolean } | undefined): TurnNote
+/** The mail that was handed over and has no turn yet, the beginning of each (`MAIL_CHARS`, 200). */
+export function withMail(note: TurnNote, mail: readonly string[]): TurnNote
+```
 
 ### `src/core/fetch.ts` (PROTOCOL 10 The fetch) — the office's own fetch, as words
 
@@ -1105,7 +1707,7 @@ export const SCOPES: readonly ['system', 'global', 'local', 'worktree', 'command
 export type Scope = (typeof SCOPES)[number]
 /** One value of one setting. `key`: section and name in lower case, what stands between them (a remote's name, a url) as written. `local` and `worktree` are the repository's own config, which a member's copy shares. */
 export type Setting = { scope: Scope; key: string; value: string }
-/** The answer to `settingsWords()`: records `<scope>` NUL `<key>` LF `<value>` NUL in git's order. Only the first LF ends the key (a CR in front of it is dropped); an empty value is the key, LF and nothing; a key with no value at all is the key alone (value `''`). `''` → no record. A field in a scope's place that is none of the five words, or a scope with nothing behind it, is itself read as a record with the scope `local`, and the next field is looked at anew: a value whose place cannot be told is the repository's own. Undefined when the text is not empty and does not end with a NUL: it is no answer. */
+/** The answer to `settingsWords()`: records `<scope>` NUL `<key>` LF `<value>` NUL in git's order. Only the first LF ends the key (a CR in front of it is dropped); an empty value is the key, LF and nothing; a key with no value at all is the key alone (value `''`). `''` → no record. `unknown`, which Apple's git prints for the config it ships, is read as `system`. Any other field in a scope's place that is none of the five words, or a scope with nothing behind it, is itself read as a record with the scope `local`, and the next field is looked at anew: a value whose place cannot be told is the repository's own. Undefined when the text is not empty and does not end with a NUL: it is no answer. */
 export function parseSettings(stdout: string): Setting[] | undefined
 /** Why no fetch is made, as the words behind `not fetched by Crew: `. `its ssh program is not OpenSSH` · `the remote is reached by a helper program` (by its address, `addressSkip`, by its `vcs` setting, or by a proxy program of the repository's own config for a `git://` address) · `the repository's own config names a credential helper` · `the repository's own config names an ssh command Crew does not run by itself`. */
 export const NOT_OPENSSH: string
@@ -1261,29 +1863,119 @@ export function onRemotesWords(remotes: string[], base: string): string[]
 export function remoteWith(stdout: string, remotes: string[], base: string): string | undefined
 ```
 
-### `src/core/asks.ts` (PROTOCOL 10 Pane) — the questions the pane asks
+### `src/core/asks.ts` (PROTOCOL 10 Pane, Commands through the manager) — the questions the mod asks the boss
 
 ```ts
 /** The engine's tool behind `$.ui.ask`: `AskUserQuestion`. */
 export const ASK_TOOL: string
 /** A question and its two labels. Only `yes` goes on. */
 export type Ask = { question: string; yes: string; no: string }
+/** `no`, then `yes`: a bare Enter picks the first label. */
+export function askLabels(ask: Ask): string[]
 /** `Compact <seat>? Its chat history is replaced by a summary.` · `Compact` · `Cancel` */
 export function compactAsk(seat: string): Ask
 /** `Clear <seat>? It forgets its chat history. Its notes, its card and its open orders stay.` · `Clear` · `Cancel` */
 export function clearAsk(seat: string): Ask
 /** The question of the button `sync` as a seat's row carries it (`SeatRow.core.ask`, written by `coreRow` of `src/core/coresync.ts`): the question, and the text of each answer. `now` is null where no run of the member can start now; the question then ends with the reason. */
 export type SyncAsk = { question: string; now: string | null; later: string; no: string }
-/** The answers in the order they are offered: `now` (left out when null), `later`, `no`. Two or three labels. */
+/** The answers in the order they are offered: `no` (a bare Enter picks the first), `now` (left out when null), `later`. Two or three labels. */
 export function syncLabels(ask: SyncAsk): string[]
 /** What an answer orders: `now` only for the very label that was offered (a typed `now` beside `now · from ~$3.68` is none), `later` for the label of `later`, undefined for `no`, a text of his own and everything else. */
 export function syncPicked(ask: SyncAsk, answer: string): 'now' | 'later' | undefined
 /** A question the mod raised itself: the tool is `AskUserQuestion` and `origin.plugin` (set by the engine alone) is this plugin. The guard lets it pass. */
 export function ownAsk(tool: string, origin: { plugin: string }): boolean
-/** The ask rejected because the boss closed its dialog (the rejection's text holds `dismissed`): a cancel, with nothing to tell him. */
+/** The question of the manager's tool `command` (PROTOCOL 10 Commands through the manager): `Run /crew <shown>?`, `shown` being the command as `src/core/commands.ts` shows it, with the labels `Cancel` and `Run` in that order (a bare Enter picks the first). Only `Run` runs. `facts`: lines that stand under the question (what `allow` would open, what `back` and `now` would change). */
+export function commandAsk(shown: string, facts?: string[]): { question: string; labels: string[] }
+/** `Run`: the one label that runs the command. */
+export const COMMAND_RUN: string
+/** `NOT RUN: the boss said no.` · `NOT RUN: the boss said no to a crew command. Wait for his next prompt.` · `NOT RUN: the turn that asked has ended.` · `this session has no terminal` (the reason `unasked` gives where nothing is asked). */
+export const SAID_NO: string
+export const NO_AGAIN: string
+export const ASK_ENDED: string
+export const NO_TERMINAL: string
+/** `NOT RUN: the boss could not be asked (<reason>). Tell him the line to type: /crew <shown>` */
+export function unasked(reason: string, shown: string): string
+/** What came back from that question, as the model reads it: `Run` runs; `Cancel` and a rejection that `dismissed` reads are `SAID_NO`; a text of his own is `NOT RUN: the boss answered: <text on one line, at most 200 chars>. He did not choose Run: follow his words, and call again only if they ask for it.`; any other rejection is `unasked(askFailure(error), shown)`. `no`: `Cancel` and every rejection, not a text of his. */
+export function commandAnswer(answer: { picked: string } | { error: unknown }, shown: string): { run: true } | { run: false; text: string; no: boolean }
+/** The ask rejected because the boss closed its dialog (the rejection's text holds `dismissed` or `rejected`, in whatever case; Esc gives the second): a cancel, with nothing to tell him. The pane's questions and the tool `command` read it alike. */
 export function dismissed(error: unknown): boolean
 /** Why an ask that rejected for any other reason could not be answered, on one line of at most 120 chars, without the engine's own lead-in. */
 export function askFailure(error: unknown): string
+```
+
+### `src/core/commands.ts` (PROTOCOL 10 Commands through the manager) — a `/crew` command read for the manager's tool
+
+The pure part of the tool `command`: whether a text may run, in which group, and the text the question shows; how a
+command's text is split, for the typed `/crew` and the tool alike; the texts the model reads. No engine and no office
+in reach. The wiring runs the command through the same function as the typed `/crew` (`hooks/register.tsx`), handed
+the same `args`, so the group and the text as shown come from the same split words that function runs.
+
+```ts
+/** What follows the first `count` words of a command's arguments, as typed (the words counted at the spaces). */
+export function after(args: string, count: number): string
+/** The file of `bring <name> <file>` as the office gets it: `after(args, 2)` with one pair of quotes around it dropped. */
+export function bringFile(args: string): string
+/** The five texts of when the tool is open, in the order they are checked: `Only the manager runs crew commands.` · `NOT RUN: only the manager's own turn runs a crew command.` · `NOT RUN: no turn of the boss's is running.` · `NOT RUN: a turn that team mail started runs no crew command. Say in your last line what the boss should run.` · `NOT RUN: this turn was not started by a prompt of the boss's.` */
+export const NOT_MANAGER: string
+export const NOT_OWN_CALL: string
+export const NO_TURN: string
+export const MAIL_TURN: string
+export const NOT_HIS: string
+/** `NOT RUN: a crew command is one line of visible characters. The boss types this one himself.` · `NOT RUN: too long to show the boss in one question (400 characters at most). He types this one himself.` · `NOT RUN: a budget amount is digits only.` */
+export const UNSEEN_TEXT: string
+export const TOO_LONG: string
+export const BUDGET_DIGITS: string
+/** `NOT RUN: a name before the text holds a space. Write several names as orders,payments, with no space.` (a word before the rest of the line of `hire --custom`, `instruct` or `bring` holds a space) · `NOT RUN: a word holds both kinds of quote marks. The boss types this one himself.` (a word the question shows word by word) */
+export const SPACED_NAME: string
+export const MIXED_QUOTES: string
+/** The texts of PROTOCOL 10 Typed by the boss only: `init` and `open`; `hook`, `hooks` and `unhook`; `compact manager`. */
+export const OFFICE_TYPED: string
+export const HOOKS_TYPED: string
+export const OWN_COMPACT: string
+/** The main loop's own model made the call: no `agentId`, and the engine raised it (`raisedBy`, the call's `origin.plugin`, is `engine`). */
+export function modelsOwnCall(agentId: string | undefined, raisedBy: string): boolean
+/** `NOT RUN: /crew <sub> does not read "<word>". Send only the words it reads.` */
+export function extraWord(sub: string, word: string): string
+/** `crew command failed: <reason>`, on one line; behind it the way out (`wayOut` of `src/core/golive.ts`) where there is one. */
+export function commandFailed(error: unknown, way?: string): string
+/** The transcript line of a command the tool ran: `manager ran /crew <shown> · <the first line of the answer>`, each part cut to 200 characters. For `allow` and `deny` every line of the answer, joined by ` · ` and cut to 400. */
+export function ranLine(shown: string, answer: string): string
+/** `status`, `spend`, `permissions` and `catalog`: run, and leave no transcript line. */
+export function silentRun(sub: string): boolean
+/** The list of forms that `help`, the empty command and an unknown word answer: one form a line, the forms that run at
+ * once first, then those that ask, then `typed by the boss himself: /crew alone, init, open, hook, hooks, unhook,
+ * compact manager`. The forms are those of the README's table "All commands". */
+export const FORMS: string
+export type CommandGroup = 'now' | 'ask'
+/** What the tool does with one text. `forms` and `refused`: `text` is the answer, nothing runs and nothing is asked.
+ * `command`: `args` (the text with a leading `/crew` dropped) is what the shared function runs; `sub` its first word;
+ * `shown` the command as the question shows it; `group`. */
+export type CommandRead = { kind: 'forms'; text: string } | { kind: 'refused'; text: string } | { kind: 'command'; sub: string; shown: string; group: CommandGroup; args: string }
+/** Reads one text for the tool, in this order: a leading word `/crew` is dropped; no text, an empty one, `help` or a
+ * first word that is no command (matched as typed: `HIRE` is no command) → `forms`; a character that is not visible
+ * or not the plain space (a line break, a tab, any other control character, a format character, a line or paragraph
+ * separator, a space other than U+0020, the blank letters U+115F, U+1160, U+3164, U+FFA0, U+2800, the variation
+ * selectors, a lone surrogate, a private-use or unassigned code point) → `UNSEEN_TEXT`; `init`, `open` →
+ * `OFFICE_TYPED`; `hook`, `hooks`, `unhook` → `HOOKS_TYPED`; `compact manager` → `OWN_COMPACT`; a word shown word
+ * by word that holds both `"` and `'` → `MIXED_QUOTES`; a word before the rest of the line of `hire --custom`,
+ * `instruct` or `bring` that holds a space → `SPACED_NAME`; `shown` longer than
+ * 400 characters or the text as sent longer than 2,000 (counted in characters, not UTF-16 units) → `TOO_LONG`; a word
+ * the command would not read, and behind `allow` and `deny` an empty one or one of commas alone → `extraWord`; a `budget` amount that is neither `+` and digits nor digits (none at all
+ * too) → `BUDGET_DIGITS`. Else `command`.
+ * How many words each command reads: `status`, `instructions`, `changes`, `back`, `now` none; `spend`, `fetch`, `permissions`, `catalog` at most one; `pause`, `stop`,
+ * `close`, `fire`, `resume`, `run`, `talk`, `compact`, `clear`, `uninstruct` one; `budget`, `limit` two; `hire <path>
+ * [name]` at most two; `set`, `sync`, `bring`, `allow`, `deny`, `instruct` and `hire --custom` all that follows.
+ * The group: `now` for `status`, `spend`, `changes`, `permissions`, `catalog`, `deny`, and `pause`, `stop` and `close` with exactly one word (`pause all` asks);
+ * `ask` for every other command. `shown`: the words joined by one space each, a word that holds a space or is empty in
+ * double quotes, one that holds a quote mark in the quotes that keep it whole (single quotes around a word that holds a
+ * double one); for `hire --custom <name>`, `instruct <whom>` and `bring <name>`, those words joined the same way, a
+ * space, and the rest of the line as the office gets it (`after`, `bringFile`). */
+export function readCommand(command: unknown): CommandRead
+/** The origin kinds of a typed `/crew` that the boss raised himself: `composer`, `bridge`, `sdk`, `slack-ping`. A list of those that may run; every other kind (`unclassified` and kinds added later too) answers `TYPED_BY_BOSS` (`crew commands are typed by the boss`) and runs nothing. */
+export const TYPED_ORIGINS: ReadonlySet<string>
+/** True for a kind of `TYPED_ORIGINS`, and for no origin at all (an older engine, which ran every command). */
+export function typedByPerson(kind: string | undefined): boolean
+export const TYPED_BY_BOSS: string
 ```
 
 ### `src/core/coresync.ts` (PROTOCOL 10 A sync of a member's core) — a member's core and a sync of it, as decisions and words
@@ -1420,19 +2112,105 @@ target that was pushed over, marks that were pruned). The office that applies a 
 
 ---
 
+### `src/core/suite.ts` — the checks of a changed Crew, as text and data
+
+Pure. What the two commands of Claude Code and a headless start print, what of it speaks against a change, the books of
+the throwaway office, the words of a refusal. `src/io/checks.ts` runs it.
+
+```ts
+/** One test by its place (`file` with `/` on every system) · one that failed (`late`: it ran out of its time) · a run that came to its end. */
+export type TestName = { file: string; name: string }
+export type TestFailure = TestName & { detail: string; late: boolean }
+export type Suite = { tests: TestName[]; failures: TestFailure[] }
+/** The name a file that could not be loaded has among the failures. */
+export const NOT_LOADED: string
+/** The output of `claude plugin test`. Undefined without its last line, or when its counts are not those of its lines. */
+export function readSuite(stdout: string): Suite | undefined
+/** The last test file that was printed: a suite that hangs hangs there or in the file after it. */
+export function lastFile(stdout: string): string | undefined
+/** The failures `known` does not have (file and name) · what failed in both runs · how many tests of `before` are not in `after`: by name, whatever file they stand in; a test that is gone is no removed one when a new test of its file shares two thirds of the words of its name (it was renamed). */
+export function newFailures(suite: Suite, known: TestName[]): TestFailure[]
+export function failedTwice(first: Suite, second: Suite): Suite
+export function removedTests(before: TestName[], after: TestName[]): number
+/** The failing tests with their details, at most 4,000 characters, with the number of those left out. */
+export function failuresText(failures: TestFailure[]): string
+/** A kept result, `<home>/.crew/checked/<tree id>.json`: its text, and back. Undefined for a damaged one and for one made under another Claude Code. */
+export type Kept = { v: 1; at: number; claude: string; pass: number; fail: number; tests: Record<string, string[]>; failed: Record<string, string[]> }
+export function keptText(suite: Suite, claude: string, at: number): string
+export function keptOf(text: string | undefined, claude: string): Suite | undefined
+/** The errors and warnings of a failed `claude plugin validate --strict` with the file each is about, at most 1,500 characters. */
+export function complaints(output: string, folder: string): string
+/** A headless start: Crew's tools by their bare names, and the lines and the status it showed. */
+export type Start = { tools: string[]; said: string[] }
+export function readStart(stdout: string): Start
+/** What Crew's own code threw, and why its office stopped, from the debug log of a start · which of its hooks threw, by the event's name. */
+export function errorsOf(log: string | undefined): string[]
+export function threwIn(errors: string[]): string[]
+/** The first line that says the office does not work; judged by how a line begins. */
+export function troubleOf(said: string[]): string | undefined
+/** The crew file of the trial office: the same team, everybody paused and custom, nothing that reaches out of the trial, new conversation ids for all (`renamed`: old → new). */
+export type TrialIds = { office: string; claude: string | null; terminal: string[] | null; next: () => string }
+export function trialBooks(crew: CrewFile, ids: TrialIds): { crew: CrewFile; renamed: Record<string, string> }
+/** host.json or ledger.json for the trial office, unknown fields kept: the new ids, nothing in progress, no mail for the main session · the counter of each outbox. */
+export function trialText(text: string, renamed: Record<string, string>): string
+export function trialCounters(text: string): Record<string, number>
+/** The script that stands in for `claude` when the launcher is run (it writes down where and with what it was started) · what it wrote; undefined when it was not started. */
+export function standInText(platform: Platform, said: string): string
+export function startedOf(text: string | undefined, platform: Platform): { folder: string; args: string[] } | undefined
+/** The name of a throwaway folder, and when it was made by that name. */
+export function trialName(now: number, chance: string): string
+export function trialTime(name: string): number | undefined
+```
+
 ## io
 
 ### `src/io/sys.ts`
 
 ```ts
 import type { EngineInterface } from 'claude-code'
-/** The only file that touches `$.fs`, `$.process`, `$.store`, `$.model`, `$.clock`, `$.env`. Reads home once (`USERPROFILE`, else `HOME`). `real` = `$.fs.stat(path, { resolve: true })` → `{ path: realPath ?? path, kind }`, undefined when missing. `storeKeys` = `$.store.keys()`. `sshEnv` = two `$.env.get` calls, `GIT_SSH_COMMAND` and `GIT_SSH`, each name spelled out at the call (one that cannot be read counts as unset). `exec` = `$.process.run(argv, { cwd?, timeoutMs?, stdin?, env? })` (`env` is handed on as a copy; not run: that a variable set to the empty text reaches a child as set and empty was never watched through the engine, and on Windows it may count as unset) (a time limit is cut to the engine's ten minutes; without one the engine's own 30 s hold); it never rejects. `$.process.run` rejects both for a command that cannot start and for one still running at its limit, and nothing in the rejection is declared to tell the two apart, so the clock does: `$.clock.now()` is read before the call and after a rejection, and a rejection at least the limit less 50 ms after the start answers `failed: 'time'`, an earlier one (and one where the clock cannot be asked) `failed: 'start'`. So every `exec` of the mod, git's too, reads the clock once more. An answer of which the engine handed on only the first part of standard output (it keeps 4 MiB of a stream) answers `cut: true`; what standard error lost is not marked. Not run: no real command was ever left to run into its limit, how early the engine's timer fires was never measured, and no real command ever wrote more than the engine keeps. */
+/** The only file that touches `$.fs`, `$.process`, `$.store`, `$.model`, `$.clock`, `$.env`. Reads home once (`USERPROFILE`, else `HOME`). The four `store…` calls are `registryOf` (below), which gets `$.store` only for the rows an older Crew left. `claude` = `CLAUDE_CONFIG_DIR` and `.claude.json` in it, else `<home>/.claude` and `<home>/.claude.json`; read once. `remove` = `$.fs.remove`, `rename` = `$.fs.rename`; an engine that has no such call counts as one that refuses. `real` = `$.fs.stat(path, { resolve: true })` → `{ path: realPath ?? path, kind }`, undefined when missing. `sshEnv` = two `$.env.get` calls, `GIT_SSH_COMMAND` and `GIT_SSH`, each name spelled out at the call (one that cannot be read counts as unset). `exec` = `$.process.run(argv, { cwd?, timeoutMs?, stdin?, env? })` (`env` is handed on as a copy; not run: that a variable set to the empty text reaches a child as set and empty was never watched through the engine, and on Windows it may count as unset) (a time limit is cut to the engine's ten minutes; without one the engine's own 30 s hold); it never rejects. `$.process.run` rejects both for a command that cannot start and for one still running at its limit, and nothing in the rejection is declared to tell the two apart, so the clock does: `$.clock.now()` is read before the call and after a rejection, and a rejection at least the limit less 50 ms after the start answers `failed: 'time'`, an earlier one (and one where the clock cannot be asked) `failed: 'start'`. So every `exec` of the mod, git's too, reads the clock once more. An answer of which the engine handed on only the first part of standard output (it keeps 4 MiB of a stream) answers `cut: true`; what standard error lost is not marked. Not run: no real command was ever left to run into its limit, how early the engine's timer fires was never measured, and no real command ever wrote more than the engine keeps. */
 export function sysOf($: EngineInterface): Promise<Sys>
 /** Minutes east of UTC on this machine at `ts`, summer time included: the zone the calendar month of the spend record is counted in. Costs no call to the engine. */
 export function localOffset(ts: number): number
 /** `CREW_SEAT` / `CREW_OFFICE` of this process; both are then cleared with `$.env.set(name, undefined)`. `run` is `CREW_RUN`, the mark of a member's run, read and left in place: a session with no seat that carries it was started from inside a run (PROTOCOL 1). Three environment reads, one literal name each. */
-export function takeSeatEnv($: EngineInterface): Promise<{ seat?: string; office?: string; run?: string }>
+/** `change` is `CREW_CHANGE`, the wish about Crew a run works on: read and cleared like the first two. */
+export function takeSeatEnv($: EngineInterface): Promise<{ seat?: string; office?: string; run?: string; change?: string }>
+/** `CREW_SEAT` and `CREW_KIT`, for what a session holds back before it has a role (PROTOCOL 19). Read and left in place: a load of new code reads them again. */
+export function kitEnv($: EngineInterface): Promise<{ seat?: string; kit?: string }>
+/** `CLAUDE_JOB_DIR`: the engine's own folder of a background session; undefined when it is not set. */
+export function jobFolder($: EngineInterface): Promise<string | undefined>
+/** Takes a member's variables out of a background session that is not the member's (PROTOCOL 1 A conversation that moves): `CREW_KIT`, and of the others those that hold what Crew alone writes. */
+export function dropMemberEnv($: EngineInterface): Promise<void>
+/** Gives a member's window that was moved what its own window was opened with: `CREW_KIT`, and the variables of `remoteEnv` that `env` names. False when one of them could not be written: the session then takes no seat. */
+export function giveMemberEnv($: EngineInterface, kit: string, env: Readonly<Record<string, string>>): Promise<boolean>
 ```
+
+### `src/io/registry.ts` — the registry's rows as files (PROTOCOL 2 The registry)
+
+```ts
+/** What it needs of the machine: `Sys` without the calls it answers itself. */
+export type RegistrySys = Pick<Sys, 'now' | 'read' | 'write' | 'list' | 'real' | 'remove' | 'rename' | 'sleep' | 'log' | 'home'>
+/** The engine's store of this plugin id, where an older Crew kept the rows. */
+export type OldStore = { get: (key: string) => Promise<unknown>; set: (key: string, value: unknown) => Promise<void>; keys: () => Promise<string[]> }
+export type Registry = Pick<Sys, 'storeGet' | 'storeSet' | 'storeEnsure' | 'storeKeys'>
+/** The name of a key's file: at most 40 readable characters, `-`, `hash16(key)`, `.json`. */
+export function rowFile(key: string): string
+/** `<home>/.crew/registry`; undefined without a home folder that can hold it (none, not absolute, a network path). */
+export function registryDir(home: string | undefined): string | undefined
+/** The registry of this computer. Without a folder for it all four calls are the old store's. */
+export function registryOf(sys: RegistrySys, old: OldStore): Registry
+```
+
+- `storeGet`: the row's file, else the old store. A read that gives nothing while `sys.real` says that the file is there
+  counts as a file being written, as text that does not parse does: read 5 times, 50 ms apart, then a rejection. The old
+  row is never the answer for a file that cannot be read.
+- `storeSet`: temporary file (`<row file>.<uuid>.tmp`), rename (5 tries, 30 ms apart), else a write in place. Sets of one
+  key by one process are put in line. When the temporary file cannot be written the set rejects and the row is as it
+  was. A set of undefined writes a file without `value`: the key reads as undefined, is not listed, and hides an old row.
+- `storeKeys(prefix)`: only files whose name can belong to such a key are read. A file that cannot be read, and an old
+  store that cannot, are logged and passed. Removes temporary files older than a day; nobody waits for that.
+
+Not run: Windows, and an engine without `$.fs.rename` (every set would then take its 120 ms of tries and write in place).
 
 ### `tests/helpers/fakesys.ts` — an in-memory `Sys`
 
@@ -1446,6 +2224,7 @@ export type FakeSys = Sys & {
   files: Map<string, string>
   /** Symbolic links: a path → where it leads. `real` and the file calls follow one wherever it sits in a path. */
   links: Map<string, string>
+  /** The registry's rows by their keys, with no files behind them (what the files are held to is `tests/registry.test.ts`). */
   store: Map<string, unknown>
   clock: { now: number }
   spawned: SpawnRequest[]
@@ -1461,14 +2240,17 @@ export type FakeSys = Sys & {
   /** Make the next `count` reads of `path` answer `text` instead of the stored file (half-written file tests). */
   failRead: (path: string, text: string, count: number) => void
   logs: string[]
+  /** When each file was last changed, by `key` of its path; one that is not named has time 0. */
+  written: Map<string, number>
   /** What `sshEnv` answers: the two variables of the environment that name git's ssh program. Default: neither is set. */
   ssh: { command?: string; program?: string }
 }
-export function fakeSys(init?: { files?: Record<string, string>; now?: number; home?: string }): FakeSys
+/** `claude`: what `CLAUDE_CONFIG_DIR` names; without it `Sys.claude` follows from `home`. */
+export function fakeSys(init?: { files?: Record<string, string>; now?: number; home?: string; claude?: string }): FakeSys
 ```
 `real` answers the path itself for an existing file or folder, follows `links`, and answers a link that leads nowhere
 as it was spelled with kind `other`. `sleep` resolves at once and adds `ms` to `clock.now`: time never passes by itself.
-The store hands back JSON copies. A child that cannot start answers code -1 with the reason on stderr, like `exec`.
+The registry's rows are JSON copies. A child that cannot start answers code -1 with the reason on stderr, like `exec`.
 `execs` records each command's `env` too, as a copy made when the command was started, and the handler of `onExec`
 gets a copy of its own.
 Beside it: `tests/helpers/world.ts` (a pure world for scheduler tests: the office's state and the way the office
@@ -1477,7 +2259,8 @@ settles a run, and is changed together with `src/host/host.ts`), `tests/helpers/
 machine, the real office and member side, each child played the way `claude -p` behaves), `tests/helpers/kit.ts`
 (the engine beneath the plugin, for the tests of the wiring), `tests/helpers/fakegit.ts` (`fakeGit(fake)`: `git` on
 the fake machine for every test that goes through a real hire — the commands `src/io/git.ts` runs, answered from
-repos a test declares, with answers recorded from git 2.50.1, and the programs that copy a file for `/crew bring`;
+repos a test declares, with answers recorded from git 2.50.1, and the programs that copy files for `/crew bring` and for a skill (`cp -p`, `robocopy`; one file to a name or
+several into a folder, each with the time of its original);
 `status --branch` on a branch and `log -1 --format=%h` are recorded, the branch line of a detached commit and of a
 repository without a commit are written as git's source writes them, not recorded; `rev-parse --absolute-git-dir`
 is recorded too: `<top>/.git` for a main working tree, also asked below its top, `<top>/.git/worktrees/<name>` for
@@ -1491,8 +2274,10 @@ name, `.` for a local one, and the ref there), `config` (the settings of the rep
 `local`, by their key: section and name in lower case, a remote's name or a url between them as written), `scoped`
 (every other value git reads, each with its place: `system`, `global`, `worktree`, `command`, or one more `local`
 value; `value: null` is a key written with no value), `refs` (packed refs with their commits), `tips` (what each
-remote holds), `behind` (the answer of a count, by `<a>..<b>`), `started` (every program a fetch would have started
-because the repository names it; the fake starts none and writes each one down).
+remote holds), `behind` (the answer of a count, by `<a>..<b>`), `started` (every program git would have started
+because the repository names it; the fake starts none and writes each one down). `core.fsmonitor` in `config` is noted
+there by `status`, `ls-files` and `worktree add`, once each, unless a `-c` word of the command switches it off, as
+recorded.
 The fake reads the `-c` words of a command, the last word for a key before the repository's `config`. In a repository
 that borrows objects from another one (a file `.git/objects/info/alternates` on the fake disk) a fetch does what was
 recorded: with `core.alternaterefscommand` named and not switched off by the command, that command is noted in
@@ -1512,9 +2297,14 @@ one branch (nothing when nothing moved, ` <old> <new> <ref>` for a move, `*` and
 own file written, `fatal: couldn't find remote ref` and exit 128, two `fatal:` lines for a remote that is no
 repository); `rev-parse <ref>…` (a commit for each ref; at the first it does not know, the word itself, `fatal:
 ambiguous argument` and exit 128; `--symbolic-full-name HEAD`); `rev-list --count <a>..<b> --`; `git remote` (the
-names, sorted); `for-each-ref --format=%(refname) <ref>…` (each ref that is there or lies below a word). The fake
+names, sorted; with `-v` two lines for each, `(fetch)` and `(push)`, written and not recorded); `for-each-ref --format=%(refname) <ref>…` (each ref that is there or lies below a word). The fake
 counts nothing itself, and it cannot tell a forced update, a fetch that lost against another git, one that met a lock
-file or one that would have asked: a test scripts those answers)
+file or one that would have asked: a test scripts those answers),
+`tests/helpers/rights.ts` (`mayNot(id)`, the exact refusal for one permission; `lackIn(deny)`, a text with any such
+refusal as the one word `NOT_GIVEN`; `withRights(...ids)` and `EVERYTHING`, rights to judge by),
+`tests/helpers/remote-rows.ts` (`GIT_ROWS`, `GH_ROWS`, `AZ_ROWS`, `PACKAGE_ROWS`: a command line for every row of the
+tables of PROTOCOL 19 with what it needs, and `FREE`, lines that need nothing; `tests/remote.test.ts` holds
+`needsOf` to them and `tests/guard-rights.test.ts` the guard)
 and `tests/helpers/wake.ts` (`wake({ sys, office }, seat, text?)`: an urgent notice of the office's own that starts a
 run of `seat`, opens no item and expects nothing back; what the tests wake a member with).
 
@@ -1526,7 +2316,9 @@ stream a run writes, tool call by tool call. Nothing waits on real time.
 
 ```ts
 /** `members`: seeded as hired and started. `policy`: over the defaults. */
-export function simOf(init?: { members?: string[]; policy?: Partial<Policy>; claude?: string }): Promise<Sim>
+export function simOf(init?: { members?: string[]; policy?: Partial<Policy>; claude?: string; offsetMin?: number; readings?: boolean; load?: string; changes?: boolean; gear?: (fresh: boolean) => Promise<Gear> }): Promise<Sim>
+/** `gear`: what the boss has that can be assigned (`HostDeps.have`), in place of the look at the fake machine. */
+/** `changes`: this crew can change Crew itself (PROTOCOL 17). `sim.changing` then has the store (`tests/helpers/fakestore.ts`), what the checks answer (`checked`) and what was asked of them; a run of `crew-dev` has `run.edit(name, text)` for its clone, `run.release(input)` and `run.env`. */
 /** What a member's model does in a run: it calls `run.send` / `run.card`, may `run.work` (time and tokens), `run.seen()` (the office took in what it sent) or await `run.stopped` (a run that never ends by itself). */
 export type Script = (run: MemberRun) => Promise<Ending | void> | Ending | void
 /** A gate a test opens: `await held.opened` in a script, `held.open()` in the test. */
@@ -1537,7 +2329,8 @@ A `Sim` holds the office (`office`), what happened (`runs`, `trace`, `handed`, `
 office asked to end), what a test sets (`script(seat, fn)`, `onMail(fn)` for the manager's model, `left` = processes a
 run left running, `elsewhere` = sessions open in another terminal) and the knobs of the machine (`knobs`: `agentsDown`,
 `noMod`, `cannotStart`, `unreadable`, `refuseMail`, `mailGate`, `compactFails`, `compactGate`, `slowAnswer`,
-`staleTask`, `triage`, `diskFull`, `cache`, …). A script's `run.compacts()` lets the engine compact the conversation
+`staleTask`, `triage`, `diskFull`, `session`, `cache`, …). `session` is what the manager's session says it has (`SessionGear`;
+nothing at the start, undefined = it does not say). A script's `run.compacts()` lets the engine compact the conversation
 in the middle of the run: the stream shows the boundary and the run goes on from the summary (the boundary's fields
 are those of the recorded `/compact` run; one the engine made by itself was never recorded, and its `trigger` word
 is the simulator's own). `cache` is `'5m'`, `'1h'` or undefined: how long the cache entries
@@ -1551,15 +2344,18 @@ Time: `tick(ms)` moves the clock and lets the office look once; `pass(ms)` does 
 (the boss had a turn in the member's window: a test that only writes a window's line has made none, and the run
 after it would be refused with "no conversation").
 `boss(turn)` is a prompt of the boss that goes to the manager's model; `settle()` waits until nothing moves and checks
-that the office says the same; `restart()` and `another(nonce)` are a new session and a second terminal on the folder.
+that the office says the same; `restart()` and `another(nonce)` are a new session and a second terminal on the folder;
+`another(nonce, load)` with the running office's nonce is a later load of the code in its own process.
 
 ### `tests/helpers/kit.ts` — the engine beneath the wiring (for `tests/register.test.tsx`)
 
 `claude plugin test` loads the plugin and hands a test an `on` whose hooks sit beneath it: they stand for the engine.
-`machine(on, init)` is those hooks on one `FakeSys`: disk, store, environment, clock and processes in memory, the
+`machine(on, init)` is those hooks on one `FakeSys`: disk, the old store (`sys.store`; a test reads and writes the
+registry's rows through `registry`, which looks at the files first, as the plugin does), environment, clock and processes in memory, the
 session record (`session.id`, `session.turns`), and a record of everything the plugin asked the engine for (`prompts`,
 `tools`, `commands`, `lines`, `toasts`, `status`, `asked`). What a test wants the engine to do differently is a field
-of the machine (`entering`, `diskFull`, `places`, `live`, `hangs`: a command that does not come back and is ended at
+of the machine (`usage.skills`: the skills the engine's breakdown of the context lists, undefined = it gives no
+breakdown; `entering`, `diskFull`, `places`, `live`, `hangs`: a command that does not come back and is ended at
 its own time limit; `answers(argv, opts)`: how a command that is neither git nor `claude` ends, which is how a test
 plays a hook of the boss's: its exit code and what it wrote, `failed: 'time'` for one still running at its limit
 (the call then waits out the limit on the test's clock and rejects, as the engine does), undefined for a command
@@ -1570,12 +2366,22 @@ hook: a hook registered twice fails the load. No test starts a real process.
 The model is a script too: `steps` is what it asks for at each `turn.step` that reaches it (a list of tool calls per
 step; none left = it answers `ok` and ends), and `requests` counts the steps that reached it.
 
+### `tests/helpers/reload.ts` — one process that loads the mod more than once (for `tests/reload.test.ts`, `tests/change-reload.test.ts`)
+
+`claude plugin test` loads the plugin once for each test, so a hot reload cannot be seen there. `processOn(sys, init)` is
+a process played by hand, with a `$` that has the calls these tests walk through: `load()` runs the mod's own `register`
+on a fresh set of hooks and raises `session.start`, while disk, clock and `$.state` stay; what the load before still has
+under way goes on, except its children: a new load ends them. `asked` counts what makes the engine look (a tool the mod
+calls itself) and its reload command, and the test answers with `load()` (tests/change-reload.test.ts). `clear(load, id)` does what the engine was measured to do at a `/clear`, in its order. `hold(path)`
+keeps the next write (or read) of a file waiting. Several processes can stand on one `FakeSys`, each with a `$.store` of
+its own: two terminals, or two copies of the mod.
+
 ### `src/io/office.ts` — all reads and writes of office files, on a `Sys`
 
 `loadHost` reads one more field of a seat's stats: `launchBase`, a text of at most 512 chars, left out when the
 books do not name one. It reads `coreMarks` and `coreSync` (PROTOCOL 10 A sync of a member's core) as a stranger's
 text too, with `coreMarksOf` and `coreSyncOf` of `src/core/coresync.ts`; each is left out when the books name none,
-and neither is written for a seat that has none.
+and neither is written for a seat that has none. So are `refused` (PROTOCOL 19), the rows of what was refused, at most 8, `refusedAt` and `refusedTold`.
 
 ```ts
 export function officePaths(office: string): {
@@ -1587,15 +2393,20 @@ export function officePaths(office: string): {
   spendDir: string; spendFile: (month: string, nth: number) => string   // `.crew/spend/2026-11.jsonl`; `nth` 2, 3 …: `2026-11.2.jsonl`
   costless: (seat: string) => string                                     // `.crew/nocost/<seat>`
   windowDir: string; windowFile: (seat: string) => string                // `.crew/window/<seat>.jsonl`
-  openDir: string; openSettings: string                                  // `.crew/open`, `.crew/open/window.json`
+  openDir: string                                                        // `.crew/open`: the window scripts
+  kitDir: string; kit: (seat: string) => string                          // `.crew/kit`, `.crew/kit/<seat>.json`
+  kitSettings: (seat: string, start: 'run' | 'window') => string         // `.crew/kit/<seat>.run.json`, `.window.json`
+  kitCopies: (seat: string) => string                                    // `.crew/kit/<seat>.copies.json`: the names of the copies the office laid below `skills`
+  refusedDir: string; refused: (seat: string) => string                  // `.crew/refused`, `.crew/refused/<seat>.jsonl`
+  skills: (seat: string) => string                                       // `members/<seat>/.claude/skills`: the copies of the boss's skills
   harness: string; harnessCopy: string                                   // `<office>/harness.json` (the boss's), `.crew/harness.json` (the office's copy)
   hookLogDir: string; hookLog: (seat: string) => string                  // `.crew/harness`, `.crew/harness/<seat>.jsonl` (the lines the boss's hooks left in that member's runs)
   hookHome: string                                                       // `.crew`: the folder every command of a hook is started in; no model can write there
 }
 /** Parse; on failure retry up to 3 times 50 ms apart (`sys.sleep`); then undefined. A missing file is undefined at once. */
 export function readJson<T>(sys: Sys, path: string): Promise<T | undefined>
-/** crew.json, else crew.bak.json, through `normalizeCrew(raw, office)`. `ok` with the crew; `none` when neither exists; `broken`, naming the first of the two that is there, when one exists and neither is a crew (PROTOCOL 2). */
-export function loadCrew(sys: Sys, office: string): Promise<{ state: 'ok'; crew: CrewFile } | { state: 'none' } | { state: 'broken'; path: string }>
+/** crew.json, else crew.bak.json, through `normalizeCrew(raw, office)`. `ok` with the crew; `none` when neither exists; `broken`, naming the first of the two that is there, when one exists and neither is a crew (PROTOCOL 2). `lost`: `lostRights` of the file; absent for one that knows the catalog. */
+export function loadCrew(sys: Sys, office: string): Promise<{ state: 'ok'; crew: CrewFile; lost?: { name: string; words: string[] }[] } | { state: 'none' } | { state: 'broken'; path: string }>
 export function saveCrew(sys: Sys, office: string, crew: CrewFile): Promise<void>      // `storedCrew(crew, office)` to the file, then .bak
 /** The boss's `harness.json` as it parses, for the office alone to read (a session reads `loadHarness`). `none`: there is no such file. `broken`: it is there and `why` it cannot be used: `not valid JSON` (after the retries of every JSON file here; he may be saving it this moment) or `cannot be read` (`sys.real` tells a file that cannot be read from one that is not there). */
 export function readHarnessFile(sys: Sys, office: string): Promise<{ state: 'ok'; value: unknown } | { state: 'none' } | { state: 'broken'; why: string }>
@@ -1638,24 +2449,33 @@ export function loadCards(sys: Sys, office: string, names: string[]): Promise<Re
 export function saveCard(sys: Sys, office: string, card: Card): Promise<void>          // .json and .md
 /** Text of an office-relative file, cut at `max` chars; undefined when missing or when the path leaves the office. */
 export function readAttachment(sys: Sys, office: string, rel: string, max: number): Promise<string | undefined>
-export function registerSeat(sys: Sys, sessionId: string, office: string, seat: string): Promise<void>
-export function lookupSeat(sys: Sys, sessionId: string): Promise<{ office: string; seat: string } | undefined>
-export function forgetSeat(sys: Sys, sessionId: string): Promise<void>               // stores null: the store has no delete
-/** Store key `crew:<product>` → `{ office }`, and the product's entry in the row `crews` (name → folder: what `/crew open` lists). The row has no writer of its own, so it is read and written whole; when that fails the office is registered all the same. */
+/** Registry row `seat:<sessionId>`. `from`: the conversations a member's window held the seat under before a `/clear` typed there; left out of the row when there are none. `moved`: the id the conversation had before it was moved to this session. */
+export function registerSeat(sys: Sys, sessionId: string, office: string, seat: string, from?: string[], moved?: string): Promise<void>
+export function lookupSeat(sys: Sys, sessionId: string): Promise<{ office: string; seat: string; from?: string[]; moved?: string } | undefined>
+export function forgetSeat(sys: Sys, sessionId: string): Promise<void>               // stores null: no row's file is deleted
+/** Registry row `crew:<product>` → `{ office }`, and the product's entry in the row `crews` (name → folder: what `/crew open` lists). The row has no writer of its own, so it is read and written whole; when that fails the office is registered all the same. */
 export function registerCrew(sys: Sys, product: string, office: string): Promise<void>
 /** The row `crews` as it was stored: name → folder. Empty when there is none or it cannot be read. */
 export function storedCrews(sys: Sys): Promise<Record<string, string>>
-/** The folders the rows `crew:<product>` name (`sys.storeKeys`): an office that was registered before the row `crews` was kept has only that. Empty when the store's keys cannot be listed. */
+/** The folders the rows `crew:<product>` name (`sys.storeKeys('crew:')`): an office that was registered before the row `crews` was kept has only that. Empty when the keys cannot be listed. */
 export function registeredCrews(sys: Sys): Promise<string[]>
 export function lookupCrew(sys: Sys, product: string): Promise<string | undefined>
-/** The office heartbeat (PROTOCOL 1 One office): reads `office:<office>` (the folder in its `key` form); `mine` when absent, stale (beat 45 s old or more) or the same nonce — and then writes `{ nonce, beat: now }`, unless its own beat is younger than 10 s; `other` otherwise, and nothing is written. A store that cannot be read or written is logged and answers `mine`. */
-export function beat(sys: Sys, office: string, nonce: string, now: number): Promise<'mine' | 'other'>
-/** Whether an office runs this folder now, whichever process it is in: its beat is younger than 45 s. A member's own window asks. One store read; never rejects. */
+/** A right row in the registry's files for everybody in crew.json: `seat:<id>` of the manager and of each member, `crew:<product>`, the product in `crews` (`Sys.storeEnsure`: what is right is not written again). An office asks when it takes its folder. Never rejects; a row that cannot be written is logged, and a list `crews` that cannot be read is made again from the rows `crew:<product>`, as `registerCrew` does. */
+export function registerTeam(sys: Sys, office: string, crew: CrewFile): Promise<void>
+/** The id of one load of the mod's code: how long the process has run, in microseconds (not the time of day, which can be set back; where the engine has no such count, the time of day), `-`, a uuid. */
+export function newLoad(at?: number): string
+/** Who asks for the beat: its load, and what it is to the folder: `new` = has not looked yet, `view` = looked and another office held it, `holds`. */
+export type Load = { id: string; state: 'new' | 'view' | 'holds' }
+/** The office heartbeat (PROTOCOL 1 One office): reads `office:<office>` (the folder in its `key` form); `mine` when absent, stale (beat 45 s old or more) or the same nonce — and then writes `{ nonce, beat: now, load }`, unless its own beat is younger than 10 s and names this load; `other` otherwise, and nothing is written; `replaced` when the nonce is this one and a later load of the code has written the row (of two ids that do not say when they were made, the holder's is the old one), never at an office's first look. Without `load` the row has none and nothing is ever replaced. A registry that cannot be read or written is logged and answers `mine`. */
+export function beat(sys: Sys, office: string, nonce: string, now: number, load?: Load): Promise<'mine' | 'other' | 'replaced'>
+/** Whether a later load runs this process's office by now: the same question, and nothing is written. A row that cannot be read answers false. */
+export function replaced(sys: Sys, office: string, nonce: string, load: Load): Promise<boolean>
+/** Whether an office runs this folder now, whichever process it is in: its beat is younger than 45 s. A member's own window asks. One registry read; never rejects. */
 export function officeAlive(sys: Sys, office: string, now: number): Promise<boolean>
-/** Whether an office other than this nonce's own holds the folder right now: a look at the beat that writes nothing (a session that only asks must not take the folder from anybody). A store that cannot be read answers false. */
+/** Whether an office other than this nonce's own holds the folder right now: a look at the beat that writes nothing (a session that only asks must not take the folder from anybody). A row that cannot be read answers false. */
 export function held(sys: Sys, office: string, nonce: string, now: number): Promise<boolean>
-/** Makes this nonce's own beat stale, so the next office on the folder need not wait 45 s. Another nonce's beat is left alone. Never rejects. */
-export function unbeat(sys: Sys, office: string, nonce: string): Promise<void>
+/** Makes this nonce's own beat stale, so the next office on the folder need not wait 45 s. Another nonce's beat is left alone, and so is that of a later load. Never rejects. */
+export function unbeat(sys: Sys, office: string, nonce: string, load?: Load): Promise<void>
 ```
 
 ### `src/io/hooks.ts` (PROTOCOL 16) — the boss's hooks as they run
@@ -1675,6 +2495,8 @@ export type HooksDeps = {
   seat: string
   /** A member's session: when the copy of the harness cannot be read, every tool call but Crew's own is refused. The manager's terminal (`false`): the last list that was read stays in force, and before any was read no hook runs. */
   closed: boolean
+  /** The session of `crew-dev`: of the hooks for `all` it has only those `before` a call (`byName`). */
+  apart?: boolean
   /** Where a line for the boss goes: the transcript of a terminal a person sits at, or the seat's file in a member's run. Called once for each hook and reason while the list of hooks stays as it is. It may reject: a line that cannot be left stops nothing. */
   line: (line: HookLine) => void | Promise<void>
 }
@@ -1729,6 +2551,8 @@ export function liveSessions(sys: Sys, claude: string[]): Promise<string[] | und
 ```ts
 /** A path with its links resolved: the real path of its deepest existing ancestor, plus what lies below it. A home spelling is read under the home folder first. Undefined when it cannot be known: nothing on the way is there, the home folder is needed and not known, or the way leads through a link that leads nowhere. */
 export function realOf(sys: Sys, path: string): Promise<string | undefined>
+/** Where Claude Code keeps what is the boss's own, its folder and the file with the MCP servers, in every spelling a call may name: at home, where `CLAUDE_CONFIG_DIR` puts them, and where a link of either, or of what `CLAUDE_KEEPS` names in the folder, leads. `cwd`: where a name that is no whole path is read from. Never rejects. */
+export function claudePlaces(sys: Sys, cwd: string): Promise<string[]>
 /** The link-resolved form of every path a tool call names, keyed as `toolPaths` gives them (what `guardTool` takes as `real`). `unresolved`: the first path whose real place could not be found; a caller that fails closed refuses then. */
 export function realPaths(sys: Sys, tool: string, input: Record<string, unknown>, cwd: string): Promise<{ real: Record<string, string>; unresolved?: string }>
 ```
@@ -1746,12 +2570,41 @@ export function end(sys: Sys, pids: number[]): Promise<void>
 export function endLeftovers(sys: Sys, sessionIds: string[]): Promise<number>
 ```
 
+### `src/io/checks.ts` — the checks a changed Crew goes through before it goes live
+
+In a folder of its own, `<home>/.crew/trial/<name>/`, that is removed at the end: `claude plugin validate --strict`; four
+headless starts on one throwaway office (the version before, the changed one, the version before again, the changed one as
+a run of the member that changes Crew), and between them one run of the launcher the changed one wrote, with a stand-in
+for `claude`; the suite. For the starts the versions lie in that office's live folder, `office/.crew/live`, as they will;
+each suite runs in a plain folder `v/<id>`, as in the member's clone, since a test may depend on where Crew was loaded
+from. A fault the version before has on this computer too is passed over.
+
+The engine ends the code behind a tool call that has waited for some seconds with no command of its own running (measured:
+40 s; its declarations name 10 for other builds). So while a `check` waits for a baseline a command that sleeps runs
+beside it (`waited`; the one for Windows was never run).
+
+```ts
+export type Version = { commit: string; tree: string }
+export type Fill = (commit: string, folder: string) => Promise<string | undefined>
+export type BaselineInput = { home: string; fill: Fill; base: Version; progress?: (line: string) => void }
+export type CheckInput = BaselineInput & { next: Version; books: { crew: CrewFile; host?: string; ledger?: string }; dev: string }
+/** `removed`: tests of the version before that are gone. `known`: faults passed over. `refused`: what is wrong and what was seen, for a model. */
+export type CheckEnd = { removed: number; known: number } | { refused: string }
+export type Checks = { check: (input: CheckInput) => Promise<CheckEnd>; baseline: (input: BaselineInput) => Promise<void> }
+/** One pair for one session. `baseline` runs the suite of `base` ahead of time; a `check` that comes meanwhile waits for it. Neither rejects. */
+export function checksOf(sys: Sys, claude: string[]): Checks
+/** The path of a new throwaway folder (nothing is made) · removes one with everything in it: false when something is left, and for any path that is not directly below `<home>/trial`. */
+export function trialFolder(sys: Sys, home: string): Promise<string>
+export function dropTrial(sys: Sys, home: string, path: string): Promise<boolean>
+```
+
 ### `src/io/git.ts` — the questions asked of `git` (PROTOCOL 13)
 
 Every call runs `git` through `sys.exec` and never under the office's mutex. A command that did not run (`sys.exec`
 answers -1 both for "cannot start" and for "out of time") is followed by one `git --version`: when that answers, git
 is only slow, and the engine's own line is the answer; else `git was not found: install Git for Windows or put it on
-PATH`.
+PATH`. Every `status`, `ls-files` and `worktree add` here goes with `-c core.fsmonitor=false`: each of the three starts
+the program that setting names (measured), and a member's copy shares the setting with the boss's folder.
 
 ```ts
 /** Two spellings of one folder: git writes `C:/x` where the office writes `C:\x`, a Mac's disk does not tell letter case apart, and git on a Mac names a folder with its accents composed. */
@@ -1762,6 +2615,8 @@ export function locate(sys: Sys, folder: string): Promise<{ top: string; owns: s
 export function uncommitted(sys: Sys, top: string, owns: string): Promise<'none' | 'path' | { error: string } | undefined>
 /** The branch a working tree has checked out; `''` when it stands on none (or the name holds what a shell would read as more than a name). */
 export function branchOf(sys: Sys, top: string): Promise<string>
+/** The address of a working tree's remote: `origin`'s, else the first one's (`git remote -v`, 5 s at most, with the boss's own rewrites applied); undefined without one, and where git does not answer. It may hold a password: the caller reads the server off it (`hostOf`) and keeps nothing else. */
+export function remoteOf(sys: Sys, folder: string): Promise<string | undefined>
 /** Git's words about a working tree after a turn that changed something in a member's own window: the branch (`''` on none), the short commit, and how many entries `git status --porcelain` lists. Undefined when git does not answer for the folder. Three commands, 5 s each at most. */
 export function wordsOf(sys: Sys, folder: string): Promise<{ branch: string; commit: string; files: number } | undefined>
 /** Git's words about the folder a member works in, asked where a run of it was settled, for the seat's record: the branch (`''` on none), the short commit (`''` in a repository without one), how many entries the status lists and the first three of their names (`parseStatus`). Undefined when git does not answer for the folder. Two commands, 5 s each at most: `git --no-optional-locks status --porcelain -z --branch` and `git log -1 --format=%h`. Without the optional locks: a plain status refreshes the index and writes it back, and the folder may be the boss's own working tree, or hold something the member left running. */
@@ -1885,10 +2740,75 @@ process call of that folder's own: a repository whose settings, hooks and attrib
 one with a replaced object, and three partial clones that lack a commit. No question started one of those programs
 or the remote's; a plain `git status` and a `git diff` in the same repository did.
 
+### `src/io/gear.ts` (PROTOCOL 19) — what the boss has that can be assigned, read from this computer
+
+```ts
+/** What only the manager's own session knows: the skills built into Claude Code, and the connectors of claude.ai by the name `/mcp` shows. */
+export type SessionGear = { skills: string[]; connectors: string[] }
+/** Everything there is to assign: of the boss, of each member's repository, of the manager's session. Never rejects: what cannot be read is one line of `missing`, and the source that gave no answer stands in `unread`. A folder of skills or a `.mcp.json` that is not there is neither. */
+export function readGear(sys: Sys, input: { claude: string[]; crew: CrewFile; office: string; session?: SessionGear }): Promise<Gear>
+/** The name a skill's file gives it in its head; undefined when it names none. */
+export function secondName(text: string | undefined): string | undefined
+/** A skill's folder, by its name; `also`: the name its file gives it, where that is another. */
+export type SkillFolder = { name: string; also?: string; path: string }
+/** The folders with a `SKILL.md` in a folder. A link counts where it leads to a folder. */
+export function skillsIn(sys: Sys, folder: string): Promise<SkillFolder[]>
+/** Where a member's session looks for the repository's skills and servers: the folder it starts in, and each above it up to the top of its copy. */
+export function repositoryFolders(member: Pick<Member, 'root' | 'worktree'>): string[]
+/** The skills in those folders, without the copies the office laid. */
+export function repositorySkills(sys: Sys, office: string, member: Member): Promise<SkillFolder[]>
+/** The names of the copies the office laid below a member's folder (`officePaths.kitCopies`). */
+export function copiesLaid(sys: Sys, office: string, seat: string): Promise<string[]>
+```
+
+Names and where they come from, never what a definition holds: the files hold passwords. Plugins are asked of
+`claude plugin list --json` (10 s at most; Crew's own and the engine's built-in ones are left out, one that is switched
+off is `off`); servers are the keys of `mcpServers` in the boss's own file (for a project of theirs too), the
+repositories' `.mcp.json` and the plugins. Called by the office, which keeps the answer for five minutes and asks anew
+when a name was not found.
+
+### `src/io/kit.ts` (PROTOCOL 19 The kit of a start) — the kit, laid ready before a start
+
+```ts
+export const MAX_COPY_BYTES = 5_000_000, MAX_COPY_FILES = 200    // what one skill's folder may hold to be copied
+/** The copies of the boss's own skills below `officePaths.skills(seat)`, made as they are assigned: a new one is copied, one whose original changed (size, or time by more than 2 s) is made anew, one that is not assigned any more goes. Only what stands in the office's own list (`kitCopies`) is overwritten or taken away. Nothing is written where the way there leads through a link, and a link in an original is not followed. Answers what was not copied, by folder, and why. */
+export function syncCopies(sys: Sys, office: string, seat: string, want: Assigned['copies']): Promise<Record<string, string>>
+/** What a start has: the flags' names, the lists as they were written, what the member may do of it, what was left out. */
+export type Laid = { kit: Kit; file: KitFile; rights: Rights; left: Left[] }
+/** Brings the copies up to date and writes the seat's two files (`kitFile`, `kitSettings`), one call at a time for a seat. `env`: the environment of that start. `gear`: what the boss has; asked with `true` when a name is not in it, and not at all for a member with nothing assigned. `host`: the server its repository lies on. `error`: the files could not be written, and the member is not started. Never rejects. */
+export function layKit(sys: Sys, input: { office: string; crew: CrewFile; member: Member; start: 'run' | 'window'; env: (kit: Kit) => Record<string, string>; gear: (fresh?: boolean) => Promise<Gear>; host?: RemoteHost | undefined; fullscreen?: boolean }): Promise<Laid | { error: string }>
+/** A seat that was let go: its lists, its two settings files, and the file of what was refused to it. */
+export function dropKit(sys: Sys, office: string, seat: string): Promise<void>
+```
+
+`layKit` is called by the office before every run and wherever it writes a member's window script.
+
+### `src/io/refused.ts` (PROTOCOL 19 Refusals) — the files of what was refused
+
+```ts
+/** One more line, by the member's session. The file is read and written whole, under a lock of this process. Rejects, and writes nothing, when what is there is not the seat's own plain file at its real place. */
+export function appendRefused(sys: Sys, office: string, seat: string, line: RefusedLine): Promise<void>
+/** For the office: the lines of each seat whose file does not look as it did in `seen` (`size:mtime`; `''` for no file). One listing, one read for each file that changed; a file above 200,000 bytes, and what is no plain file at its real place, is not read. `seen` is answered as it is now. */
+export function readRefused(sys: Sys, office: string, seats: readonly string[], seen: Readonly<Record<string, string>>): Promise<{ lines: Record<string, RefusedLine[]>; seen: Record<string, string> }>
+```
+
+### `src/io/job.ts` — a background session (PROTOCOL 1 A conversation that moves)
+
+```ts
+/** `from`: the conversation the session's own was moved from; absent for one that began there. */
+export type Job = { from?: string }
+/** `folder` is `jobFolder`'s answer. Undefined: the session has a terminal of its own (no variable, or another session's). A `state.json` that is missing or cannot be read says that nothing was moved. Never rejects. */
+export function jobOf(sys: Pick<Sys, 'read'>, folder: string | undefined, sessionId: string): Promise<Job | undefined>
+/** Whether a background session with no seat stands with the member whose kit it finds: in the folder that member's sessions start in, or below it. True when the team file cannot be read. */
+export function isOwnKit(sys: Sys, kit: string, cwd: string): Promise<boolean>
+/** Its own row, else that of the conversation it was moved from. */
+export function seatOfJob(sys: Sys, job: Job, sessionId: string): Promise<{ office: string; seat: string } | undefined>
+```
+
 ### `src/io/window.ts` — the beat, the lines and the scripts of a member's window (PROTOCOL 14)
 
 ```ts
-/** A seat's beat; undefined when there is none or the store cannot be read (the window then counts as closed). Never rejects. */
+/** A seat's beat; undefined when there is none or the registry cannot be read (the window then counts as closed). Never rejects. */
 export function readBeat(sys: Sys, office: string, seat: string): Promise<WindowBeat | undefined>
 /** Written by a member's own session: when it takes its role, every 30 s, and with `open: false` when it leaves. Never rejects. */
 export function writeBeat(sys: Sys, office: string, seat: string, beat: WindowBeat): Promise<void>
@@ -1902,9 +2822,102 @@ export function appendWindow(sys: Sys, office: string, seat: string, turn: Omit<
 export function platformOf(sys: Sys): Promise<Platform | undefined>
 /** Writes a script when the file does not hold this text already, and makes it executable where that is a thing (one `chmod +x`). True when it was written. Rejects when it cannot be written or made executable. */
 export function writeScript(sys: Sys, path: string, text: string, platform: Platform): Promise<boolean>
-/** An office's launcher, `<office>/open-<product>.cmd|command|sh`: written when the file does not hold its text already. Undefined for an office with no `manager` folder. `error`: a text that cannot be written into a `.cmd` file. */
-export function syncLauncher(sys: Sys, input: { office: string; product: string; sessionId: string; claude: string[]; plugin?: string; platform: Platform }): Promise<{ path: string } | { error: string } | undefined>
+/** How a launcher names the mod for an office without a live folder: `pluginRoot`, or `source` (the folder Crew is delivered from, '' for an installed one) when `pluginRoot` is a live folder. {} for an installed mod; `keep` when the source is not known; never a live folder. */
+export function pluginFlag(sys: Sys, input: { pluginRoot: string; source?: string }): { plugin?: string; keep?: true }
+/** An office's launcher, `<office>/open-<product>.cmd|command|sh`: written when the file does not hold its text already. Undefined for an office with no `manager` folder. `error`: a text that cannot be written into a `.cmd` file. `keep` (from `pluginFlag`): the folder the file names already is written into it again. Beside it the rescue script: written when it is missing, and anew only with `delivered` (the code at work is the delivered Crew); one that cannot be written is logged. */
+export function syncLauncher(sys: Sys, input: { office: string; product: string; sessionId: string; claude: string[]; plugin?: string; keep?: boolean; platform: Platform; delivered?: boolean }): Promise<{ path: string } | { error: string } | undefined>
 ```
+
+### `src/io/code.ts` — the store of Crew's own code, and the clone a change is written in
+
+```ts
+export type Code = {
+  home: string                                         // <home>/.crew
+  /** The commit of the branch `live`, `upstream`. Each reads one small file and starts no process. Undefined: no store yet, or a file that could not be read at this moment; never "no changes". */
+  live: () => Promise<string | undefined>
+  upstream: () => Promise<string | undefined>
+  /** Makes or repairs the store and takes in the delivered Crew when it is a new one. `root`: the folder this session loaded Crew from; `live`: the office's live folder; `claude`: the program as an argv prefix. */
+  prepare: (from: { root: string; live: string; claude: string[] }) => Promise<Prepared | { error: string }>
+  fill: (commit: string, folder: string) => Promise<string | undefined>  // writes a version's files; the reason when not all are there
+  change: (commit: string) => Promise<Change | undefined>
+  version: (commit: string) => Promise<{ commit: string; tree: string } | undefined>  // as src/io/checks.ts names one
+  changes: () => Promise<Change[]>                     // from `live` down to the first version, newest first
+  /** Takes the last change off `live`, and with it those right below whose id is in `over`; newest first in `removed`. Where nothing of his is left, `live` is the delivered version as it is now. `original`: nothing of his is on `live`, nothing was moved. Of two calls at the same moment the second answers what the first one took. */
+  // Where the installed Crew is in `over`, the last step ends on the delivered version his change was made on.
+  back: (over?: readonly string[]) => Promise<{ removed: Change[]; live: string } | 'original' | { error: string }>
+  /** What `back` would take now, and the version it would lead to (`live` itself where nothing of his is on it). Nothing is moved. Undefined when the store cannot be read. */
+  last: (over?: readonly string[]) => Promise<{ removed: Change[]; to: Change } | undefined>
+  /** What was taken back, newest first. Undefined when that cannot be read. */
+  undone: () => Promise<Change[] | undefined>
+  /** The delivered version `live` stands on; `waits`: the one delivered last, where `live` does not hold it, `back` when he took it back. Undefined when the store cannot be read. */
+  stands: () => Promise<{ on: Change; waits?: { version: string; back: boolean } } | undefined>
+  backTo: (id: string) => Promise<{ removed: Change[]; live: string } | 'there' | 'elsewhere' | { error: string }>  // to a version below, by its id; `elsewhere`: it is none of those below, nothing is moved
+  backToDelivered: () => Promise<{ removed: Change[]; live: string } | 'there' | { error: string }>  // every change off; an update that was joined with them lies beside, not below
+  line: (from: string, to: string) => Promise<{ added: Change[]; removed: Change[] } | undefined>  // what a switch brings and takes away
+  /** The clone the change for `wish` is written in. The same wish: nothing of its work is touched. Another one: what is unfinished goes to `left/<that wish>-<n>`, and this wish goes on where it was left. `left`: such branches of other wishes. Nobody else may be at work there. */
+  clone: (folder: string, opts: { wish: string; types?: string }) => Promise<{ left: string[] } | { error: string }>
+  /** Commits what lies in the clone, with `live` merged in, as a version to check. `refused` is for the model and says what to do. */
+  candidate: (folder: string, note: string) => Promise<Candidate | 'same' | { refused: string }>
+  merged: (folder: string) => Promise<Candidate | { conflicts: string[] } | 'nothing' | { error: string }>  // the update that waits, joined with his changes by git alone
+  /** Puts a candidate on `live` as one commit; refused when `live` moved since. */
+  release: (candidate: Candidate, facts: { removed: number; wish?: string }) => Promise<{ commit: string; change: Change } | { refused: string }>
+}
+export function codeOf(sys: Sys): Code | undefined     // undefined where the environment names no home folder
+/** Where the delivered Crew lies: `source` for a launcher ('' for an installed one), `folder` when its files are read from somebody's own folder. Undefined while nobody ever asked for a change here. */
+export async function deliveredAt(sys: Sys): Promise<{ source: string; folder?: string } | undefined>
+```
+
+Several sessions use the store at one moment and nothing here holds a lock: a branch moves only from the commit it was
+read at, so a step that lost starts anew. Nothing but `live`, `upstream` and `deliveredAt` may be awaited inside the
+office's cycle: the others start git.
+
+A clone is a folder a model writes in, its `.git` included. Before the office runs git there, the settings are written
+anew, files that send git elsewhere go, a git folder with a link in it is not used, and the names of repositories
+inside the clone leave the index; no hook is ever looked for. What a version holds, and what he took back, is asked in the
+store, never in the clone. Run on macOS with git 2.50.1: every step beside another session's, a kill at random moments
+in between, and a clone prepared to run a program or to write elsewhere. Not run: anything of it on Windows.
+
+### `src/io/live.ts` (PROTOCOL 2 The live folder) — the versions of Crew an office can run, on disk
+
+```ts
+/** Writes the files of a commit into a folder; undefined when done, else the reason. */
+export type Fill = (commit: string, folder: string) => Promise<string | undefined>
+export type Live = {
+  folder: string                                       // <office>/.crew/live
+  /** The id hooks.json names, complete or not; undefined when it is missing or holds any other text (one that cannot be read or is no JSON is read again up to 3 times). Never rejects. */
+  on: () => Promise<string | undefined>
+  room: (id: string) => string                         // the folder of a version; only a path
+  ready: (id: string) => Promise<boolean>              // that folder is complete
+  /** Fills the folder of a commit and marks it complete; undefined when it is, else the reason. A complete one is never written again; what an earlier try left is removed first, except in the folder that is on, which is written over. Refuses a text that is no full commit id and a version without hooks/register.tsx. Switches nothing. Never rejects. */
+  put: (commit: string, fill: Fill) => Promise<string | undefined>
+  /** Switches a complete version on and makes the folder when there is none: plugin.json when missing, `state`, the back files, hooks.json, each replaced in one step. `before`: the versions under this one, newest first; the first three that are complete, without `to` and without repetitions, become back1 to back3, and files of a longer list go. hooks.json is written also when it names the version already (an open session then loads it again). Rejects when the version is not complete, when a file that is there cannot be read (nothing is written then) or when one cannot be written; the files are then put back. */
+  point: (to: string, about: { before: string[]; state: LiveState }) => Promise<void>
+  state: () => Promise<LiveState>                      // {} when it cannot be read; a `trying.to` that is not `on()` was taken out by the rescue script (`rescued`) or was never on
+  settle: (state: LiveState) => Promise<void>          // writes state.json whole; rejects when it cannot
+  tried: () => Promise<Tried>                          // which versions were at work in this office, and which did not start here; never rejects
+  note: (id: string, how: 'ran' | 'failed') => Promise<boolean>   // writes only what is new; never rejects; false when it could not be written
+  before: () => Promise<string[]>                      // the ids of back1 to back3
+  rescued: (take?: boolean) => Promise<boolean>        // the rescue script ran, also in vain; `take` removes the mark
+  /** Whether this run of the script takes `commit` off, the one on top of the store: noted in the mark, so a start that was cut off takes no second one. Rejects when it cannot be noted. */
+  takes: (commit: string) => Promise<boolean>
+  /** Removes the versions that are not on, not in the way back, not in `trying` and not in `keep`. Nothing while hooks.json, a back file or state.json is there and does not say what it means. `.complete` goes first, so half a version never counts as one; links are not followed. Never rejects. */
+  tidy: (keep: string[]) => Promise<void>
+}
+export function liveOf(sys: Sys, office: string): Live
+```
+
+Run on a real disk (macOS) with git filling the folders: a `point` was killed before each of its steps and made again, a
+`put` was killed at three places. Run with Claude Code 2.1.355, in an open session loaded from the folder by its
+launcher: a switch from outside, one through `$.fs` from the session's own code, the rescue script beside it, `tidy`.
+Every switch loaded the new version once. How soon varies: 0.4 to 0.9 s most times; 8.4 s for every second one when
+they follow each other within seconds; 11 s after five quiet minutes; 30 s when there is one a minute; up to 70 s
+after several in a few minutes. A `--plugin-dir` of the live folder takes the place of an installed Crew. The live folder
+itself does not pass `claude plugin validate`, since its plugin.json names no types (a version's folder does); a
+session loads it all the same. A hooks.json with the same text and a new time loads the same version again. One that is removed unloads Crew from the
+session (its command is then unknown and its timers stop), and a session loads it again when the file is back. Not run:
+anything of this on Windows, where the move over a file that another program reads may be refused; the file is then
+written in place. A refusal is waited for first (four tries, 50 ms apart), and where not even the new file can be written
+(a full disk) the call rejects and the old file stays as it is.
 
 ---
 
@@ -1930,7 +2943,13 @@ export type HostDeps = {
   pluginRoot: string
   /** One random id per process (the wiring keeps it in the session's state): the same across a hot reload, different in another terminal. */
   nonce: string
+  /** Which load of the mod's code this is (`newLoad`): an office that finds a later one under its own nonce ends in silence (PROTOCOL 1 One office). Left out, it cannot tell and goes on. */
+  load?: string
   sessionId: () => Promise<string>
+  /** Nobody can see this session any more, though it had a terminal: the office gives its folder up, and takes none while it lasts (PROTOCOL 1 A conversation that moves). Asked every 3 s. */
+  hidden?: () => Promise<boolean>
+  /** The conversation this session's own was moved from: what the books hold of that one is this one's. */
+  movedFrom?: string
   /** Hands a prompt to the manager's model; resolves when it entered or was queued; rejects when it could not. */
   submit: (text: string) => Promise<void>
   ui: { changed: () => void; toast: (text: string) => void; notify: (text: string) => void; line: (text: string) => void }
@@ -1942,6 +2961,18 @@ export type HostDeps = {
   offsetMin?: (ts: number) => number
   /** The manager's own session draws in the fullscreen layout, as far as the wiring has seen: a member's window is then started in it too. */
   fullscreen?: () => boolean
+  /** The folder Crew is delivered from, for the launcher of a session that was loaded from its live folder; '' for an installed Crew. Undefined while it is not known: the folder the launcher names already stays. Asked in every cycle. */
+  source?: () => string | undefined
+  /** Whether the code of this session is the delivered Crew, which alone writes the rescue script anew. Left out: when it was not loaded from a live folder. Asked in every cycle. */
+  delivered?: () => boolean
+  /** What changing Crew itself needs (`ChangeDeps` of `src/host/change.ts`). Left out, or in a session nobody sits at: the office adds no `crew-dev`, changes nothing of Crew, and answers `no changes`. */
+  change?: ChangeDeps
+  /** What the boss has that can be assigned, in place of the look at this computer: a test names it. `fresh`: asked again because a name was not found. Asked by the commands alone; the kit and the pane read the office's own. */
+  have?: (fresh: boolean) => Promise<Gear>
+  /** What only the manager's own session knows of that; undefined while it cannot say. */
+  gear?: () => Promise<SessionGear | undefined>
+  /** This load of the code began in the middle of a turn: the boss's, or one the office's mail started. No mail is handed over until it ends. */
+  busy?: 'boss' | 'office'
 }
 /** A reading of the manager's session as the wiring hands it over: taken, or still on its way from the engine. */
 export type Taken = Reading | Promise<Reading>
@@ -1949,7 +2980,8 @@ export type Office = {
   /** Runs the first cycle (it loads the files, takes the heartbeat and resolves `claude`), then starts the timer. */
   start: () => Promise<void>
   /** Ends the timer and the children. An office that holds the folder also takes its beat away and ends what its members' runs left running; one that only watched does neither. */
-  stop: () => void
+  /** Ends the office and its children; resolves when the beat that gives the folder up is written. Never rejects. */
+  stop: () => Promise<void>
   /** One more cycle soon (coalesced; cycles never overlap). */
   kick: () => void
   /** A promise that resolves when no cycle is running or queued, nothing is being handed to the manager, no run is in progress and no reading of the branches is out (tests). */
@@ -1958,7 +2990,10 @@ export type Office = {
   view: () => View
   guardCtx: (cwd: string) => GuardCtx
   // the manager model's tools: each answers the tool's result text
-  send: (input: Record<string, unknown>) => Promise<string>
+  /** `his`: the call passed `hisTurn` of the wiring. Without it nothing goes to `crew-dev`. */
+  send: (input: Record<string, unknown>, his?: boolean) => Promise<string>
+  /** The tool `change` (PROTOCOL 17), once the wiring has made sure of the same. `typed`: what he typed last, oldest first, each with the wish it went with. */
+  change: (input: Record<string, unknown>, typed: readonly TypedPrompt[]) => Promise<string>
   card: (input: Record<string, unknown>) => Promise<string>
   work: (input: Record<string, unknown>) => Promise<string>
   status: () => string
@@ -1988,6 +3023,23 @@ export type Office = {
   uninstruct: (id: string) => Promise<string>
   /** `/crew hook <all|manager|name[,name]> <guard|help> <before|after> <tool|*> <command>` (PROTOCOL 16): one more hook of the boss's, written to his `harness.json` and to the office's copy. `typed` is everything after `hook`, as he typed it (`hookTyped` reads it). The answer is `hookedLine`, or what refused it. Nothing is started here: the command is stored as words. */
   hook: (typed: string) => Promise<string>
+  /** `/crew allow` and `/crew deny` (PROTOCOL 19). `words`: what stands behind the command, split, each name whole. The answer is one line for each member that changed. */
+  allow: (words: string[]) => Promise<string>
+  deny: (words: string[]) => Promise<string>
+  /** The pane's press: these items of one member, never read as words, since a repository names its skills as it likes (`ux,everything`). */
+  press: (verb: 'allow' | 'deny', name: string, items: readonly Item[]) => Promise<string>
+  /** The lines under the question before `/crew allow` when the manager's model runs it, and what a yes is about (`asked`); `error` is the answer the command would give, and nothing is asked then. Changes nothing. Never rejects. */
+  allowFacts: (words: string[]) => Promise<{ lines: string[]; asked: AllowAsked } | { error: string }>
+  /** The lines under the question before `/crew set` when the manager's model runs it: what the member may do then that it may not now (`push=on`, `tools=full`). Empty where it opens nothing, and where the command would be refused. Changes nothing. Never rejects. */
+  setFacts: (name: string, words: string[]) => Promise<string[]>
+  /** The boss said yes to that question: gives exactly that. The names are looked up once more, and where they come to anything else by now nothing is given (`ASK_AGAIN`). */
+  allowAsked: (asked: AllowAsked) => Promise<string>
+  /** `/crew permissions`: one line for each member (`name` `''`), or everything about one. `model`: the manager's model reads it, so a refusal stands there in the office's own words alone (`plainRow`), as it does in `status`. */
+  permissions: (name: string, model?: boolean) => Promise<string>
+  /** `/crew catalog`: every permission; with a word, the names that hold it. */
+  catalog: (word: string) => Promise<string>
+  /** What the boss has that can be assigned, for the pane's lists. Read again when it is older than a few minutes. Never rejects. */
+  gear: () => Promise<GearRow[]>
   /** `/crew hooks`: one line for each hook in force (`hooksText`); the first line says what is wrong with his file while it is not valid. */
   hooks: () => Promise<string>
   /** `/crew unhook <id>` and the pane's `drop` on a hook: that hook is dropped (`unhookedLine`). `id` is the word as typed: 1 to 9 digits, else the usage line. */
@@ -2061,6 +3113,19 @@ writes a copy that is gone again while the harness has `hooks` (`restoreCopy`), 
 what the hooks left in the members' runs (`readHookLines`) and tells the boss once for each hook, seat and reason
 (`hookNotices`; the key `hook:<id>:<seat>:<reason>` in `host.told`, taken away when the hook is dropped). `view()`
 carries `hooks` (`docs/HOST.md`, "The hooks").
+What a member may do (PROTOCOL 19): before every run and every window script the office lays the member's kit ready
+(`layKit`) and hands it to `launchArgv` or `windowArgv`; in `launch` that comes before the look at the open sessions, and
+an error of it is a run that did not start. `launch` hands `rightsText` to `harnessDelivery`, so the member is told with
+its instructions, and the two are booked together; a run that failed after its model had answered books
+`harnessForgotten` of them. In a cycle: `sayLost` once for a file from before the catalog; the script of each window
+whose member's rights changed is written again; behind `hookNotices` the files of refusals that changed are read
+(`readRefused`), folded into the books (`foldRefused`) and the boss is told once for each member and need, until it is
+given or a day has passed; behind the look at the windows `runtime.later` is worked out from the kit each open session
+was started with (`laterItems`, and for a window `withSaid` with what its beat says); last, and not awaited, `hostsLook` asks git which server a repository lies on
+(`runtime.hosts`, every ten minutes). What the engine itself refused in a run (`RunOutcome.denials`) becomes a row
+`claude`, by the tool's name alone. The manager's frame has what is new of the refusals under a member's last report
+(`refusedNote`), and so has the mail that rides with a prompt of the boss's; `refusedTold` is booked once the prompt
+entered. The eight methods from `allow` to `gear` are the commands and the pane (`docs/HOST.md`, "What a member may do").
 A new conversation (PROTOCOL 7, 14): `launch` asks whether the member's conversation is new (the mark `arrival` in
 its stats, or a new hire that never ran) and then puts `leftText` of the mark's `left` and `docSection` of
 `readServiceDoc` into the frame (`FrameCtx.left`, `.doc`); the settlement takes the mark away where the run ended
@@ -2084,6 +3149,46 @@ Each envelope taken in is also appended to `host.mail` (a `MailLine`, newest las
 Timer: 2 s while anything moves or could start, else 5 s, 15 s after two idle minutes (never slower than 5 s while a
 window is open or opening), as a chain of `sys.sleep`s that `stop()` ends.
 
+### `src/host/change.ts` (PROTOCOL 18) — a changed Crew goes live in this office
+
+```ts
+export interface Changer {                       // what the tools of the manager use
+  ready(): Promise<string | undefined>           // the first wish: makes the store and the live folder; or why not
+  fromLive: boolean
+  about(work: string): Promise<string | undefined>   // what really came of a wish (`outcomeText`); undefined for work that is no wish
+  told(): string[]
+}
+export type OfficeChanger = Changer & { look; ended; waits; putOff; clear; view; back; now; changes; facts }
+/** What the wiring gives: the store, the live folder, the checks, the version this load of the code is (`mine`), whether anything of Crew's is open (`idle`), the call that makes the engine look (`nudge`) and its command (`reload`). */
+export type ChangeDeps
+/** What it asks of the office it belongs to: the clock, the team, who works, whether another office holds the folder, a line for him. */
+export type Desk
+export function createChanger(deps: ChangeDeps, desk: Desk): OfficeChanger
+/** Calls the engine until the new code is there. False after a minute without a turn; it does not come back at all when the engine loads the code, which ends this load's waits. */
+export function push(deps, at): Promise<boolean>
+/** The manager's session threw at its start: when that code is the version on trial, the one before is switched on. */
+export function startFailed(live: Live, error: unknown, now: number, elsewhere: () => Promise<boolean>): Promise<boolean>
+```
+
+The way back leads onto no version that did not start here (`dead`: `failed` of tried.json, and the one state.json
+names). `stepBack` reckons what `/crew back` takes; a version it would lead to that was never at work here is loaded for
+a test first (`unloadable`), and `stuck` means that this crew runs what would go and nothing below it starts here. The
+store may name another version than the rescue script went to (`'elsewhere'` of `Code.backTo`: another crew went back
+over it, or it is the delivered one that waits): `takeBack` then takes one change out where there is one to take, once
+for each run of the script (`Live.takes`). Why a version does not start here say `state.failed` and `unloads`, the
+latter for code the engine cannot load, which is asked again (`against`). `ChangeDeps.ordered` is called when the order
+for a wish went out, with the prompts it took along (`withOrdered`).
+
+One state, `stage`: `new` (no look yet) → `proving` (this load is a version on trial) → `opening` (what the rescue script
+did is entered, a new delivery is looked at) → `open` ⇄ `leaving` (hooks.json names another version; nothing is started
+until the engine has loaded it, or a minute has passed). `shut`: the store could not follow the rescue script.
+
+The office calls `look(facts, save)` in every cycle that holds the folder, before anything is started, and `ended(stop)`
+after every cycle, also one that threw or that an unreadable file ended; an office that stands still calls `look` too,
+since what waits may be what repairs it. What takes long is done beside the look (`getReady`: the version's files, `claude
+plugin validate` on them, what the switch brings; `open`: the first run of `prepare`). `mine` is read once, first of all
+in `session.start`: hooks.json may name another version a moment later.
+
 ### `src/host/setup.ts`
 
 ```ts
@@ -2094,11 +3199,49 @@ export function initOffice(sys: Sys, input: { product: string; office: string; s
 /** Takes the manager's seat of an existing office. `target` is a product name (registry) or a folder holding crew.json (absolute, `~/…`, or relative to cwd). It writes manager.sessionId to crew.json first, then registers both keys; the session that held the seat before loses its registry key when that key still names this office. An office that has a `manager` folder is opened from that folder only: a session that started anywhere else is answered `seated: false`, and nothing but the registry's note of where the office lies is written. An office made before that folder was is taken by the session that asks. */
 export function openOffice(sys: Sys, input: { target: string; sessionId: string; cwd: string }): Promise<{ office: string; product: string; seated?: false } | { error: string }>
 /** The launcher of an office, for a session that is not its manager (`/crew init` and `/crew open` typed outside the manager's folder): the file is written when its text differs (`syncLauncher`), and `argv` is how a terminal is started for it, in the office folder (`terminalArgv` with the name `open-<product>`, so `crew.terminal` holds here too; absent under WSL). `error`: why there is no launcher (`no crew at <office>`, `cannot tell which kind of machine this is (`uname` fails)`, `claude not found — set claudePath in crew.json`, `no manager folder`, or `<value> holds a " or a line break`). */
-export function officeLauncher(sys: Sys, input: { office: string; pluginRoot: string }): Promise<{ path: string; argv?: string[] } | { error: string }>
+export function officeLauncher(sys: Sys, input: { office: string; pluginRoot: string; source?: string; delivered?: boolean }): Promise<{ path: string; argv?: string[] } | { error: string }>
 /** The crews this machine knows (`/crew open` with no name): what the row `crews` names, what the rows `crew:<name>` name and the folders under the default place (`<home>/crew`), each once, in order of name, by the name its own crew.json holds. A folder that holds no crew is left out. */
 export function knownCrews(sys: Sys): Promise<{ name: string; office: string }[]>
 ```
 None rejects: a write the machine refuses is answered as `{ error: 'failed: <message>' }`.
+
+### `src/member/release.ts` (PROTOCOL 17) — the tool `release`, and the clone in `crew-dev`'s own window
+
+```ts
+export type ReleaserDeps = { sys: Sys; office: string; seat: string; pluginRoot: string; /** A run the office started; else the member's own window. */ hosted: boolean; /** A run: the work item of its wish (`CREW_CHANGE`). */ change?: string; /** Undefined where the environment names no home folder. */ code: Code | undefined; checks: (claude: string[]) => Checks }
+export type Releaser = {
+  /** `code.candidate` → `checks.check` → the wish is looked at once more → `code.release`. `agent`: a subagent called it, which is refused. Never rejects: what went wrong is the answer. */
+  release: (input: Record<string, unknown>, agent: boolean) => Promise<string>
+  /** The boss typed a prompt in the window, in the conversation `sessionId`: the first one there makes the store (when there is none) and the clone ready; the answer rides beside that prompt. Undefined afterwards and in a run. After a failure the next prompt tries again. Never rejects. */
+  typed: (sessionId: string) => Promise<string | undefined>
+  /** Runs the tests of the released version ahead. Awaited by nobody. */
+  begin: () => void
+}
+export function createReleaser(deps: ReleaserDeps): Releaser
+```
+
+The wish of a run is `wishName(crew, CREW_CHANGE)`; that of a window `window-<the first 8 characters of the
+conversation's id>`, so a window that is opened again goes on with what it had. One `checksOf` for a session: a check
+waits only for a baseline of the same pair.
+
+### `src/member/kit.ts` (PROTOCOL 19 How each kind is held) — what a member's session holds back while it loads
+
+```ts
+/** What this session was started with, by `kitEnv`: the file `kit` names, read by `readKit`. Undefined: neither a seat nor a kit, so no member's session, and nothing is held back. A seat without a kit, and a kit that cannot be read, are `SHUT`. Never rejects. */
+export function takeKit(env: { seat?: string; kit?: string }, read: (path: string) => Promise<string | undefined>): Promise<KitFile | undefined>
+/** Why a server is not started; undefined when it is. `provider`: who brings it, by the engine's word: a plugin's id, or `mcp:<name>` for one a settings file or `.mcp.json` names, which may call itself `plugin:x:y` and is no plugin's for that. `own`: Crew's name; the server of that name that Crew itself brings, with its own tools, is never held back. */
+export function heldServer(kit: KitFile, server: string, provider: { plugin: string; tier: string }, own: string): string | undefined
+/** Of what the engine says of a plugin it is about to load, what is looked at. */
+export type PluginSeen<Parts> = { name: string; root: string; tier: string; provenance: string; provides: Parts; unread: readonly string[] }
+/** Undefined: it loads whole (assigned by its very id, Crew's own folder `own`, the engine's own). `provides`: only the assigned skills and servers of a plugin in `kit.loads`; every other part but `themes` and `bin` is emptied. `refuse`: nothing of it is assigned, or a part that runs by itself could not be listed. (`PluginParts`, not exported: `skills` and `mcpServers`.) */
+export function judgePlugin<Parts extends PluginParts>(kit: KitFile, plugin: PluginSeen<Parts>, own: string): { refuse: string } | { provides: Parts } | undefined
+/** The list of skills a model is given, with the assigned ones alone; null when none is left. */
+export function listedSkills(kit: KitFile, text: string): string | null
+```
+
+The engine starts servers and loads plugins before the session has a role, so these decisions rest on the kit alone. They
+answer `mcp.connect`, `plugin.register` and `prompt.attachment`; what came through all the same ends at the guard. A
+member's window names a kit and no seat. Called by `hooks/register.tsx` alone.
 
 ### `src/member/member.ts`
 
@@ -2106,7 +3249,7 @@ What runs inside a member's own session: a run the office started (`hosted`), or
 (its window, when a person sits at it). It never schedules anything.
 
 ```ts
-export type MemberDeps = { sys: Sys; office: string; seat: string; cwd: string; pluginRoot: string; sessionId: string; /** A run the office started (CREW_SEAT was set). */ hosted: boolean; /** The zone the month of a spend limit is counted in; left out, the machine's own. */ offsetMin?: (ts: number) => number }
+export type MemberDeps = { sys: Sys; office: string; seat: string; cwd: string; pluginRoot: string; sessionId: string; /** The conversations this window held the seat under before a `/clear` typed there started `sessionId` (the registry row's `from`): crew.json may still name one of them. */ from?: string[]; /** The one of them this session's own was moved from: the same conversation. */ moved?: string; /** A run the office started (CREW_SEAT was set). */ hosted: boolean; /** The zone the month of a spend limit is counted in; left out, the machine's own. */ offsetMin?: (ts: number) => number }
 /** What a member's own window knows of a turn that ended: its cost and the session's, the engine's figures, whether it changed files, the member's answer. */
 export type WindowTurn = Pick<WindowLine, 'usd' | 'total' | 'in' | 'out' | 'model' | 'context' | 'window' | 'changed' | 'text'>
 export type MemberSide = {
@@ -2118,6 +3261,8 @@ export type MemberSide = {
   card: (input: Record<string, unknown>) => Promise<string>
   /** Deny reason for a tool call, or undefined. `cwd`: the session's working folder now, when the caller knows it (else the one the session started in). Reads crew.json again at most every 30 s; resolves the real path of every path the call names and refuses the call when one cannot be resolved. Never throws: when it cannot decide it answers a reason (fails closed). */
   guard: (tool: string, input: Record<string, unknown>, cwd?: string) => Promise<string | undefined>
+  /** The boss gave this member exactly this call (`granted` of the guard, PROTOCOL 19). Asked only of a call `guard` let pass. False whenever that cannot be told. */
+  granted: (tool: string, input: Record<string, unknown>, cwd?: string) => Promise<boolean>
   sections: () => { rules: string; identity: string }
   /** A session the boss opened himself: the office is using this seat right now (a run, or a compaction), by its books on disk (`officeUse` of host.json). Never true in a run the office started, nor while no office is alive (`officeAlive`): what its books still name then is a run that was cut off. Starts no process. */
   busyElsewhere: () => Promise<boolean>
@@ -2129,13 +3274,15 @@ export type MemberSide = {
   costless: () => Promise<string>
   /** The boss typed `/clear` in the member's own window: the session holds the seat under its new conversation too. Its beat and its lines carry that id from here on, and the seat stays this session's whichever of its conversations crew.json names. */
   adopt: (sessionId: string) => void
-  /** A member's own window: its beat in the store. `open: false` when it leaves the seat or ends, and when the team file no longer names one of this session's conversations for the seat. After a beat that said closed on leaving, none says open; a beat of a conversation this session never held is left as it is. A team file that cannot be read writes no beat. Never rejects. */
+  /** The same moment, for the registry: the new conversation gets its row, with the ones before it. No row for a seat that was let go. Never rejects. */
+  cleared: (sessionId: string) => Promise<void>
+  /** A member's own window: its beat in the registry. `open: false` when it leaves the seat or ends, and when the team file no longer names one of this session's conversations for the seat. After a beat that said closed on leaving, none says open; a beat of a conversation this session never held is left as it is. A team file that cannot be read writes no beat. Never rejects. */
   beat: (open: boolean) => Promise<void>
   /** A member's own window: one line for a turn that ended there (`appendWindow`), for the office to book. Git is asked for its words (`wordsOf`, in the member's root) only when the turn changed something. Never rejects: a line that cannot be written is logged. */
   turn: (turn: WindowTurn) => Promise<void>
   /** A member's own window: the team as its pane shows it (`windowView` over crew.json, host.json and the beats), and the window's status line (`waitingLine`). `own`: the session's context as the engine reads it now (`tokens` 0 = no reading), and whether a turn of it is in progress (`busy`). Its own row is warm from the last turn that `turn` was told of in the conversation it holds now, not from the books: the time and the model of that turn are kept in memory (set before the turn's line is written, forgotten when `adopt` takes another conversation) and handed to `windowView` as `turnAt` and `model`. Its instructions are those of the office's copy of the harness (`loadHarness`; a copy that cannot be read gives no rows). The branches (PROTOCOL 10 The branch a seat stands on) it reads itself, with one `headsOf(sys)` kept for the session's life: at each call `heads.only` names the folders of `headFolders(crew, office)`, then `heads.look(folder, now)` for each, awaited one after the other, and what is known goes to `windowView` as `heads`. It shares no memory with the office. A git that hangs holds the view up for up to 5 s for each folder that is due, at most once a minute for a folder. How far each seat is behind (PROTOCOL 10 A session that only looks) it reads with `lookOn` of `src/io/behind.ts` and one `refsOf(sys)` kept for the session's life, of which only `peek` is used: what the office stored in `.crew/sync.json`, and a seat's number only while this session reads the same two commits from the same files; the result goes to `windowView` as `behind`. No process is started for it: this session never asks git about those commits and counts nothing. Undefined when the team file cannot be read. Never rejects. */
   view: (own?: { tokens: number; window: number; busy?: boolean }) => Promise<{ view: View; waiting: string | undefined } | undefined>
-  /** A member's own window (PROTOCOL 15): what the boss's next prompt carries of his instructions for this seat, as context beside it. `text`: the seat's whole list as the office's copy holds it (never his own file), or the line that says he took it back. Undefined when the conversation this session holds now has read the list as it is, and when that cannot be told (the copy or the books are there and cannot be read: the next prompt asks again). No copy at all is an empty list. What the conversation has read: the digest a prompt of this session delivered and no line has carried yet (in memory; forgotten when `adopt` takes another conversation); else `toldInWindow` over the window's lines the office has not taken; else `harnessSeen` of the books when it names this conversation; else nothing. `entered`: the prompt went in; the line of the next turn that ends carries the digest (`turn` writes `harness` and forgets it once the line is on disk; a line that cannot be written leaves it for the next). Never called for a prompt that was dropped. Always undefined in a run the office started. Never rejects. Not run: no real window ever got an instruction this way. */
+  /** A member's own window (PROTOCOL 15): what the boss's next prompt carries of his instructions for this seat, as context beside it. `text`: the seat's whole list as the office's copy holds it (never his own file), or the line that says he took it back; and what the member may do (`rightsText`, with `laterItems` of the kit as what works from its next start), each only when it changed (`harnessDelivery`). Undefined when the conversation this session holds now has read both as they are, and when that cannot be told (the copy, the team file or the books cannot be read: the next prompt asks again). No copy at all is an empty list. What the conversation has read: the digest a prompt of this session delivered and no line has carried yet (in memory; forgotten when `adopt` takes another conversation); else `toldInWindow` over the window's lines the office has not taken; else `harnessSeen` of the books when it names this conversation; else nothing. `entered`: the prompt went in; the line of the next turn that ends carries the digest (`turn` writes `harness` and forgets it once the line is on disk; a line that cannot be written leaves it for the next). Never called for a prompt that was dropped. Always undefined in a run the office started. Never rejects. Not run: no real window ever got an instruction this way. */
   instructed: () => Promise<{ text: string; entered: () => void } | undefined>
   /** A member's own window (PROTOCOL 14 The first prompt of a new conversation): what the boss's next prompt carries because it is the first of a new conversation, as one block of context beside it: `arrivalContext` of what the conversation before left and the member's service document (`readServiceDoc`, cut at the smaller of `policy.maxAttachChars` and `CONTEXT_DOC_CHARS`, its section within `CONTEXT_SECTION_CHARS`). `text` is `''` when there is neither; `entered` is to be called all the same, so that the conversation counts as begun. The conversation this session holds now is new when the books mark it (`SeatStats.arrival`), when the boss typed `/clear` here and crew.json still names the conversation before, or when it is a new hire's first and no line of it stands above the office's cursor. What was left: the mark's `left`, else the seat's record, then `turnRecord` over every line above the cursor that is of another conversation; nothing for a new hire. Undefined when the conversation is not new, when a prompt of this session told it already (kept for as long as the session lives) or a line above the cursor says so (`arrivedInWindow`), and when that cannot be told (crew.json, the books or the window's lines cannot be read: the next prompt asks again). `entered`: the prompt went in; the line of the next turn that ends carries `arrival: true` (`turn` forgets it once the line is on disk; a line that cannot be written leaves it for the next). Never called for a prompt that was dropped. Always undefined in a run the office started. Never rejects. Not run: no real window ever got its service document this way. */
   arriving: () => Promise<{ text: string; entered: () => void } | undefined>
@@ -2143,11 +3290,23 @@ export type MemberSide = {
 export function createMember(deps: MemberDeps): MemberSide
 ```
 
+`MemberDeps.kit?: KitFile` is what the session was started with (`takeKit`); absent for a session of the member's that was
+opened without Crew's own script: nothing is held back there, and what is given works at once. `MemberDeps.change?` is `CREW_CHANGE`; `MemberDeps.crewCode?` = `{ code, checks }`, for the member that changes Crew.
+`MemberSide` has three methods for it: `isDev()` (after `start`), `release(input, agent)` and `typed()`, the
+`Releaser`'s with the conversation it holds now. In a run on a wish a `send` that names no work is about that wish.
+
 The member's `GuardCtx`: `ownRoot` = its root, or for a member that works in a copy its folder in the office
 (`<office>/members/<name>`) with `writes` = `[its worktree, its SERVICE.md]`; `roots` = every other member's place
 (its repo or desk, or its folder in the office) and, for a colleague of the same `source`, also that colleague's path
-inside this member's own worktree; `sources` = every member's `source` and `tree`; `push` = its effective `push`
-setting.
+inside this member's own worktree; `sources` = every member's `source` and `tree`; `rights` = `heldTo(rightsOf(…), kit)`,
+`start` = its kind (`rightsKind`), `own` = what its branches begin with (`crew/<name>/`, for a member of an office
+made before copies `crew/`), `hosts` = those of its kit (without one, of the kit the office laid last); `delivered` = `deliveredAt(sys)?.folder`, read with the
+roster; `clone` = `devClone(member)` for `crew-dev`. What was refused is written down by this session
+(`appendRefused`), a run and a window alike; what the member may do is told in its window with the instructions
+(`instructed`, PROTOCOL 19). The guard is asked with `judgeTool`, so that a refusal says what would have opened the
+call. One that the crew's rights as they are now would open is answered `The <needLabel> is yours from your next start.
+Go on without it until then.` and is not written down. A tool that begins `mcp__crew__` and is none of Crew's own is
+refused before that unless a server `crew` is assigned.
 The identity text is made once, when the session loads, and never changes while it lives (it is part of the system
 prompt: a text that changed after a failed read re-billed the whole context).
 The office notices a changed card by the `cards/` listing (size/mtime) in its cycle and bumps `host.directory`.
@@ -2165,6 +3324,16 @@ import type { PaneUi, View } from '../core/types'   // PaneUi and the view shape
 export type PaneElements = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Input' | 'Select'>
 export type PaneActions = {
   tab: (tab: PaneUi['tab']) => void; pick: (seat: string) => void; pickWork: (work: string) => void
+  /** The button `now` beside a change to Crew that waits: what `/crew now` does. */
+  changeNow: () => void
+  /** The tab `permissions` (PROTOCOL 19): opens or closes a member's row; `showRights` opens it from the lines `may` and `refused` of the `team` tab. */
+  pickRights: (seat: string) => void
+  showRights: (seat: string) => void
+  /** A line with a box, or a name of an open list (`listed`): what is off is given, what is on is taken. `word`: the item as it is typed (`pr`, `skill:x`). */
+  pressRight: (seat: string, word: string, listed?: boolean) => void
+  /** `add a skill` and its like: opens the list of that kind, or closes it; and another page of it. */
+  pickGear: (kind: GearRow['kind']) => void
+  pageGear: (step: 1 | -1, last: number) => void
   /** Opens or closes an instruction's row on the `harness` tab. */
   pickInstruction: (id: number) => void
   /** Drops an instruction: what `/crew uninstruct <id>` does. */
@@ -2187,15 +3356,16 @@ export type PaneActions = {
   hire: (path: string) => void
   budget: (work: string, extra: number) => void; close: (work: string) => void
 }
-/** `els` = `$.ui.resolve(e)`. Sized to `columns` (the pane's bodyColumns): every row one line, `wrap="truncate-end"`. Reads and writes no state: every press, pick and submit leaves through `act`. `viewOnly`: what a session draws that does not run the team (a member's own window, a second terminal that looks on): the pickers, the buttons (the `drop` of an instruction and of a hook too) and the hire field are left out, tabs and rows still open, and why the office is not working is the first line above the rows. */
-export function drawPane(els: PaneElements, view: View | undefined, ui: PaneUi, act: PaneActions, columns: number, viewOnly?: boolean): RenderElement
+/** `els` = `$.ui.resolve(e)`. Sized to `columns` (the pane's bodyColumns): every line is cut to it by the pane itself; a row is one line, but what a member may do and has goes on under itself. Reads and writes no state: every press, pick and submit leaves through `act`. `viewOnly`: what a session draws that does not run the team (a member's own window, a second terminal that looks on): the pickers, the buttons (the `drop` of an instruction and of a hook too) and the hire field are left out, tabs and rows still open, and why the office is not working is the first line above the rows. `gear`: what the boss has that can be given; null while it was never read. */
+export function drawPane(els: PaneElements, view: View | undefined, ui: PaneUi, act: PaneActions, columns: number, viewOnly?: boolean, gear?: readonly GearRow[] | null): RenderElement
+export const GEAR_PAGE = 20                   // names of a list drawn at once
 export const MODELS: readonly string[]        // default haiku sonnet opus fable
 export const COMPACT_ATS: readonly string[]   // default 20% 40% 60% 80%
 export const LIMITS: readonly string[]        // default none $1 $2 $5 $10 $20 $50 $100
 ```
 
 No view → `no crew in this session`; a halted office → the reason alone (view only: the reason as the first line,
-the tabs and rows under it). Else the tabs `team`, `work`, `mail`, `harness`.
+the tabs and rows under it). Else the tabs `team`, `work`, `mail`, `permissions`, `harness`.
 Team: one row per seat — its mark (`●` working, `○` queued, `~` waiting, `◌` idle, `!` needs you, `‖` paused, `»`
 elsewhere, `×` retrying), name, phase, note, and at the right end six figures: `model·effort` (keep 1), `N
 pending` (3), the month's spend `$0.42` (4), `SeatRow.warmth` (5; `warm` in the theme colour `claude`, `cold` in
@@ -2209,12 +3379,11 @@ second `Button` with the key `branch:<seat>`, plain, that holds one dim `Text` (
 `lead` (`  …/W-3 · 3 behind`, or `  …/W-3 · 3 behind · ` in front of a sign), and behind it, where there is a
 `sign`, a second `Text` with the sign: in the theme colour `warning` where `warn` says so (`core behind`, `core
 ?`), with no colour otherwise (`sync ordered`, `syncing`), and never dim. The button itself is dim only where it
-holds no sign. A press on it calls `act.pick(seat)`, as a press on the row does. A button holds text side
-by side only, so one button cannot hold both lines. The manager's row has such a line when its `head` is known; a
+holds no sign. A press on it calls `act.pick(seat)`, as a press on the row does. The manager's row has such a line when its `head` is known; a
 view-only pane draws it too.
 Under the open row its detail, in this order: the pickers `model`, `effort` (a member
 only), `compact at` (`default` or `40%`) and `limit` (`none`, `$5`, `$12.50`: the limit in force, never shortened);
-the buttons `open` (while `SeatRow.canOpen`), one button whose word is `SeatRow.action` (`retry` and `resume` call
+the buttons `open` (dim while `SeatRow.canOpen` is not true, and never left out: `stop` keeps its place), one button whose word is `SeatRow.action` (`retry` and `resume` call
 `act.run`, `pause` calls `act.pause(seat, true)`; none while the action is `''`), `stop`, `compact`, `clear` (a
 member only, except `compact`), and last `sync` (`act.sync(seat)`) while `SeatRow.core.offer` is `sync`, or `no
 sync` (`act.noSync(seat)`) while it is `no sync`: the pane decides neither, it draws what the row offers; the lines of its record and its figures, each label padded to 9 cells: `task` and
@@ -2230,7 +3399,11 @@ of a line, never below 8 chars; left out while `coreBase` is null), `changed` (`
 the percentage, `of` the base, then `warm <warmMin>m`, `warm` alone while `warmMin` is null, or `cold`, then `next
 prompt ~$3.68` while `nextUsd` is not null) and `spent` (`$0.42 this month · $1.10 in all`, always there). The parts
 of `branch`, `changed`, `context` and `spent` that do not fit the pane go on in a line of their own, set in under the first;
-every text of the record is drawn as its first line. Then its `owes` and `waits` lines (the manager with neither:
+every text of the record is drawn as its first line. Then, where `View.rights` has the seat (every member, never the
+manager), one button of several lines: `may` (`may      edit · run · push`, or `nothing`), `skills`, `mcp`, `plugins`
+and `from next start: …`, as they stand under a closed row of the tab `permissions`; and `refused` (`refused  merge
+2×, skill ux 1×`, in the colour `warning`, only where there is something), a second one. Both call
+`act.showRights(seat)`. Then its `owes` and `waits` lines (the manager with neither:
 `nothing open`); its root;
 and the path of its window script (`View.script` with `{name}` replaced; no line while it is `''`). The two paths are
 clipped at their start, so a file's name stays. View only: the same detail without the pickers and the buttons.
@@ -2238,23 +3411,39 @@ Not run: the two colours were never looked at in a terminal, the block character
 a row of more than two `Text`s side by side was only drawn by the test kit. The second line and the line `branch`
 were only drawn by the test kit too: two buttons for one row, and where the focus goes between them, were never
 looked at in a terminal. The second line is the only thing to press for the branch, and it opens the row; the pane
-has no picker and no input for it. The sign of a core was only drawn by the test kit as well: the warning colour,
-and whether a `Text` with a colour of its own inside a button that is dim would be drawn dim (which is why the
-button is not dim where it holds a sign), were never looked at in a terminal.
+has no picker and no input for it. The sign of a core was only drawn by the test kit as well. A `Text` with a colour of
+its own inside a button that is dim is not drawn dim (seen in a terminal on macOS, in the tab `permissions`).
 A picker shows a value that is not in its list (set by hand) beside
 the list. Element keys: `seat:<seat>`, `model:<seat>`, `effort:<seat>`, `compactat:<seat>`, `limit:<seat>`,
 `open:<seat>`, `state:<seat>`, `stop:<seat>`, `compact:<seat>`, `clear:<seat>`, `sync:<seat>`, `nosync:<seat>`,
-`hire`. A `hire` field ends the tab.
+`may:<seat>`, `refused:<seat>`, `hire`. A `hire` field ends the tab.
 Work: one row per work item; an open one has `+20` and `close`. Mail: newest first, `HH:MM` on the machine's own
 clock.
+Permissions (PROTOCOL 10, 19): one `Button` row for each `View.rights` entry,
+`<name>  <the permissions it has>  <host>`, and under a row that is closed the lines `skills`, `mcp`, `plugins`,
+`from next start: …` and `refused`, each only where there is something. Permissions that do not fit go on in the next
+line of the same button, under the first one where at least 24 cells are left beside the names, else set in by two; the
+host then has no room. A list takes `LIST_LINES` (3) lines at most, and its last part is then `+<how many more>`. The row
+whose name is `PaneUi.member` is open, and holds the name and the host alone. Under it stand
+one `Button` for each permission of the catalog and each name of `entryNames`, `[x]` or `[ ]`, the label wrapped by words
+behind the box (a button of several lines: a `Text` with line breaks), and behind it `refused 2×`, `its programs still
+can` (`openThrough`) or `from next start`, each in a line of its own where it does not fit (a button of what is off has
+`dimColor`, which the terminal draws at full strength while it has the focus; view only the line is dim, less what has a
+colour; seen in a terminal on macOS; not run: a line break inside a button on Windows and on a desktop); a line without a box for what Claude Code's own check refused; then `add a
+skill`, `add an MCP server`, `add a plugin` (not for a kind the member has every one of), of which `PaneUi.list` is open:
+what was not had when it was opened (`gearFor` with `rightsForList`; a box only for what was given from it since), a dim line for each place it comes from, `GEAR_PAGE` names at once, page `PaneUi.page`,
+with `back` and `more`; `reading` while `gear` is null, `none` for an empty list. View only: the boxes are lines of text
+and nothing can be added. Element keys: `rights:<name>`, `right:<name>:<word>`, `add:<name>:<kind>`,
+`give:<name>:<word>`, `back:<name>:<page>`, `more:<name>:<page>`. The key of a row or of an `add …` button that is open
+ends in `:open`, in every tab (`src/ui/keys.ts`).
 Harness (PROTOCOL 10, 15): one `Button` row for each `View.instructions` entry, `<id>  <whom>  <first line of the
 text>`; from 48 columns the ids are padded at the left and whom at the right, so the texts stand under each other.
 Whom is clipped at `max(8, floor(width × 0.4))` cells. The row whose id is `PaneUi.instruction` is open (an id
 whose instruction was dropped opens nothing): whom whole and dim, only when the row clipped it; the whole text
 wrapped by words to the inner width (its own line breaks kept, a word longer than a line broken inside); then the
 button `drop` (`act.drop(id)`; none view only). No instruction: `no instructions`. Element keys: `tab:<tab>`,
-`instruction:<id>`, `drop:<id>`. Not run: the row of four tabs takes 25 cells (16 before `harness`); a pane narrower
-than that was never looked at in a terminal.
+`instruction:<id>`, `drop:<id>`. The row of five tabs takes 38 cells and goes on in a second line in
+a narrower pane. Not run: that second line was only drawn by the test kit.
 The same tab's hooks (PROTOCOL 10, 16): when `View.hooks` is not empty, one dim line `hooks` under the instructions
 (the two are numbered apart), then one `Button` row for each entry, `<id>  <whom>  <kind> <when> <tool>  <run>`, cut
 at the row's end. The ids and whom are padded over both lists together. The row whose id is `PaneUi.hook` is open:
@@ -2262,14 +3451,64 @@ whom whole and dim, only when the row clipped it; `<kind> <when> <tool> · <time
 when it is not `''`; the whole command, wrapped by words; then the button `drop` (`act.dropHook(id)`; none view
 only). Element keys: `hook:<id>`, `unhook:<id>`. Not run: these rows were only drawn by the test kit.
 
+### `src/ui/rights.ts` (PROTOCOL 10 Pane, 19) — what a press in the tab `permissions` does
+
+```ts
+export function rightsOfRow(row: RightsRow): Rights
+export function hasItem(rights: Rights, item: Item): boolean     // a permission that is on, a name in its own list
+/** What the last press that gave something added: whose, for which line, the items, and what the member had right after it. */
+export type LastGiven = { name: string; word: string; added: Item[]; after: string }
+/** What is off is given, what is on is taken. The press right after the one that gave it takes back all that one had added, as long as nothing else of the member changed. Undefined: the word is no item. */
+export function pressOf(row: RightsRow, word: string, last: LastGiven | undefined): { does: 'allow' | 'deny'; items: Item[]; given?: LastGiven } | undefined
+/** What can still be given to this member of one kind, each name once, by where it comes from and then by name; `has`: it has it already. Nothing of another member's repository. */
+export function gearFor(gear: readonly GearRow[], kind: GearRow['kind'], row: RightsRow, has: (name: string) => boolean): GearRow[]
+/** The names an open entry has a line for in their place, by kind and then by name: had, and those of `kept` that stand there. */
+export type NameItem = Extract<Item, { name: string }>
+export function namesOf(row: RightsRow): NameItem[]
+export function entryNames(row: RightsRow, kept: readonly KeptName[]): NameItem[]
+/** The names that keep their line from the moment an entry is opened, or a list in it: what was refused by then. */
+export function keptFirst(row: RightsRow | undefined): KeptName[]
+/** The names that were refused since: they stand at the end of the entry, behind every other button. */
+export function lateNames(row: RightsRow, kept: readonly KeptName[]): NameItem[]
+/** The names that keep their line once `word` was pressed: it does too, where it was pressed. */
+export function keptWith(kept: readonly KeptName[], row: RightsRow, word: string, listed: boolean): KeptName[]
+/** What the member had when the open list was drawn first, so that the list and its pages stay as they are. */
+export function rightsForList(row: RightsRow, kept: readonly KeptName[]): Rights
+/** Which button has the keyboard after a press, by a key that only the next drawing has; `top`: scrolled to the top of the pane. */
+export type Hand = { key: string; top?: true }
+/** What the presses need of the wiring. `view`: as it is at the press. `ui`: as drawn. `moved` stores where the boss is and hands the keyboard on. `keep` stores the list, `told` shows an answer. `memo` outlives one drawing; `ahead`: a member with what the office was handed and has not answered yet, so that the second of two quick presses takes the first one back. */
+export type RightsPort = { office: () => { press: (verb: 'allow' | 'deny', name: string, items: readonly Item[]) => Promise<string>; gear: () => Promise<GearRow[]> } | undefined; view: () => View | null | undefined; ui: PaneUi; moved: (change: (was: PaneUi) => PaneUi, hand?: (now: PaneUi) => Hand | undefined) => void; keep: (gear: GearRow[]) => void; told: (line: Promise<string>) => void; memo: { given?: LastGiven | undefined; ahead?: RightsRow | undefined } }
+export function rightsActs(port: RightsPort): Pick<PaneActions, 'pickRights' | 'showRights' | 'pressRight' | 'pickGear' | 'pageGear'>
+```
+
+It knows no engine and no element, so every press is tested without a pane. A press hands the office items
+(`office.press`), never words. Opening a list asks `office.gear()`.
+
+### `src/ui/keys.ts` (PROTOCOL 10 Pane, Where the keyboard stands) — the keys that change with what a press draws
+
+```ts
+export type RowKind = 'seat' | 'work' | 'instruction' | 'hook' | 'rights'
+export function rowKey(kind: RowKind, id: string | number, open: boolean): string          // `seat:orders`, `seat:orders:open`
+export function addKey(member: string, kind: string, open: boolean): string                // `add:orders:skill`, `add:orders:skill:open`
+export function pageKey(way: 'back' | 'more', member: string, page: number): string        // `more:orders:0`
+/** The button that has the keyboard once a page is drawn: the pressed one, or the other one where the pages end. */
+export function turnedKey(member: string, page: number, last: number, onward: boolean): string
+```
+
 ### `types/index.d.ts` — the state contract
 
 Written. Self-contained by the engine's rule (no imports): it defines `Kind` (without `say` and `answer`), `Phase`,
-`SeatRow`, `WorkRow`, `MailLine`, `InstructionRow`, `HookRow`, `View`, `PaneUi` and `PluginState.crew` = `{ view: Shaped<View |
-null>; pane: Shaped<PaneUi>; nonce: Shaped<string> }` (atom tags `view-12`, `pane-5`, `nonce-1`; before `core` and `coreBase` `view-11`, before `behind` `view-10`, before the branch `view-9`, before hooks `view-8` and `pane-4`). A stored shape has a tag: a
+`SeatRow`, `WorkRow`, `MailLine`, `InstructionRow`, `HookRow`, `RightsRow`, `RefusedRow`, `GearRow`, `View`, `KeptName`, `PaneUi`
+and `PluginState.crew` = `{ view: Shaped<View | null>; pane: Shaped<PaneUi>; nonce: Shaped<string>; terminal: Shaped<boolean>; turn:
+Shaped<TurnNote>; gear: Shaped<GearRow[] | null> }` (atom tags `view-14`, `pane-7`, `nonce-1`, `terminal-1`, `turn-1`, `gear-1`;
+before the names that keep their line `pane-6`; before the view's `rights` `view-13` and before the tab `permissions` `pane-5`; before the view's `change` `view-12`,
+before `core` and `coreBase` `view-11`, before `behind` `view-10`, before the branch `view-9`, before hooks `view-8`
+and `pane-4`). A stored shape has a tag: a
 changed `View`, `SeatRow` or `PaneUi` gets a new one, a value stored under an old tag reads as absent, and one test of the wiring pins the tag and the fields of a view
-and of a row together. Under `view-12` a view has the 9 keys `halted`, `hooks`, `instructions`, `mail`, `office`, `product`,
-`rows`, `script`, `works` (`instructions` and `hooks` are there, `[]`, in an office without a harness too), and a row the 35 keys `action`, `behind`, `branch`, `canOpen`, `commit`, `compactAt`, `contextBase`,
+and of a row together. Under `view-14` a view has `change` (`{ text, until, now }`) while a changed Crew waits, and
+always the 10 keys `halted`, `hooks`, `instructions`, `mail`, `office`, `product`, `rights`, `rows`, `script`, `works`
+(`instructions` and `hooks` are there, `[]`, in an office without a harness too), and a row the 35 keys `action`,
+`behind`, `branch`, `canOpen`, `commit`, `compactAt`, `contextBase`,
 `contextPercent`, `contextTokens`, `core`, `coreBase`, `costUsd`, `effort`, `files`, `head`, `kind`, `last`, `limitUsd`, `model`, `monthUsd`,
 `name`, `names`, `nextUsd`, `note`, `owes`, `paused`, `pending`, `phase`, `root`, `sessionId`, `task`, `waits`,
 `warmMin`, `warmth`, `work`. `SeatRow` carries what the row and its open row are drawn from: `paused`, `monthUsd`,
@@ -2315,11 +3554,19 @@ instruction as the pane lists it, `whom` as a line says it (`orders, ghost (no s
 string; run: string; timeoutSec: number }`: one hook as the pane lists it (hooks are numbered apart from
 instructions): `match` is `''` for none, `run` the command as one line, `timeoutSec` the seconds the command may
 run. `View.hooks: HookRow[]`: the hooks in force, in the order of the office's copy; empty when there is none or the
-copy's hooks cannot be read. Under
-`pane-5`, `PaneUi` = `{ tab: 'team' | 'work' | 'mail' | 'harness'; seat: string; work: string; instruction: number;
-hook: number }`: the tab, the seat and the work item whose detail is open (`''` = none), and the instruction or the
-hook whose row is open (its id; 0 = none; never both); its start value is `{ tab: 'team', seat: '', work: '',
-instruction: 0, hook: 0 }`. `View.script` is the
+copy's hooks cannot be read. `RightsRow` = `{ name; kind: 'service' | 'custom'; may: string[]; skills: string[];
+servers: string[]; plugins: string[]; later: string[]; host: string; refused: RefusedRow[] }`: what one member may do
+(`may`: the ids that are on, in the catalog's order; `later`: what works from its next start only; `host`: `GitHub`,
+`Azure DevOps` or `''`). `RefusedRow` = `{ need; what; n; at }`. `View.rights: RightsRow[]`: one for each member, the
+one that changes Crew last. `GearRow` = `{ kind: 'skill' | 'mcp' | 'plugin'; name; from: 'yours' | 'plugin' | 'built-in' | 'connector' |
+'repository'; of? }`: one skill, server or plugin that can be assigned, and where it comes from (`of`: the member whose
+repository holds it); the key `gear` holds them apart from the view, since they can be a few hundred and change seldom; null = not read yet.
+Under `pane-7`, `PaneUi` = `{ tab: 'team' | 'work' | 'mail' | 'permissions' | 'harness'; seat: string; work: string;
+instruction: number; hook: number; member: string; list: '' | 'skill' | 'mcp' | 'plugin'; page: number; kept: KeptName[] }`: the tab,
+the seat and the work item whose detail is open (`''` = none), the instruction or the hook whose row is open (its id;
+0 = none; never both), and of the tab `permissions` the member that is open, the list under it, its page, and the names that keep their line.
+`KeptName` = `{ word: string; at: 'had' | 'refused' | 'list' | 'late' }`: a name that keeps its line and where that stands.
+`View.script` is the
 path of a member's window script,
 with `{name}` where the member's name goes. `src/core/types.ts` re-exports those shapes; import them from there.
 
@@ -2327,49 +3574,107 @@ with `{name}` where the member's name goes. `src/core/types.ts` re-exports those
 
 Engine events in, the office (manager session) or the member side (a member's session) called, the pane drawn. Nothing
 in it decides anything about mail. One module instance holds what it knows about its session in one `State` object
-(role, `Sys`, office or member side, cwd, whether a person sits at the session (`interactive`), the prompts it
-submitted, for which conversation the role was decided, the spend meter of the turn in progress, a member's `Window`);
-a reload starts over. The functions that take `$` are declared at the top of the file: the engine passes `$` only to
+(role, `Sys`, office or member side, cwd, which version of Crew it is (`mine`) and how much of Crew's is open (`open`: PROTOCOL 18), whether a person sits at the session (`interactive`), the prompts it
+submitted, for which conversation the role was decided, the spend meter of the turn in progress, a member's `Window`,
+and for the tool `command`: the mark that the running turn of the main loop is the boss's, a count of the main
+loop's turn starts, the chain of its questions and whether he said no since his last prompt); a reload starts over. The functions that take `$` are declared at the top of the file: the engine passes `$` only to
 those.
 
 - `session.start` — after `next`: keeps the cwd and `e.isInteractive`, builds the `Sys`, registers the `/crew`
   command. Then the role (PROTOCOL 1): `takeSeatEnv` answers both variables → member, hosted. Else, when this module
-  already holds a role (the conversation was cleared), nothing. Else `decide`: `lookupSeat(session id)`: `manager` →
+  already holds a role (the conversation was cleared), nothing. Else `jobOf` (kept in `State.job`), then `decide`: `lookupSeat(session id)`: `manager` →
   manager; a member's seat → member, its own session; nothing → `seatByFolder` when the session is interactive and
   its start folder is named `manager` (one `stat` of `<parent>/crew.json`; when another office beats for that folder
   (`held`) the session becomes a manager whose office looks on, else `openOffice` and the seat); else inert. A session
-  that ends up with no seat and whose environment carries `CREW_RUN` for another conversation is `nested`: it does no
-  work (below).
+  that ends up with no seat and whose environment carries `CREW_RUN` for another conversation, or a background session
+  with a member's kit, is `idle`: it does no work (below). A background session with no seat of its own takes the one of
+  the conversation it was moved from; the folder counts for it only when it was moved.
   - Becoming the manager: `createOffice` with `nonce` = the `nonce` atom (a `uuid()` made at first use, kept in
-    `$.state`), `briefed` = the conversation has made no request yet (`$.session.turns() === 0`), `submit` =
+    `$.state`), `load` = `newLoad(…)`, made once in `register`, `briefed` = the conversation has made no request yet (`$.session.turns() === 0`), `submit` =
     `$.prompt.submit` (a dropped prompt rejects; the text of each submitted prompt is put on record *before* the call,
     the last 8, so the turn it starts is told from the boss's even when the engine starts it before the call
     resolves), `fullscreen` = what the last `/crew` command was told of the layout, `ui` = redraw / `$.ui.toast` /
     `$.ui.notify` / `$.ui.log`. The office is wrapped once (`putsBack`): after every `limit` that goes through it, a
-    prompt text kept at the manager's limit is looked at (below). Registers `send`, `card`, `work`, `status`, `spend`
-    (`isDeferred: false`); `office.start()`; draws; and, for an interactive session, opens the pane without focus,
+    prompt text kept at the manager's limit is looked at (below). Registers `send`, `card`, `work`, `status`, `spend`,
+    `command`, `change` (`isDeferred: false`); `HostDeps.change` where the environment names a home folder
+    (`codeOf`); `HostDeps.gear` = `sessionGear` (the built-in skills of `$.session.usage({ breakdown: 'summary' })`, and
+    the claude.ai connectors of the engine's own list of servers); `office.start()`; draws; and, for an interactive session, opens the pane without focus,
     not waited for (`$.ui.open`; any failure is swallowed).
-  - Becoming a member: `createMember`; when `start()` answers false the session stays inert; else registers `send` and
+  - Becoming a member: `createMember`, with the kit (`kitOf`: `takeKit` of `kitEnv`, asked once for each load); when `start()` answers false the session stays inert; else registers `send` and
     `card` (`isDeferred: false`). A session that is not hosted and is interactive is the member's **window**
     (`openWindow`): the beat is written and repeated every 30 s (`$.clock.every`), the team is read once
     (`member.view`), the pane is opened view only, and while the pane is placed (`$.ui.panes()`) the team is read again
     every 3 s; the status line is `waitingLine`. Each look hands `member.view` the session's own context
     (`$.session.usage()`; a reading that fails is `{ tokens: 0, window: 0 }`, so the warmth still reaches the row)
     and `busy`: a turn of the main loop is in progress.
+  - A start that throws (`startBroke`): `/crew` answers `the crew did not start · <reason> · <way out>`; when the code that
+    threw is a version on trial, the one before is switched on and the engine is called (PROTOCOL 18).
+- One outermost `tool.call` hook, `prompt.compose` and `command.run` wait for a `session.start` under way (`started`, 5
+  s at most), but for a call the mod makes itself, which may be part of that start. A tool call, Crew's own tools among
+  them, that finds the start still under way after that, and no seat known yet, is denied (`STARTING`); a minute after
+  the start began (`START_MOST_MS`) it goes on instead, since a start that hangs must not hold the session. In a run the
+  office started it does not (`st.hosted`, set before anything slow), and where the start ended without the seat every
+  call is denied (`NOT_STARTED`). `ensureRole` waits for the start too: a prompt or a turn beside it would decide the
+  role a second time and forget what he typed before. A call that another plugin makes during a start goes on.
+- The atom `turn` (`TurnNote`) is written at `prompt.submit`, `turn.start` (`withTurn`: who started the turn, whether it
+  is his), at a turn's end, and around the office's `submit` (`withMail`, before the prompt is handed to the engine). A
+  load in the middle of a turn takes `HostDeps.busy`, `st.his` and `st.mail` from it; whether a turn runs says the
+  engine (`inTurn`, `$.session.info()`), and the note where the engine cannot. A turn the note does not know counts as
+  the office's. A prompt is marked with a wish (`withOrdered`) when the order that holds it went out, and by nothing
+  else; one that another hook stopped is taken off the record (`withoutTyped`). The hook at `prompt.submit` runs
+  `ensureRole` first: after a `/resume` the prompt that brings the office is on record too. `cost` is what a member's
+  session had cost when its turn began: `meterOn` holds the rest of the turn to the seat's limit from there.
+- `session.state`, `turn.complete` — the end of a turn that this load did not see begin (`midTurn`) is taken from
+  whichever comes first, or from `$.session.info()`, asked every 2 s; an answer that says nothing of a turn ends it too.
 - `session.end` — reason `clear`: the office goes on and the seat follows the next id; a member's own session keeps
   its seat the same way. Any other reason: `leave` — the office is stopped, a window's timers end and its beat says
-  closed, the role is dropped (a hosted run keeps its role). The hook waits for the closing beat and the line of the
-  last turn. The process may go on with another conversation (`/resume` raises no `session.start`), so `ensureRole`
+  closed, the role is dropped (a hosted run keeps its role). The hook waits for what is then under way (`st.closing`):
+  the closing beat, the line of the last turn, and the write by which the office gives its folder up, that one for
+  1000 ms at most (the engine gives all hooks of a session's end 1.5 s together). The process may go on with another conversation (`/resume` raises no `session.start`), so `ensureRole`
   runs before anything acts on the role (a tool call, a prompt, a turn start, a command): when the session id is not
   the one the role was decided for, then after a `/clear` the role stays (a member's side `adopt`s the new id, and a
   window writes its beat with it at once), else the role is left and decided again for this id.
+- `classic.SessionStart` — `next` first, and its answer is handed back whatever happens here. Only for the source
+  `clear` (`afterClear`; PROTOCOL 1 Lifecycle): the manager's session puts the nonce back into the `nonce` atom and
+  pushes the view again although it did not change (`st.drawn`); a member's window has `member.cleared(e.session_id)`
+  write the registry's row, and draws its team again. The role itself follows where it always did (`ensureRole`).
 - `tool.call` on `mcp__crew__send`, `card`, `work`, `status`, `spend` — answered by the office or the member side as
-  `{ result }`. Only the arguments a crew tool may carry are passed on (`TOOL_KEYS`). A send that a subagent of a
+  `{ result }`. Only the arguments a crew tool may carry are passed on (`TOOL_KEYS`, `command` among them). A send that a subagent of a
   member made (`e.agentId`) takes the member's `ending()` mark with it: the main loop's turn is not ended over it.
+- `tool.call` on `mcp__crew__command` (PROTOCOL 10 Commands through the manager) — registered after the guard, so it
+  is the inner hook: the guard and the boss's hooks judge the call first (PROTOCOL 16) and pass it on. The manager's alone; it never
+  throws (an error before or after the command ran is `crew command failed: <reason>`). In this order, the first that
+  fails answering and nothing run or asked: the session holds the manager's seat (`Only the manager runs crew
+  commands.`); the call is the main loop's and the model's own, no `e.agentId` and `next.origin.plugin === 'engine'`
+  (`NOT RUN: only the manager's own turn runs a crew command.`); `runtime.managerBusy` (`NOT RUN: no turn of the
+  boss's is running.`); `runtime.turnOrigin !== 'office'` (`NOT RUN: a turn that team mail started runs no crew
+  command. …`); the mark that the turn is the boss's (`NOT RUN: this turn was not started by a prompt of the
+  boss's.`). Then `readCommand` of `src/core/commands.ts`: `forms` and `refused` are the answer. The group `now` runs
+  at once. The group `ask`: refused with `NOT RUN: the boss said no to a crew command. Wait for his next prompt.` when
+  he said no since his last prompt; else it waits for the question before it in the chain (and its command, when
+  that one ran), or for the turn's end; then, in this order, a turn that is no longer the one of the call answers
+  `NOT RUN: the turn that asked has ended.`, a no said meanwhile the no's text, and `st.interactive` not true
+  `NOT RUN: the boss could not be asked (this session has no terminal). …`; else `$.ui.ask` with
+  `commandAsk(shown, <the lines under it>)`. For `set` those are `office.setFacts`, for `allow` `office.allowFacts`; where that one answers an error,
+  that is the result and nothing is asked, and a turn that ended meanwhile is answered as ended. A yes to it runs
+  `office.allowAsked` with what stood in the question, not the words again. `Run` runs the command only while the count of turn starts is the one of
+  the call and the mark
+  still holds (else `NOT RUN: the turn that asked has ended.`); `Cancel` and a rejection that `dismissed` reads answer
+  `NOT RUN: the boss said no.`; a text of his own `NOT RUN: the boss answered: …`; any other rejection `NOT RUN: the
+  boss could not be asked (<askFailure>). …`. `Cancel` and every rejection set the no. The command runs through the
+  same function as the typed `/crew` (below), and its answer is the tool's result; every command that ran, but for those `silentRun` names, writes `ranLine` with `$.ui.log`. It leaves
+  the layout the last typed command was told as it is.
+- `hisTurn(st, agentId, raisedBy)` — the five conditions above as one function: `{ office }`, or `{ not }` with the
+  first that fails (`NotHis`; the words are `COMMAND_REFUSALS` and `CHANGE_REFUSALS` of `src/core/commands.ts`). The
+  tools `command` and `change` ask it, and `send`, which hands the answer to `office.send` as `his`.
+- `tool.call` on `mcp__crew__change` (PROTOCOL 17) — `hisTurn`, then `office.change(input, typedOf(<atom turn>))`: the
+  last three prompts he typed, 1,000 characters of each, kept in `$.state` at `prompt.submit` and emptied when the
+  manager's role is left. On `mcp__crew__release` — `member.release(input, e.agentId !== undefined)`; the
+  member side whose `isDev()` is true gets `send` and `release` in place of `send` and `card`.
 - `tool.call` on every tool — the guard (PROTOCOL 9). A question the mod raised itself (`ownAsk(tool, next.origin)`)
   passes first. An inert session and Crew's own tools (`ownTool`: the five whole names) pass. A tool that only
-  begins `mcp__crew__` and is none of them is not judged by the guard, as before, and goes on to the boss's hooks.
-  Member: `member.guard(tool, args, cwd now)`; in a window a
+  begins `mcp__crew__` and is none of them is judged for a member (its server has to be assigned) and not for the
+  manager, and goes on to the boss's hooks. Member: `member.guard(tool, args, cwd now)`; in a window a
   call that passed is also asked `changesFiles`, for the turn's line. Manager: `guardTool(office.guardCtx(cwd now),
   tool, args, real)` with `real` from `realPaths`; a path that cannot be resolved is judged as written. The mail-turn
   rule holds for the main loop alone (`e.agentId === undefined`): an agent the boss started keeps his authority while
@@ -2383,13 +3688,26 @@ those.
   dropped by `leave`. The order in the hook: `hooks.look()` before anything is judged; Crew's guard, and a call it
   denies starts nothing; `hooks.before({ tool, input, cwd }, true)` with `cwd` = `$.session.cwd()` at the call, else
   the folder the session started in; a `deny` is answered as `{ deny }`; `next(e)`; a call that was refused beneath
-  (`ran.deny`) is answered as it is, and nothing runs after it; `hooks.after(call, ran.isError === true)`; with no
+  (`ran.deny`, or an error of a call that never came to run: `beneathStopped`, by `tool.run` below) is answered as it
+  is, and nothing runs after it; `hooks.after(call, ran.isError === true)`; with no
   note the very object `next` answered goes back, else `{ ...ran, context: [...(ran.context ?? []), ...notes] }`.
   A subagent's call passes the same hook (`e.agentId`), so the boss's hooks hold for it. The hook's `.catch` is the
   last resort: `whenBroken(next.called, member, hooks.guarded(tool))` → the result stands or the call goes on (`on`),
   `{ deny: CLOSED }` (`guard`: a member before the tool ran) or `{ deny: HOOKS_CLOSED }` (`hooks`: a tool the boss has
   a guard on). Nothing here changes a system prompt, a tool definition or a launch flag. Not run: a note as
   `context` read by a real model; a real subagent's call passing a hook of the boss's.
+- `tool.run` — in a session with hooks of the boss's: notes the id of each call that runs. The engine raises it for no
+  other, which is how `beneathStopped` tells a call that was refused beneath from a tool that failed.
+- `mcp.connect`, `plugin.register`, `prompt.attachment` (PROTOCOL 19 How each kind is held) — what a member's session
+  loads, asked of `src/member/kit.ts` and before a role is decided. In a session that names neither a kit nor a seat
+  each hands on what `next` answers. Each has a `.catch` that holds back: a hook that throws would let everything
+  pass.
+- `tool.check` (PROTOCOL 19 The guard, at two places) — for `Bash`, `PowerShell` and `Monitor` the start is waited for
+  and the line judged here too, since a command line inside a skill's file raises no `tool.call`: by the guard in a
+  member's session, and in any session by the boss's `before` hooks, unless they judged this very call already. A refusal
+  is a `deny`. Then `next(e)`: in a member's session only a plain `ask`, with no `rule`, `hook`, `plugin`, `setting` or
+  `ceiling` in the verdict, is turned into `allow`, and only where `member.granted` says that the boss gave the member
+  exactly this. Its `.catch` denies a shell line in a member's session, and one the boss has a guard on.
 - `session.receive` — a member's session, hosted or not, consumes a message whose origin is a peer.
 - `prompt.compose` — appended after what `next` answers, scope `session`. Member: `crew:rules` (the same bytes for
   every member) and `crew:you` (its identity). Manager: `crew:manager` = `managerRules(crew, office)`, on every
@@ -2411,12 +3729,16 @@ those.
   prompt passes as typed. Then `member.arriving()` (PROTOCOL 14): its `text`, unless `''`, is a second block behind
   the instructions' own, and its `entered()` is called unless the prompt was dropped, for an empty text too. With
   neither due, and with an `arriving` whose text is `''` and no instructions, the prompt's `context` is not touched. A member's session with no window (started by hand with `-p`) attaches nothing: it has no
-  turn line to say what it delivered. Not run: an instruction as context beside a prompt in a real window. `fresh`
+  turn line to say what it delivered. In the window of `crew-dev` a typed prompt first waits for `member.typed()`, whose
+  text is one more block (PROTOCOL 17). Not run: an instruction as context beside a prompt in a real window. `fresh`
   = `$.session.turns() === 0`. A prompt that entered is noted in `State.typed` (its text and the time), and `join`
   looks for it among the rows the engine stored. A prompt that starts with `@<seat>` is a prompt like any other.
 - `turn.start` (main loop) — `ensureRole`. Manager: `office.turnStart('office', reading)` when the turn's text holds
   a prompt the office submitted (the engine puts its own words around a plugin's prompt, so the first 200 chars are
-  looked for inside the text), else `'boss'`; one debug line says which (`turn: office` / `turn: boss`). `reading` is
+  looked for inside the text), else `'boss'`; one debug line says which (`turn: office` / `turn: boss`). For the
+  tool `command`: the count of turn starts goes up, the mark that the turn is the boss's is taken off, then set when
+  the turn is not the office's hand-over and a note of `State.typed` from the last five minutes (`JOIN_WINDOW_MS`),
+  not empty, is the turn's text (`plain` of both equal), and the no is cleared. `reading` is
   `readingOf($)`: a promise of `$.session.id()` and `$.session.usage()` as a `Reading`, never rejected (`usd: null`
   when the engine names no cost). Then `meter`: for a seat that has a limit, the session's cost now and what the seat
   has left (`office.left(usd)`, or `member.left()`) are kept in `State.meter` for the steps that follow; a seat with no
@@ -2424,15 +3746,16 @@ those.
   turn's line.
 - `turn.step` (every loop, a subagent's too) — an async generator that may answer the step itself, with `yield { kind:
   'text', index: 0, text }`, `yield { kind: 'stop', stopReason: 'end_turn', usage: null }` and a returned step that
-  holds no tool use; `next` is then not called and no model request is made. In this order: a `nested` session →
-  `NESTED_SESSION`; a hosted member's main loop whose `member.ending()` says the last report was sent and whose step
+  holds no tool use; `next` is then not called and no model request is made. In this order: an `idle` session →
+  its line (`NESTED_SESSION`, `COPY_SESSION`); a hosted member's main loop whose `member.ending()` says the last report was sent and whose step
   before asked for exactly one tool call (`State.alone`, taken from each step's `toolUses`) → `CLOSING_WORD`
   (`done`); `spentOut` →
   `LIMIT_CUT` (and, for the manager's main loop, `State.cut`). `spentOut`: with a meter, read the cost
   (`$.session.usage()`); when the turn has spent what was left (less `DUST`), ask what is left once more (`leftNow`:
   the books as they are now) and cut only when that is nothing; a missing cost cuts nothing and is said once
   (`member.costless()`; the manager's office says it from its readings).
-- `turn.complete` (main loop) — manager: `office.turnEnd(readingOf($, e.usage), State.cut)`, then `compactAfter`:
+- `turn.complete` (main loop) — manager: the mark that the turn is the boss's is taken off and the chain of the
+  tool's questions dropped; `office.turnEnd(readingOf($, e.usage), State.cut)`, then `compactAfter`:
   when `crew.manager.compactAt` is set and the reading's percentage is at or above it, the manager's conversation is
   compacted (`compactSoon`, quietly given up when the next turn has begun). A member's window: `turnLine` hands
   `member.turn(…)` the turn's cost (the session's cost now less the cost at its start), the total, the usage, whether
@@ -2449,17 +3772,24 @@ those.
   `queued_command` whose origin can be the boss's (`composer`, `bridge`, `sdk`, `unclassified`) is the engine carrying
   a prompt into the running turn: its text is noted in `State.stored`, and `join` looks for a typed prompt it holds.
   `join(st, now)`: a typed prompt and a stored row that holds it (its first line on a line of its own, all of it
-  there), both seen within five minutes, are taken off their lists; when a turn the office started is running,
-  `office.turnStart('boss')` (debug line `turn: boss, joined`). `turn.start` takes a typed prompt off the list when
-  the turn's own text holds it: it had a turn of its own.
+  there), both seen within five minutes, the row stored at the earliest `SAME_MOMENT_MS` (2 s) before the prompt,
+  are taken off their lists, with every other typed prompt the row holds; when a turn the office started is
+  running, `office.turnStart('boss')` (debug line `turn: boss, joined`). A pair found while any turn runs sets the
+  mark that the turn is the boss's, and clears the no of the tool `command` when the prompt was typed at or after
+  that no (`State.saidNoAt`). A typed prompt replaces an earlier note of the same text. `turn.start` takes a typed
+  prompt off the list when the turn's own text holds it: it had a turn of its own.
 - `session.append`, door `prompt` — in a hosted member, a row of origin `task-notification` that is stored before the
   process has run any tool (`State.worked`, set by the first `tool.call`) gets its text replaced by one plain line
   (PROTOCOL 7). It is the engine's news about a background task of an earlier run; it does not pass `prompt.submit`,
   and a prompt row cannot be stored empty.
-- `command.run` for `crew` — the boss's commands. Every answer is written with `$.ui.log`, line by line, and returned
+- `command.run` for `crew` — the boss's commands. A command runs only when `typedByPerson(e.origin?.kind)`: its
+  origin is `composer`, `bridge`, `sdk` or `slack-ping`, or there is none. Every other origin answers `crew commands
+  are typed by the boss` (also as a transcript line) and runs nothing. The `switch` below is one function of the
+  argument text that this hook and the tool `command` both call, so a command answers alike either way. Typed, every
+  answer is written with `$.ui.log`, line by line, and returned
   as `{ text }`: the returned text lands in a transcript row that is emptied (above), and an emptied row draws
-  nothing. The layout the command was told (`e.presentation.isFullscreen`) is kept for the window scripts. A `nested`
-  session answers `NESTED_SESSION` to every word. A member's session: in its window, no word opens the pane (asked
+  nothing. The layout the command was told (`e.presentation.isFullscreen`) is kept for the window scripts. An `idle`
+  session answers its line to every word. A member's session: in its window, no word opens the pane (asked
   for, so it is placed at any width; the status text where no surface places it) and `status` prints `windowText`;
   everything else answers `the team is run from the manager's terminal`. `init` → `initOffice` with `pluginRoot` and
   the session's start folder; `open` → `openOffice`, or `knownCrews` with no name. A session that gets the seat
@@ -2477,14 +3807,18 @@ those.
   (`office.open`), `compact` (`compactAsked` for `manager`, else `office.compact`), `clear`, `budget`, `close`,
   `limit`, `spend`, `instruct` (`office.instruct(<the first word after it>, <the rest of the line as typed>)`: the
   first word is whom whatever it reads, so nothing after `instruct` is a command of its own), `instructions`,
-  `uninstruct` (`office.uninstruct(<the word>)`), `hook` (`office.hook(<everything after the word, as typed>)`: the
+  `uninstruct` (`office.uninstruct(<the word>)`), `permissions` (`office.permissions(<the name, or ''>)`), `catalog`
+  (`office.catalog(<the word, or ''>)`), `allow` and `deny` (`office.allow` and `office.deny` with every word behind,
+  a name in quotes whole), `hook` (`office.hook(<everything after the word, as typed>)`: the
   command keeps its quotes and its spaces), `hooks`, `unhook` (`office.unhook(<the word>)`) → the office's action,
-  whose one line is the answer; anything else → the list of commands, which names the six before `status`.
-- `ui.render` for the pane `crew` — reads the two atoms and calls `drawPane` with actions that change the pane atom
-  (tab, open row; `pickInstruction` sets `instruction` to the id, or to 0 when that row is open, and `hook` to 0;
+  whose answer is written; anything else → the list of commands (`HELP`).
+- `ui.render` for the pane `crew` — reads the atoms `view` and `pane`, and `gear` while a list of the tab `permissions`
+  is open, and calls `drawPane` with actions that change the pane atom
+  (tab, open row; a row that opens is handed the keyboard with `$.ui.focus`, by the key that only the next drawing has; the next press of that kind waits for it, 500 ms at most; `pickInstruction` sets `instruction` to the id, or to 0 when that row is open, and `hook` to 0;
   `pickHook` the other way round: one row of the tab is open at a time) or call the office
-  and toast its answer (`drop` → `office.uninstruct(String(id))`, `dropHook` → `office.unhook(String(id))`; neither asks first). `compact` and `clear` first ask (`confirmed`: `$.ui.ask`
-  with `compactAsk` / `clearAsk`; only the first label goes on; a closed dialog (`dismissed`) says nothing, any other
+  and toast its answer (`drop` → `office.uninstruct(String(id))`, `dropHook` → `office.unhook(String(id))`; neither asks first). The presses of the tab `permissions` are `rightsActs` of `src/ui/rights.ts`; they ask nothing,
+  and their answer is told as that of `sync`. `compact` and `clear` first ask (`confirmed`: `$.ui.ask`
+  with `compactAsk` / `clearAsk`; the labels in the order of `askLabels`, only `yes` goes on; a closed dialog (`dismissed`) says nothing, any other
   rejection is a toast `<seat>: not compacted: <askFailure>` / `<seat>: not cleared: …`). `sync` asks the question
   of the row as the pane drew it (`asked`: `$.ui.ask` with `SeatRow.core.ask.question` and `syncLabels`; a row
   without a question asks nothing), and orders what `syncPicked` says: `now` → `office.coreSync(seat, [])`, `later`

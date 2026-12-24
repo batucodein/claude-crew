@@ -12,7 +12,7 @@ const MIN = 60_000
 /** When the sends under test happen: later the same day. */
 const NOW = T0 + 6 * 60 * MIN
 
-const SETTINGS: MemberSettings = { model: 'sonnet', effort: 'medium', permissionMode: 'auto', tools: null, userSettings: false, mcp: false, autocompact: '200k', push: false, limit: null, compactAt: null }
+const SETTINGS: MemberSettings = { model: 'sonnet', effort: 'medium', permissionMode: 'auto', tools: null, may: {}, skills: [], servers: [], plugins: [], autocompact: '200k', limit: null, compactAt: null }
 
 const POLICY: Policy = {
   maxChars: 1500,

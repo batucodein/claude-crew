@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import { nextPromptUsd, warmthOf } from '../src/core/books'
-import { effective, launchKey } from '../src/core/config'
+import { START_STAMP, effective, launchKey } from '../src/core/config'
 import { LIMIT_CUT } from '../src/core/frames'
 import type { Reading, SeatRecord, SeatStats, WindowLine } from '../src/core/types'
 import { loadHost } from '../src/io/office'
@@ -115,7 +115,7 @@ describe('a stamp for every request of a member’s run (G1)', () => {
     expect(lastRequestAt).toBeLessThanOrEqual(lastRunAt)
     expect(lastRunAt - ending).toBeLessThan(10 * SECOND)
     expect(stamp(sim)).toEqual({ lastRequestAt, model: 'claude-sonnet-5', cacheShort: false, launchKey: keyOf(sim) })
-    expect(keyOf(sim)).toBe('sonnet|medium|Bash,PowerShell,Read,Edit,Write,Glob,Grep||')
+    expect(keyOf(sim)).toBe(`sonnet|medium|Bash,PowerShell,Read,Edit,Write,Glob,Grep||||s${START_STAMP}`)
     // On disk too: a member's own window reads the books there.
     expect(await onDisk(sim)).toMatchObject(stamp(sim))
     expect(warmthOf(stats(sim), sim.sys.clock.now, { key: keyOf(sim) })?.word).toBe('warm')
@@ -483,7 +483,7 @@ describe('what a seat last did (G6): written where a run is settled, with no mod
 
     // Git was asked twice, in the folder the member works in, and never for the index's lock.
     expect(stateAsked(sim)).toEqual([
-      ['git', '-C', '/code/orders', '--no-optional-locks', 'status', '--porcelain', '-z', '--branch'],
+      ['git', '-C', '/code/orders', '-c', 'core.fsmonitor=false', '--no-optional-locks', 'status', '--porcelain', '-z', '--branch'],
       ['git', '-C', '/code/orders', 'log', '-1', '--format=%h'],
     ])
     // No model was asked for any of it: the run itself is the one child that was started.
@@ -619,7 +619,7 @@ describe('what a seat last did (G6): written where a run is settled, with no mod
     await order(legacy)
     expect(legacy.member('orders')).toMatchObject({ root: '/code/orders' })
     expect(legacy.member('orders').worktree).toBeUndefined()
-    expect(stateAsked(legacy).map(argv => argv.slice(0, 4))).toEqual([
+    expect(stateAsked(legacy).map(argv => argv.slice(0, 6).filter(word => word !== '-c' && word !== 'core.fsmonitor=false').slice(0, 4))).toEqual([
       ['git', '-C', '/code/orders', '--no-optional-locks'],
       ['git', '-C', '/code/orders', 'log'],
     ])
@@ -639,7 +639,7 @@ describe('what a seat last did (G6): written where a run is settled, with no mod
     expect(copy).toBe(`${OFFICE}/members/orders/repo`)
     expect(sim.member('orders').root).toBe(copy)
     // (The hire itself asks about the boss's tree before it copies it; the two questions of a settled run are these.)
-    expect(sim.git.ran.filter(argv => argv.includes('--branch') || argv.includes('log')).map(argv => argv.slice(0, 4))).toEqual([
+    expect(sim.git.ran.filter(argv => argv.includes('--branch') || argv.includes('log')).map(argv => argv.slice(0, 6).filter(word => word !== '-c' && word !== 'core.fsmonitor=false').slice(0, 4))).toEqual([
       ['git', '-C', copy, '--no-optional-locks'],
       ['git', '-C', copy, 'log'],
     ])

@@ -908,6 +908,23 @@ describe('the outcome of a result event', () => {
     expect(outcomeOf([result(event => void delete event.subtype)]).ok).toBe(false)
   })
 
+  // Recorded with Claude Code 2.1.355 where its own check does not run: the result is a success, an error, and names the calls.
+  test('a run that went to its end though Claude Code’s own check did not run in it is ok, with the calls it refused', () => {
+    const NOTE = 'Auto mode could not check some actions Claude tried, so they did not run: Bash. To run them, use another permission mode. [auto_mode_unchecked]'
+    const unchecked = (errors: string[], subtype = 'success'): ReturnType<typeof outcomeOf> =>
+      outcomeOf([
+        result(event => {
+          Object.assign(event, { subtype, is_error: true, result: 'done', errors, permission_denials: [{ tool_name: 'Bash', tool_use_id: 'toolu_1', tool_input: { command: 'curl x' }, auto_mode_unchecked: 'no_check_in_session' }] })
+        }),
+      ])
+
+    expect(unchecked([NOTE])).toMatchObject({ ok: true, text: 'done', denials: ['Bash: curl x'] })
+    expect(unchecked([NOTE]).error).toBeUndefined()
+    expect(unchecked([NOTE, 'API Error: 529 Overloaded'])).toMatchObject({ ok: false, error: `${NOTE}; API Error: 529 Overloaded` })
+    expect(unchecked([NOTE], 'error_max_turns').ok).toBe(false)
+    expect(unchecked([]).ok).toBe(false)
+  })
+
   test('the error is the errors list, else the text of an error result, else its subtype', () => {
     expect(outcomeOf([result(event => void (event.errors = ['first', 'second']))]).error).toBe('first; second')
     expect(outcomeOf([result(event => void (event.errors = []))]).error).toBeUndefined()

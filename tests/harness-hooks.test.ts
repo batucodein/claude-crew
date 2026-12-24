@@ -442,6 +442,17 @@ describe('/crew hook <all|manager|name[,name]> <guard|help> <before|after> <tool
     expect(typed('all guard before mcp__crew__send node x.js')).toBe("hook: mcp__crew__send is one of Crew's own tools")
   })
 
+  test('the manager’s `mcp__crew__command` may be named, typed and in the file: it changes the team, so his guards hold for it', () => {
+    expect(typed('manager guard before mcp__crew__command node check.js')).toEqual({ whom: 'manager', kind: 'guard', when: 'before', tool: 'mcp__crew__command', run: ['node', 'check.js'] })
+    const file = wrong({ tool: 'mcp__crew__command' })
+
+    expect(typeof file === 'string' ? file : file.hooks?.[0]?.tool).toBe('mcp__crew__command')
+    for (const tool of ['mcp__crew__send', 'mcp__crew__card', 'mcp__crew__work', 'mcp__crew__status', 'mcp__crew__spend']) {
+      expect([tool, typed(`manager guard before ${tool} node x.js`)]).toEqual([tool, `hook: ${tool} is one of Crew's own tools`])
+      expect([tool, wrong({ tool })]).toEqual([tool, 'entry 1 of "hooks": "tool" is one of Crew\'s own tools'])
+    }
+  })
+
   test('one more hook, with the next id of the hooks’ own counter; `match` and `timeoutSec` are set in the file only', () => {
     const first = addHook({ v: 1, nextInstruction: 8, instructions: [] }, { whom: ['orders', 'payments'], kind: 'guard', when: 'before', tool: 'Bash', run: ['node', 'check-commit.js'] })
 

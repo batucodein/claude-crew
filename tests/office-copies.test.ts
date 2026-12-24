@@ -19,14 +19,16 @@ import type { MemberRun, Sim } from './helpers/sim'
 // (tests/helpers/fakegit.ts). The answers of the office's actions are the design's, word for word.
 
 const SOURCE_DENY = "That folder is the owner's own copy. Work in your worktree."
+const BESIDE_DENY = "In your folder of the office you change repo/ and SERVICE.md, nothing else. A scratch file belongs in the system's temp folder."
 
 const dir = (name: string): string => `${OFFICE}/members/${name}`
 
 // The office also asks, once for each seat's folder, where its git folder lies (the branch a seat stands on now:
 // tests/office-heads.test.ts). That question is none of the copies': these tests count git's commands without it.
 const HEAD_DIR = 'rev-parse --absolute-git-dir'
-// Nor what the office asks for its own fetch and for how far a seat is behind (tests/office-behind.test.ts).
-const FETCH_ASK = /^(for-each-ref --format=%\(refname\)%00|remote get-url |config --get-regexp |fetch |rev-parse refs\/|rev-list --count )/
+// Nor what the office asks for its own fetch and for how far a seat is behind (tests/office-behind.test.ts),
+// and which server a member's repository lies on (`remote -v`, tests/office-kit.test.ts).
+const FETCH_ASK = /^(for-each-ref --format=%\(refname\)%00|remote get-url |remote -v$|config --get-regexp |fetch |rev-parse refs\/|rev-list --count )/
 const copyAsks = (sim: Sim, from = 0): string[] => sim.git.asked.slice(from).filter(words => words !== HEAD_DIR && !FETCH_ASK.test(words))
 const copyRuns = (sim: Sim, from = 0): string[][] => sim.git.ran.slice(from).filter(argv => !argv.includes('--absolute-git-dir') && !FETCH_ASK.test(argv.slice(3).join(' ')))
 const tree = (name: string): string => `${dir(name)}/repo`
@@ -138,6 +140,18 @@ describe('a service is hired into a copy of the boss’s repo (design E24)', () 
     expect(sim.sys.spawned[0]?.cwd).toBe(tree('orders'))
     expect(sim.runs[0]?.frame).toContain(`Write that to ${dir('orders')}/SERVICE.md, short enough`)
     expect(sim.member('orders').started).toBe(true)
+  })
+
+  test('a repository that holds Claude Code’s own folder, or lies in it, is nobody’s: also where a link leads there', async () => {
+    const sim = await simOf()
+
+    // The boss keeps the folder among their dotfiles, a repository like any other.
+    sim.sys.links.set(`${HOME}/.claude`, '/code/orders/claude')
+    sim.sys.files.set('/code/orders/claude/settings.json', '{}')
+    expect(await hire(sim, '/code/orders')).toBe('/code/orders overlaps /code/orders/claude, which no member can own.')
+    expect(await hire(sim, '/code/orders/claude')).toContain('which no member can own.')
+    sim.sys.links.delete(`${HOME}/.claude`)
+    expect(await hire(sim, '/code/orders')).toBe('hired orders · sonnet·medium')
   })
 
   test('crew.json keeps source, owns, base and bring; the copy’s place and the root are worked out at every load, so the file never names the office', async () => {
@@ -758,9 +772,9 @@ describe('the check of the copies at an office’s start, and /crew run making a
       // What git still knows at the path is taken away by its own path; nothing is pruned.
       ['git', '-C', '/code/orders', 'worktree', 'remove', '--force', '--force', tree('orders')],
       ['git', '-C', '/code/orders', 'rev-parse', '--verify', '--quiet', 'refs/heads/crew/orders/_home'],
-      ['git', '-C', '/code/orders', '-c', 'core.longpaths=true', 'worktree', 'add', tree('orders'), 'crew/orders/_home'],
+      ['git', '-C', '/code/orders', '-c', 'core.longpaths=true', '-c', 'core.fsmonitor=false', 'worktree', 'add', tree('orders'), 'crew/orders/_home'],
       ['git', '-C', tree('orders'), 'rev-parse', '--is-inside-work-tree'],
-      ['git', '-C', '/code/orders', '--literal-pathspecs', 'ls-files', '-z', '--', '.env'],
+      ['git', '-C', '/code/orders', '-c', 'core.fsmonitor=false', '--literal-pathspecs', 'ls-files', '-z', '--', '.env'],
       ['mkdir', '-p', tree('orders')],
       ['cp', '-p', '/code/orders/.env', `${tree('orders')}/.env`],
     ])
@@ -1005,7 +1019,7 @@ describe('the check of the copies at an office’s start, and /crew run making a
     expect(await sim.office.run('catalog')).toBe('catalog: nothing waiting')
     expect(sim.git.ran.slice(ran).slice(-4)).toEqual([
       ['git', '-C', `${tree('catalog')}/services/catalog`, 'rev-parse', '--is-inside-work-tree'],
-      ['git', '-C', '/code/shop/services/catalog', '--literal-pathspecs', 'ls-files', '-z', '--', '.env'],
+      ['git', '-C', '/code/shop/services/catalog', '-c', 'core.fsmonitor=false', '--literal-pathspecs', 'ls-files', '-z', '--', '.env'],
       ['mkdir', '-p', `${tree('catalog')}/services/catalog`],
       ['cp', '-p', '/code/shop/services/catalog/.env', `${tree('catalog')}/services/catalog/.env`],
     ])
@@ -1462,7 +1476,7 @@ describe('/crew bring (design E27)', () => {
 
     expect(await sim.office.bring('catalog', 'secrets/dev.env')).toBe('catalog: brought secrets/dev.env')
     expect(copyRuns(sim, before)).toEqual([
-      ['git', '-C', '/code/shop/services/catalog', '--literal-pathspecs', 'ls-files', '-z', '--', 'secrets/dev.env'],
+      ['git', '-C', '/code/shop/services/catalog', '-c', 'core.fsmonitor=false', '--literal-pathspecs', 'ls-files', '-z', '--', 'secrets/dev.env'],
       ['mkdir', '-p', `${tree('catalog')}/services/catalog/secrets`],
       ['cp', '-p', '/code/shop/services/catalog/secrets/dev.env', `${tree('catalog')}/services/catalog/secrets/dev.env`],
     ])
@@ -1596,8 +1610,11 @@ describe('what the seats may touch, as the office and the member side tell the g
     expect(ctx.sources).toEqual(['/code/shop', '/code/orders'])
     expect(ctx.sealed).toEqual([
       `${OFFICE}/open-shop.cmd`,
+      `${OFFICE}/crew-back.cmd`,
       `${OFFICE}/open-shop.command`,
+      `${OFFICE}/crew-back.command`,
       `${OFFICE}/open-shop.sh`,
+      `${OFFICE}/crew-back.sh`,
       `${OFFICE}/manager/.mcp.json`,
       `${OFFICE}/CLAUDE.md`,
       `${OFFICE}/CLAUDE.local.md`,
@@ -1633,7 +1650,7 @@ describe('what the seats may touch, as the office and the member side tell the g
     expect(await write('main.go')).toBeUndefined()
     expect(await write(`${dir('catalog')}/SERVICE.md`)).toBeUndefined()
     expect(await read(`${tree('catalog')}/docs/README.md`)).toBeUndefined()
-    expect(await write(`${dir('catalog')}/CLAUDE.md`)).toBe("That is the team's office or the crew tool itself; use the crew tools.")
+    expect(await write(`${dir('catalog')}/CLAUDE.md`)).toBe(BESIDE_DENY)
     // All of its worktree, the paths nobody owns included (the guard holds it to the copy, its own text to its part).
     expect(await write(`${tree('catalog')}/go.mod`)).toBeUndefined()
     expect(await side.guard('Edit', { file_path: '../../go.mod', old_string: 'a', new_string: 'b' })).toBeUndefined()
@@ -1764,7 +1781,7 @@ describe('on a Windows-shaped machine: paths and command lines as text (design E
     const [member] = office.input().crew.members
 
     expect(member).toMatchObject({ root: `${WIN_COPY}\\services\\catalog`, worktree: WIN_COPY, source: 'C:/code/shop', owns: 'services/catalog', base: 'main' })
-    expect(git.ran.find(argv => argv.includes('add'))).toEqual(['git', '-C', 'C:/code/shop', '-c', 'core.longpaths=true', 'worktree', 'add', '-B', 'crew/catalog/_home', WIN_COPY, 'HEAD'])
+    expect(git.ran.find(argv => argv.includes('add'))).toEqual(['git', '-C', 'C:/code/shop', '-c', 'core.longpaths=true', '-c', 'core.fsmonitor=false', 'worktree', 'add', '-B', 'crew/catalog/_home', WIN_COPY, 'HEAD'])
     expect(sys.files.get(`${WIN_OFFICE}\\crew.json`)).not.toContain('crew\\\\shop')
 
     // The manager: the member's folder is its owner's, the boss's repo is his own, under either spelling.
@@ -1783,7 +1800,7 @@ describe('on a Windows-shaped machine: paths and command lines as text (design E
     expect(await side.start()).toBe(true)
     expect(await side.guard('Write', { file_path: 'main.go', content: 'x' })).toBeUndefined()
     expect(await side.guard('Write', { file_path: `${WIN_OFFICE}\\members\\catalog\\SERVICE.md`, content: 'x' })).toBeUndefined()
-    expect(await side.guard('Write', { file_path: `${WIN_OFFICE}\\members\\catalog\\NOTES.md`, content: 'x' })).toBe("That is the team's office or the crew tool itself; use the crew tools.")
+    expect(await side.guard('Write', { file_path: `${WIN_OFFICE}\\members\\catalog\\NOTES.md`, content: 'x' })).toBe(BESIDE_DENY)
     expect(await side.guard('Read', { file_path: 'C:\\code\\shop\\services\\catalog\\.env' })).toBe(SOURCE_DENY)
     expect(side.sections().identity).toContain(`Your service document: ${WIN_OFFICE}\\members\\catalog\\SERVICE.md.`)
 

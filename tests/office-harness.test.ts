@@ -605,10 +605,10 @@ describe('an instruction reaches a member at the head of its mail (G7)', () => {
     await sim.office.instruct('all', MIGRATIONS)
     expect(await seenOf(sim, 'orders')).toBeUndefined()
 
-    // A run that fails has told the books nothing: the block heads the mail again.
+    // Of a run that fails nobody knows what was read: the block heads the mail again.
     sim.script('orders', () => ({ fail: { result: 'API Error: 529 overloaded' } }))
     expect(await woken(sim, 'orders')).toBe(`${block([1, MIGRATIONS])}\n\n${notice('o1')}`)
-    expect(await seenOf(sim, 'orders')).toBeUndefined()
+    expect(await seenOf(sim, 'orders')).toEqual({ sessionId: sim.member('orders').sessionId, digest: '?' })
 
     sim.script('orders', () => ({ text: 'Seen.' }))
     await sim.pass(MINUTE)

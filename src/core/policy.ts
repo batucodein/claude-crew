@@ -2,7 +2,7 @@
 // a member's send runs it in the member's own process against the ledger file the office wrote. A refusal is the send
 // tool's answer and is read by a model that then decides what to do: each one says what is wrong and what to do instead.
 
-import { budgetOf, findMember } from './config'
+import { budgetOf, devOf, findMember, teamOf } from './config'
 import { admissible, fold, orderOf, pairKey, scopeOf, statsOf } from './ledger'
 import { norm } from './paths'
 import { clean, dayBefore, squash, utcDay } from './text'
@@ -140,10 +140,11 @@ function prepare(draft: Draft, ctx: SendCtx, ledger: Ledger): { draft: Ready } |
     const colleague = word(draft.colleague)
 
     if (kind === 'bounce' && text === '' && colleague !== undefined) {
-      if (findMember(crew, colleague) === undefined || colleague === to) {
-        const names = crew.members.map(one => one.name).filter(name => name !== to)
+      const colleagues = teamOf(crew).map(one => one.name).filter(name => name !== to)
 
-        return { error: `colleague: no member named "${colleague}".${names.length > 0 ? ` The team: ${names.join(', ')}.` : ''}` }
+      if (!colleagues.includes(colleague)) {
+
+        return { error: `colleague: no member named "${colleague}".${colleagues.length > 0 ? ` The team: ${colleagues.join(', ')}.` : ''}` }
       }
 
       text = `Take this to ${colleague} directly.`
@@ -337,7 +338,7 @@ export const TRIAGE_REFUSAL =
 /** PROTOCOL 4 rule 8 (member side): an onboarding `done` report from a member that has no card yet. */
 export const NO_CARD_REFUSAL = 'your card is not saved yet. Save it with the card tool (a refusal there says what to shorten), then send this report again.'
 
-/** A member's `escalate` without `force` while `policy.triage` is on. */
+/** A member's `escalate` without `force` while `policy.triage` is on. The member that changes Crew has no colleague to ask instead: its questions pass. */
 export function needsTriage(draft: Ready, crew: CrewFile): boolean {
-  return draft.kind === 'escalate' && draft.force !== true && crew.policy.triage && findMember(crew, draft.from) !== undefined
+  return draft.from !== devOf(crew)?.name && draft.kind === 'escalate' && draft.force !== true && crew.policy.triage && findMember(crew, draft.from) !== undefined
 }

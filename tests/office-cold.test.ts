@@ -2,6 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { MINUTE, SECOND, latch, simOf } from './helpers/sim'
 import type { MemberRun, Sim } from './helpers/sim'
+import { SLOW } from './helpers/slow'
 import { wake } from './helpers/wake'
 
 // What the review of the cold-start hold tried (PROTOCOL 6 Member runs, Cold start): the states in which a run that
@@ -26,12 +27,6 @@ async function feature(sim: Sim, members: string[]): Promise<void> {
 }
 
 const ran = (sim: Sim): string[] => [...new Set(sim.runs.filter(run => run.ended === 'ok').map(run => run.seat))].sort()
-
-/**
- * For the tests that let an hour pass a look at a time (720 looks): about a second each on a free machine, and past
- * the kit's 5 s when several test runs share it.
- */
-const LONG = { timeoutMs: 20_000 }
 
 async function team(): Promise<Sim> {
   const sim = await simOf({ members: TEAM })
@@ -151,7 +146,7 @@ describe('whatever becomes of the first run of a cold start, the runs it held ba
 })
 
 describe('a compaction that a cold start holds back is run later, not noted as done (found by the review)', () => {
-  test('pause all over an hour, resume all: the member that owes a compaction still gets it', LONG, async () => {
+  test('pause all over an hour, resume all: the member that owes a compaction still gets it', SLOW, async () => {
     const sim = await simOf({ members: ['orders', 'payments'] })
     const busy = latch()
 
@@ -190,7 +185,7 @@ describe('a compaction that a cold start holds back is run later, not noted as d
     expect(sim.compactions).toEqual(['orders'])
   })
 
-  test('two compactions due in one cold look: both are run', LONG, async () => {
+  test('two compactions due in one cold look: both are run', SLOW, async () => {
     const sim = await simOf({ members: ['orders', 'payments'] })
     const gates = [latch(), latch()]
 
@@ -218,7 +213,7 @@ describe('a compaction that a cold start holds back is run later, not noted as d
 })
 
 describe('a compaction is nobody’s first run', () => {
-  test('mail that arrives while a compaction runs in a cold office is not held behind it, and the hold among the mail runs is as ever', LONG, async () => {
+  test('mail that arrives while a compaction runs in a cold office is not held behind it, and the hold among the mail runs is as ever', SLOW, async () => {
     const sim = await simOf({ members: TEAM })
     const busy = latch()
     const summing = latch()

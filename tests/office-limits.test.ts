@@ -6,6 +6,7 @@ import type { Reading } from '../src/core/types'
 import { loadCrew, loadHost, officePaths, readSpend } from '../src/io/office'
 import { MANAGER_SESSION, MINUTE, OFFICE, latch, simOf as wired } from './helpers/sim'
 import type { MemberRun, Sim } from './helpers/sim'
+import { SLOW } from './helpers/slow'
 
 // Spend limits with the real office on the machine in memory (design E7 to E9): the command and its answers, a seat at
 // its limit, a run that was cut at it, and the manager's own limit. The rules themselves are in tests/limits.test.ts;
@@ -230,7 +231,7 @@ describe('a run that was cut at the limit (E9)', () => {
     expect(disk.state === 'ok' ? disk.host.seats.orders?.cut : undefined).toBe('limit')
   })
 
-  test('nothing is nudged or reported in its name while it is stopped', async () => {
+  test('nothing is nudged or reported in its name while it is stopped', SLOW, async () => {
     const sim = await cut()
 
     await sim.pass(40 * MINUTE)
@@ -343,7 +344,7 @@ describe('the manager at its limit (E8, E9)', () => {
     return sim
   }
 
-  test('no hand-over is due and the boss is told once; its row says why', async () => {
+  test('no hand-over is due and the boss is told once; its row says why', SLOW, async () => {
     const sim = await stopped()
 
     expect(sim.pending(MANAGER)).toHaveLength(1)

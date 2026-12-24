@@ -1,9 +1,14 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { addMember, newCrew, setLimit } from '../src/core/config'
+import { addMember, changeRights, newCrew, setLimit } from '../src/core/config'
 import { changesFiles } from '../src/core/guard'
 import { HARNESS_BACK, HARNESS_UNKNOWN, harnessDigest, harnessText, instructionsFor } from '../src/core/harness'
 import type { Harness, Instruction } from '../src/core/harness'
+import { SHUT, kitFile } from '../src/core/kit'
+import type { KitFile } from '../src/core/kit'
+import { RIGHTS_BACK, itemOf, startRights } from '../src/core/permissions'
+import { refusedLines } from '../src/core/refused'
+import type { RefusedLine } from '../src/core/refused'
 import { MANAGER } from '../src/core/types'
 import type { CrewFile, Envelope, HostFile, SeatRow, SeatStats, WindowLine } from '../src/core/types'
 import { OFFICE_CLOSED, waitingLine, windowText, windowView } from '../src/core/view'
@@ -233,15 +238,15 @@ async function officeOf(change: (host: HostFile) => void = () => {}, crew: CrewF
   return { sys, crew, host }
 }
 
-async function windowOf(sys: FakeSys, seat = 'orders'): Promise<MemberSide> {
-  const side = createMember({ sys, office: OFFICE, seat, cwd: `/code/${seat}`, pluginRoot: PLUGIN_ROOT, sessionId: seat === 'orders' ? SID_ORDERS : SID_PAYMENTS, hosted: false, offsetMin: () => 0 })
+async function windowOf(sys: FakeSys, seat = 'orders', kit?: KitFile): Promise<MemberSide> {
+  const side = createMember({ sys, office: OFFICE, seat, cwd: `/code/${seat}`, pluginRoot: PLUGIN_ROOT, sessionId: seat === 'orders' ? SID_ORDERS : SID_PAYMENTS, hosted: false, offsetMin: () => 0, ...(kit === undefined ? {} : { kit }) })
 
   if (!(await side.start())) throw new Error(`${seat} did not start`)
 
   return side
 }
 
-/** The office of this folder is alive: its beat in the store is `age` ms old. */
+/** The office of this folder is alive: its beat in the registry is `age` ms old. */
 function officeBeat(sys: FakeSys, age = 0): void {
   sys.store.set(`office:${OFFICE}`, { nonce: 'n1', beat: sys.clock.now - age })
 }
@@ -1530,5 +1535,260 @@ describe('a new conversation in a member’s own window (G9, G10): its service d
     expect(await side.arriving()).toBeUndefined()
     sys.onRead((_, stored) => stored)
     expect((await side.arriving())?.text).toBe(BLOCK)
+  })
+})
+
+describe('a window that was moved to another session (PROTOCOL 14): the same conversation under a new id', () => {
+  const TURKISH: Harness = { v: 1, nextInstruction: 2, instructions: [{ id: 1, for: 'all', text: 'Answer the boss in Turkish.' }] }
+  const movedTo = async (sys: FakeSys): Promise<MemberSide> => {
+    const side = createMember({ sys, office: OFFICE, seat: 'orders', cwd: '/code/orders', pluginRoot: PLUGIN_ROOT, sessionId: SID_NEXT, from: [SID_ORDERS], moved: SID_ORDERS, hosted: false, offsetMin: () => 0 })
+
+    if (!(await side.start())) throw new Error('orders did not start')
+
+    return side
+  }
+
+  test('what the conversation was told before it moved is not told again: by the window’s own line, and by the books', async () => {
+    const { sys } = await officeOf()
+
+    await saveHarness(sys, OFFICE, TURKISH)
+
+    const before = await windowOf(sys)
+    const due = await before.instructed()
+    const first = await before.arriving()
+
+    due?.entered()
+    first?.entered()
+    await before.turn(TURN)
+    expect(due?.text).toContain('Turkish')
+    expect(first).toBeDefined()
+
+    const side = await movedTo(sys)
+
+    expect([await side.instructed(), await side.arriving()]).toEqual([undefined, undefined])
+
+    const books = await officeOf(host => {
+      host.seats.orders = { contextTokens: 10_000, contextWindow: 200_000, harnessSeen: { sessionId: SID_ORDERS, digest: harnessDigest(instructionsFor(TURKISH, 'orders')) } } as SeatStats
+    }, { ...crewOf(), members: crewOf().members.map(one => ({ ...one, started: true })) })
+
+    await saveHarness(books.sys, OFFICE, TURKISH)
+
+    const again = await movedTo(books.sys)
+
+    expect([await again.instructed(), await again.arriving()]).toEqual([undefined, undefined])
+  })
+
+  test('what it has yet to be told it is told there: the list that changed, and the parts of a new conversation that was moved before its first prompt', async () => {
+    const { sys } = await officeOf(host => {
+      host.seats.orders = { contextTokens: 0, contextWindow: 0, arrival: { sessionId: SID_ORDERS, left: { at: NOON, task: 'W-3', last: 'Half done', branch: '', commit: '', files: null, names: [] } } } as unknown as SeatStats
+    })
+
+    await saveHarness(sys, OFFICE, TURKISH)
+
+    const side = await movedTo(sys)
+
+    expect((await side.instructed())?.text).toContain('Turkish')
+    expect((await side.arriving())?.text).toContain('left by your last conversation')
+  })
+
+  test('a `/clear` typed there starts another conversation: that one is new, and its beat no longer names the one before', async () => {
+    const { sys } = await officeOf()
+    const side = await movedTo(sys)
+    const third = '44444444-4444-4444-8444-444444444444'
+
+    await side.beat(true)
+    expect(sys.store.get(beatKey(OFFICE, 'orders'))).toEqual({ sessionId: SID_NEXT, at: NOON, open: true, from: SID_ORDERS })
+    side.adopt(third)
+    await side.beat(true)
+    expect(sys.store.get(beatKey(OFFICE, 'orders'))).toEqual({ sessionId: third, at: NOON, open: true })
+    expect(await side.arriving()).toBeDefined()
+  })
+
+  test('the session it was moved from writes no beat over an open one of it; over one that is closed or grew old it does', async () => {
+    const { sys } = await officeOf()
+    const before = await windowOf(sys)
+    const side = await movedTo(sys)
+    const holder = (): unknown => (sys.store.get(beatKey(OFFICE, 'orders')) as { sessionId: string }).sessionId
+
+    await side.beat(true)
+    await before.beat(true)
+    await before.beat(false)
+    expect(sys.store.get(beatKey(OFFICE, 'orders'))).toMatchObject({ sessionId: SID_NEXT, open: true })
+
+    const again = await windowOf(sys)
+
+    sys.clock.now += 90_000
+    await again.beat(true)
+    expect(holder()).toBe(SID_ORDERS)
+    await side.beat(true)
+    await side.beat(false)
+    expect(holder()).toBe(SID_NEXT)
+    await again.beat(true)
+    expect(holder()).toBe(SID_ORDERS)
+  })
+})
+
+describe('what the member may do, told in its own window beside the boss’s prompt (PROTOCOL 19)', () => {
+  const HEAD = '[crew] What the boss lets you do beyond work in your own folder:'
+  const PUSHES = '  push your own branches, each by its name and without force: git push -u origin crew/<work>'
+  const FORM = 'Type such a command as a line of its own, at the top of your repository.'
+  const given = (words: string, verb: 'allow' | 'deny' = 'allow', from: CrewFile = crewOf()): CrewFile => {
+    const made = changeRights(from, verb, [{ who: ['orders'], items: words.split(' ').flatMap(word => itemOf(word) ?? []), everything: false }])
+
+    if ('error' in made) throw new Error(made.error)
+
+    return made.crew
+  }
+  const laid = (words: string, host?: 'GitHub' | 'Azure DevOps'): KitFile => {
+    const may = Object.fromEntries(words.split(' ').map(id => [id, true]))
+
+    return kitFile({ ...startRights('service'), may: { ...startRights('service').may, ...may } }, {}, { host })
+  }
+  const prompt = async (side: MemberSide): Promise<string | undefined> => {
+    const due = await side.instructed()
+
+    due?.entered()
+    await side.turn(TURN)
+
+    return due?.text
+  }
+  const last = async (sys: FakeSys): Promise<string | undefined> => ((await readWindow(sys, OFFICE, 'orders')) ?? []).at(-1)?.harness
+
+  test('a member that was given nothing reads nothing of it, also where its kit could not be read', async () => {
+    const { sys } = await officeOf()
+
+    for (const kit of [laid('run'), SHUT]) expect(await (await windowOf(sys, 'orders', kit)).instructed()).toBeUndefined()
+  })
+
+  test('with a kit that could not be read every name waits for the next start: this session holds it back', async () => {
+    const { sys } = await officeOf(() => {}, given('push skill:ux'))
+
+    expect((await (await windowOf(sys, 'orders', SHUT)).instructed())?.text).toBe([HEAD, PUSHES, '  from your next start: skill:ux', FORM].join('\n'))
+  })
+
+  test('told once, with the server its repository lies on; again when it changed, and that it was taken back', async () => {
+    const { sys } = await officeOf(() => {}, given('push'))
+    const side = await windowOf(sys, 'orders', laid('push', 'GitHub'))
+
+    expect(await prompt(side)).toBe([HEAD, PUSHES, FORM, 'The repository lies on GitHub: gh pr, gh issue, gh run.'].join('\n'))
+    // The line of the turn tells the office: no instructions, and behind the stroke what it may do.
+    expect(await last(sys)).toMatch(/^#[0-9a-z]+$/)
+    expect(await prompt(side)).toBeUndefined()
+    // Another window of the same conversation has read it too, by that line.
+    expect(await (await windowOf(sys, 'orders', laid('push', 'GitHub'))).instructed()).toBeUndefined()
+
+    await saveCrew(sys, OFFICE, given('push', 'deny', given('push')))
+    expect(await prompt(side)).toBe(RIGHTS_BACK)
+    expect(await last(sys)).toBe('')
+    expect(await prompt(side)).toBeUndefined()
+  })
+
+  test('what a session has only from its start is told as that, and as given once it was started anew', async () => {
+    const { sys } = await officeOf()
+    const side = await windowOf(sys, 'orders', laid('run'))
+
+    await saveCrew(sys, OFFICE, given('push skill:ux'))
+    expect(await prompt(side)).toBe([HEAD, '  from your next start: push, skill:ux'].join('\n'))
+    expect(await prompt(await windowOf(sys, 'orders', { ...laid('push'), skills: ['ux'] }))).toBe([HEAD, PUSHES, '  skill ux', FORM].join('\n'))
+  })
+
+  test('its beat and its own pane say what waits for the next start; a colleague’s window says it by its beat; gone when it is taken back', async () => {
+    const { sys } = await officeOf()
+    const side = await windowOf(sys, 'orders', laid('run'))
+    const told = (): unknown => sys.store.get(beatKey(OFFICE, 'orders'))
+    const seen = async (): Promise<string[][] | undefined> => (await side.view())?.view.rights.map(row => row.later)
+
+    officeBeat(sys)
+    await side.beat(true)
+    expect(told()).toEqual({ sessionId: SID_ORDERS, at: NOON, open: true })
+    expect((await seen())?.flat()).toEqual([])
+
+    // `merge` with what it needs opens the login, so all of the remote side waits for a start.
+    await saveCrew(sys, OFFICE, given('merge skill:ux'))
+    await side.beat(true)
+    expect(told()).toEqual({ sessionId: SID_ORDERS, at: NOON, open: true, later: ['read-remote', 'merge', 'skill:ux'] })
+    expect((await seen())?.[0]).toEqual(['read-remote', 'merge', 'skill:ux'])
+
+    // What a colleague's beat says counts for as long as the colleague has it, and its window is open.
+    sys.store.set(beatKey(OFFICE, 'payments'), { sessionId: SID_PAYMENTS, at: NOON, open: true, later: ['edit', 'web'] })
+    expect((await seen())?.[1]).toEqual(['edit'])
+    sys.store.set(beatKey(OFFICE, 'payments'), { sessionId: SID_PAYMENTS, at: NOON - 120_000, open: true, later: ['edit'] })
+    expect((await seen())?.[1]).toEqual([])
+
+    // The window closes: nothing waits any more, its next start has it all.
+    await side.beat(false)
+    expect(told()).toEqual({ sessionId: SID_ORDERS, at: NOON, open: false })
+  })
+
+  test('a session opened without Crew’s script says nothing of a next start in its beat', async () => {
+    const { sys } = await officeOf(() => {}, given('push skill:ux'))
+
+    await (await windowOf(sys)).beat(true)
+    expect(sys.store.get(beatKey(OFFICE, 'orders'))).toEqual({ sessionId: SID_ORDERS, at: NOON, open: true })
+  })
+
+  test('a session opened without Crew’s script holds nothing back: what is given works in it at once', async () => {
+    const { sys } = await officeOf(() => {}, given('push skill:ux'))
+
+    sys.files.set(PATHS.kit('orders'), JSON.stringify(kitFile(startRights('service'), {}, { host: 'Azure DevOps' })))
+    expect((await (await windowOf(sys)).instructed())?.text).toBe([HEAD, PUSHES, '  skill ux', FORM, 'The repository lies on Azure DevOps: az repos, az boards, az pipelines.'].join('\n'))
+  })
+
+  test('beside the boss’s instructions: each of the two comes again only when it changed itself', async () => {
+    const { sys } = await officeOf(() => {}, given('push'))
+    const rule: Instruction = { id: 1, for: ['orders'], text: 'Answer in Turkish.' }
+
+    await saveHarness(sys, OFFICE, { v: 1, nextInstruction: 2, instructions: [rule] })
+
+    const side = await windowOf(sys, 'orders', laid('push'))
+
+    expect(await prompt(side)).toBe([harnessText([rule]), HEAD, PUSHES, FORM].join('\n'))
+    await saveHarness(sys, OFFICE, { v: 1, nextInstruction: 2, instructions: [] })
+    expect(await prompt(side)).toBe(HARNESS_BACK)
+    await saveCrew(sys, OFFICE, given('push issues'))
+    expect(await prompt(side)).toBe([HEAD, PUSHES, '  read pull requests, issues, work items and pipelines', '  create, change and close issues and work items', FORM].join('\n'))
+  })
+
+  test('a team file that cannot be read takes nothing back: the next prompt asks again', async () => {
+    const { sys } = await officeOf(() => {}, given('push'))
+    const side = await windowOf(sys, 'orders', laid('push'))
+
+    await prompt(side)
+    sys.onRead((path, stored) => (path.startsWith(OFFICE) && path.includes('crew.') ? undefined : stored))
+    expect(await side.instructed()).toBeUndefined()
+  })
+})
+
+describe('what Claude Code’s own check is answered with (PROTOCOL 19)', () => {
+  test('nothing is granted while the team file cannot be read, nor to a member that was given nothing', async () => {
+    const { sys } = await officeOf()
+    const side = await windowOf(sys, 'orders', SHUT)
+
+    expect(await side.granted('Bash', { command: 'git push -u origin crew/x' })).toBe(false)
+    sys.files.clear()
+    sys.clock.now += 60_000
+    expect(await side.granted('Skill', { skill: 'ux' })).toBe(false)
+    expect(await side.guard('Bash', { command: 'ls' })).toBe('The crew guard could not read the team file; nothing was run.')
+  })
+
+  test('a name that was given while the session was open waits for the next start: said in words of its own, and written down for nobody', async () => {
+    const { sys } = await officeOf()
+    const side = await windowOf(sys, 'orders', kitFile(startRights('service'), {}, {}))
+    const lines = (): RefusedLine[] => refusedLines(sys.files.get(PATHS.refused('orders')))
+
+    // The one assigned later, the other not at all.
+    const made = changeRights(crewOf(), 'allow', [{ who: ['orders'], items: ['skill:ux', 'mcp:github'].flatMap(word => itemOf(word) ?? []), everything: false }])
+
+    if ('error' in made) throw new Error(made.error)
+
+    await saveCrew(sys, OFFICE, made.crew)
+    sys.clock.now += 60_000
+    expect(await side.guard('Skill', { skill: 'ux' })).toBe('The skill ux is yours from your next start. Go on without it until then.')
+    expect(await side.guard('mcp__github__list_issues', {})).toBe('The MCP server github is yours from your next start. Go on without it until then.')
+    expect(await side.granted('Skill', { skill: 'ux' })).toBe(false)
+    expect(lines()).toEqual([])
+
+    expect(await side.guard('Skill', { skill: 'other' })).toBe('The skill "other" is not assigned to you. Go on without it, and say in your report that you need it.')
+    expect(lines().map(line => line.need)).toEqual(['skill:other'])
   })
 })

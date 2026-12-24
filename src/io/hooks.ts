@@ -7,7 +7,7 @@
 // command that runs for 30 seconds while a tool call waits, and nothing of it on Windows, where a `.cmd` file may not
 // start from its bare name (there is no shell between the words and the system). The tests run on a machine in memory.
 
-import { hooksOf, secondsOf } from '../core/harness'
+import { byName, hooksOf, secondsOf } from '../core/harness'
 import type { Hook } from '../core/harness'
 import { HOOKS_CLOSED, guardInput, guardedTools, hookEnd, hookInput, hooksFor, isGuarded, noGuards, ownTool } from '../core/hooks'
 import type { Guarded, HookEnd, HookLine, HookVerdict } from '../core/hooks'
@@ -28,6 +28,8 @@ export type HooksDeps = {
    * before any was read no hook runs.
    */
   closed: boolean
+  /** The session of the member that changes Crew itself: of the hooks for `all` it has those `before` a call, which can refuse one (`byName`). */
+  apart?: boolean
   /**
    * Where a line for the boss goes: the transcript of a terminal a person sits at, or the seat's file in a member's
    * run. Called once for each hook and reason while the list of hooks stays as it is. It may reject: a line that
@@ -120,7 +122,7 @@ export function createHooks(deps: HooksDeps): Hooks {
     // takes its copy away (an emptied one stays a file), so a copy that vanished was removed by something else, or
     // is being written this moment. The hooks it held may be guards.
     const gone = got.state === 'none' && (hooks.length > 0 || unread)
-    const list = gone ? undefined : got.state === 'none' ? [] : got.state === 'ok' ? hooksOf(got.harness) : undefined
+    const list = gone ? undefined : got.state === 'none' ? [] : got.state === 'ok' ? hooksOf(deps.apart === true ? byName(got.harness) : got.harness) : undefined
 
     if (list === undefined) {
       stamp = undefined

@@ -203,7 +203,7 @@ describe('/crew instruct, /crew instructions, /crew uninstruct as the boss types
     const help = await crew($, 'status')
 
     expect(help).toStartWith('no crew here — ')
-    expect(help).toContain(' · limit · spend · instruct · instructions · uninstruct · hook · hooks · unhook · status')
+    expect(help).toContain(' · limit · spend · instruct · instructions · uninstruct · hook · hooks · unhook · changes · back · now · status')
     // Without a crew none of them does anything.
     expect(await crew($, 'instruct all Never push.')).toBe(help)
     expect(await crew($, 'instructions')).toBe(help)
@@ -460,7 +460,7 @@ describe('with no harness.json the wiring is what it was (G7)', () => {
 
     const without = { tools: JSON.stringify(m.tools), sections: JSON.stringify((await $.prompt.compose({ model: 'claude-fable-5', promptModel: 'claude-fable-5', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })).sections) }
 
-    expect(m.tools.map(tool => tool.name)).toEqual(['send', 'card', 'work', 'status', 'spend'])
+    expect(m.tools.map(tool => tool.name)).toEqual(['send', 'card', 'work', 'status', 'spend', 'command', 'change'])
     expect(m.tools.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }))).toEqual(MANAGER_TOOLS.map(spec => ({ name: spec.name, description: spec.description, inputSchema: spec.inputSchema })))
     expect(without.sections).toBe(JSON.stringify([...ENGINE_SECTIONS, { id: 'crew:manager', text: managerRules(shop(), OFFICE), scope: 'session' }]))
     expect(await typed($, 'hello')).toEqual({ text: 'hello' })
@@ -578,7 +578,7 @@ describe('a member’s own window: the boss’s instructions ride his prompt as 
   session('the office closed for the whole life of the window: the seat is told once, and the window opened again does not tell it a second time', async ($, on) => {
     const m = await windowed(on, { [COPY]: copyText(PUSH) })
 
-    // No office beat in the store: nobody takes a line, nobody writes the books.
+    // No office beat in the registry: nobody takes a line, nobody writes the books.
     await boot($, m)
     expect(await said($, m, 'one', 't1')).toEqual([harnessText([PUSH])])
     expect(await said($, m, 'two', 't2')).toEqual([])
@@ -738,7 +738,7 @@ describe('a member’s own window: the first prompt of a new conversation carrie
   session('the office closed for the whole life of the window: the conversation is told once, and the window opened again does not tell it a second time', async ($, on) => {
     const m = await windowed(on, NEW)
 
-    // No office beat in the store: nobody takes a line, and the mark stays in the books.
+    // No office beat in the registry: nobody takes a line, and the mark stays in the books.
     await boot($, m)
     expect(await said($, m, 'one', 't1')).toHaveLength(1)
     expect(await said($, m, 'two', 't2')).toEqual([])

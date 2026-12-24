@@ -2,12 +2,13 @@ import type { On } from 'claude-code'
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, TestBody } from 'claude-code/testing'
 
-import { addMember, newCrew } from '../src/core/config'
+import { addMember, changeRights, findMember, newCrew, rightsOf } from '../src/core/config'
 import { emptyHarness } from '../src/core/harness'
 import type { Harness, Hook } from '../src/core/harness'
 import { HOOKS_CLOSED, hookLines } from '../src/core/hooks'
+import { kitFile } from '../src/core/kit'
 import type { CrewFile } from '../src/core/types'
-import { saveCrew, saveHarness } from '../src/io/office'
+import { officePaths, saveCrew, saveHarness } from '../src/io/office'
 import { HOME, NOON, machine, rest } from './helpers/kit'
 import type { Machine } from './helpers/kit'
 
@@ -21,6 +22,7 @@ const OFFICE = `${HOME}/crew/shop`
 const FILE = `${OFFICE}/harness.json`
 const COPY = `${OFFICE}/.crew/harness.json`
 const LOG = `${OFFICE}/.crew/harness/orders.jsonl`
+const KIT = officePaths(OFFICE).kit('orders')
 /** Where every command of a hook is started: the office's own folder, never the session's working folder. */
 const HOOK_HOME = `${OFFICE}/.crew`
 const SID = 'aaaaaaaa-0000-4000-8000-000000000001'
@@ -55,7 +57,8 @@ function shop(): CrewFile {
     made = added.crew
   }
 
-  return { ...made, members: made.members.map(member => ({ ...member, started: true })) }
+  // A server called `Crew` is theirs, so that a call of its tool gets as far as the hooks.
+  return { ...made, members: made.members.map(member => ({ ...member, started: true, settings: { ...member.settings, servers: ['Crew'] } })) }
 }
 
 function hook(over: Partial<Hook> & { id: number }): Hook {
@@ -63,6 +66,15 @@ function hook(over: Partial<Hook> & { id: number }): Hook {
 }
 
 const copy = (hooks: Hook[]): Harness => ({ ...emptyHarness(), nextHook: Math.max(0, ...hooks.map(one => one.id)) + 1, hooks })
+
+/** The team when two servers that are also called `crew`, in either case, were assigned to every member (`seated` starts its run with them): without that a member is refused their tools before any hook is asked (PROTOCOL 19). */
+function withServer(): CrewFile {
+  const given = changeRights(shop(), 'allow', [{ who: ['orders', 'payments'], items: [{ kind: 'mcp', name: 'crew' }, { kind: 'mcp', name: 'Crew' }], everything: false }])
+
+  if ('error' in given) throw new Error(given.error)
+
+  return given.crew
+}
 
 type Kind = 'manager' | 'run' | 'window'
 
@@ -75,11 +87,13 @@ const CWD: Record<Kind, string> = { manager: CODE, run: `${CODE}/orders`, window
  * such file). The manager's office reads his file and writes its copy; a member's session finds the copy an office
  * wrote. `ends`: how his commands end, by the last word of the command line (absent: with 0).
  */
-async function seated($: Engine, on: On, kind: Kind, hooks: Hook[] | undefined, ends: Record<string, { code: number; stdout?: string; stderr?: string; failed?: 'start' | 'time' }> = {}): Promise<Machine> {
+async function seated($: Engine, on: On, kind: Kind, hooks: Hook[] | undefined, ends: Record<string, { code: number; stdout?: string; stderr?: string; failed?: 'start' | 'time' }> = {}, crew: CrewFile = shop()): Promise<Machine> {
+  const me = findMember(crew, 'orders')
+  const kit = me === undefined || rightsOf(crew, me).servers.length === 0 ? undefined : JSON.stringify(kitFile(rightsOf(crew, me), {}))
   const m =
     kind === 'manager'
       ? machine(on, { files: REPOS, store: { 'crew:shop': { office: OFFICE }, [`seat:${SID}`]: { office: OFFICE, seat: 'manager' } } })
-      : machine(on, { files: REPOS, sessionId: SID_ORDERS, cwd: `${CODE}/orders`, ...(kind === 'run' ? { env: { CREW_SEAT: 'orders', CREW_OFFICE: OFFICE } } : { store: { [`seat:${SID_ORDERS}`]: { office: OFFICE, seat: 'orders' } } }) })
+      : machine(on, { files: { ...REPOS, ...(kit === undefined ? {} : { [KIT]: kit }) }, sessionId: SID_ORDERS, cwd: `${CODE}/orders`, ...(kind === 'run' ? { env: { CREW_SEAT: 'orders', CREW_OFFICE: OFFICE, ...(kit === undefined ? {} : { CREW_KIT: KIT }) } } : { store: { [`seat:${SID_ORDERS}`]: { office: OFFICE, seat: 'orders' } } }) })
 
   m.answers = argv => {
     if (!(argv[0] ?? '').startsWith('hook-')) return undefined
@@ -89,7 +103,7 @@ async function seated($: Engine, on: On, kind: Kind, hooks: Hook[] | undefined, 
     return { code: end.code, stdout: end.stdout ?? '', stderr: end.stderr ?? '', ...(end.failed === undefined ? {} : { failed: end.failed }) }
   }
 
-  await saveCrew(m.sys, OFFICE, shop())
+  await saveCrew(m.sys, OFFICE, crew)
 
   if (hooks !== undefined) {
     if (kind === 'manager') m.sys.files.set(FILE, JSON.stringify({ v: 1, hooks }))
@@ -433,23 +447,47 @@ describe('fail closed by kind in the wiring (G8)', () => {
   })
 })
 
+describe('the manager’s tool `command` and the boss’s hooks (G8)', () => {
+  session('his guard on `*` judges a `command` call before it runs: refused, nothing runs and nothing is asked', async ($, on) => {
+    const m = await seated($, on, 'manager', [hook({ id: 1, tool: '*' })], { '1': { code: 2, stderr: 'not today' } })
+
+    expect(await named($, 'mcp__crew__command', { command: 'pause orders' })).toEqual({ deny: "Refused by the boss's hook 1: not today" })
+    expect(started(m)).toHaveLength(1)
+    expect(m.dialogs).toEqual([])
+  })
+
+  session('a guard that names `mcp__crew__command` holds for it; one on `Bash` does not, and the call reaches the tool', async ($, on) => {
+    const named1 = await seated($, on, 'manager', [hook({ id: 1, tool: 'mcp__crew__command' }), hook({ id: 2, tool: 'Bash' })], { '1': { code: 2, stderr: 'ask me first' }, '2': { code: 2, stderr: 'no shell' } })
+
+    expect(await named($, 'mcp__crew__command', { command: 'status' })).toEqual({ deny: "Refused by the boss's hook 1: ask me first" })
+    expect(started(named1)).toHaveLength(1)
+  })
+
+  session('with a guard on `Bash` only, a `command` call passes his hooks and the tool answers it (here: no turn is running)', async ($, on) => {
+    const m = await seated($, on, 'manager', [hook({ id: 2, tool: 'Bash' })], { '2': { code: 2, stderr: 'no shell' } })
+
+    expect(await named($, 'mcp__crew__command', { command: 'status' })).toEqual({ result: "NOT RUN: no turn of the boss's is running." })
+    expect(started(m)).toEqual([])
+  })
+})
+
 describe('ways past a guard that are closed, in every kind of session (G8)', () => {
   for (const kind of KINDS) {
     const seat = SEAT[kind]
 
-    session(`${kind}: a tool that is only named like one of Crew’s own (another server called \`crew\`) is held by a guard on \`*\`; Crew’s own five still go on`, async ($, on) => {
-      const m = await seated($, on, kind, [hook({ id: 1, tool: '*' })], { '1': { code: 2, stderr: 'no' } })
+    session(`${kind}: a tool that is only named like one of Crew’s own (another server called \`crew\`) is held by a guard on \`*\`, and so is the manager’s \`command\`; Crew’s own five still go on`, async ($, on) => {
+      const m = await seated($, on, kind, [hook({ id: 1, tool: '*' })], { '1': { code: 2, stderr: 'no' } }, withServer())
 
-      for (const tool of ['mcp__crew__shell', 'mcp__crew__send_all', 'mcp__crew__', 'mcp__Crew__send']) expect([tool, await named($, tool, { command: 'ls' })]).toEqual([tool, { deny: "Refused by the boss's hook 1: no" }])
+      for (const tool of ['mcp__crew__shell', 'mcp__crew__send_all', 'mcp__crew__', 'mcp__Crew__send', 'mcp__crew__command']) expect([tool, await named($, tool, { command: 'ls' })]).toEqual([tool, { deny: "Refused by the boss's hook 1: no" }])
 
       expect(m.calls).toEqual([])
-      expect(started(m)).toHaveLength(4)
+      expect(started(m)).toHaveLength(5)
       for (const tool of ['mcp__crew__send', 'mcp__crew__card', 'mcp__crew__work', 'mcp__crew__status', 'mcp__crew__spend']) expect([tool, (await named($, tool)).deny]).toEqual([tool, undefined])
-      expect(started(m)).toHaveLength(4)
+      expect(started(m)).toHaveLength(5)
     })
 
     session(`${kind}: with no hook such a tool reaches the engine as it always did, and nothing is started`, async ($, on) => {
-      const m = await seated($, on, kind, undefined)
+      const m = await seated($, on, kind, undefined, {}, withServer())
 
       expect(await named($, 'mcp__crew__shell', { command: 'ls' })).toEqual(RAN)
       expect(m.calls.map(call => call.tool)).toEqual(['mcp__crew__shell'])

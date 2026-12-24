@@ -2,21 +2,23 @@
 // as the manager; the wiring then starts the office.
 
 import { newCrew, productNameError } from '../core/config'
+import { isLiveFolder } from '../core/live'
 import { expandHome, isAbs, isUnc, isUnder, join, key, norm, resolve } from '../core/paths'
 import { MANAGER } from '../core/types'
 import type { Sys } from '../core/types'
 import { terminalArgv } from '../core/window'
 import { resolveClaude } from '../io/claude'
+import { deliveredAt } from '../io/code'
 import { forgetSeat, loadCrew, lookupCrew, lookupSeat, registerCrew, registeredCrews, registerSeat, saveCrew, storedCrews } from '../io/office'
 import { realOf } from '../io/real'
-import { platformOf, syncLauncher } from '../io/window'
+import { platformOf, pluginFlag, syncLauncher } from '../io/window'
 
 /** `<home>/crew/<product>`; undefined when the environment names no home folder. */
 export function defaultOffice(sys: Sys, product: string): string | undefined {
   return sys.home === undefined ? undefined : join(sys.home, 'crew', product)
 }
 
-// A write the machine refuses (a folder that cannot be made, a store that cannot be written) is one more answer for
+// A write the machine refuses (a folder that cannot be made, a registry row that cannot be written) is one more answer for
 // the boss, in the words of the office's own actions: the command that asked shows a line instead of failing.
 function failed(error: unknown): { error: string } {
   return { error: `failed: ${error instanceof Error ? error.message : String(error)}` }
@@ -56,7 +58,7 @@ async function standsIn(sys: Sys, office: string, cwd: string): Promise<boolean>
  * no `cwd` takes the seat.
  *
  * Refuses a bad product name, a folder that is no full path or lies on the network, one that already holds a crew, and
- * one inside the plugin folder (`pluginRoot`, when the caller names it).
+ * one inside the plugin folder (`pluginRoot`, when the caller names it) or the folder Crew is delivered from.
  */
 export async function initOffice(
   sys: Sys,
@@ -74,9 +76,8 @@ export async function initOffice(
   try {
     // PROTOCOL 1 Roots: no member's root may lie inside the plugin folder, and a custom member's desk lies inside the
     // office. An office in the plugin folder could never give one a desk.
-    const plugin = input.pluginRoot?.trim() ?? ''
-
-    if (isAbs(plugin) && (await inside(sys, plugin, folder))) return { error: `the office cannot be inside the crew plugin's own folder (${norm(plugin)}); give another folder` }
+    // The same goes for the folder Crew is delivered from, which is another one in a session that runs from a live folder.
+    for (const plugin of [input.pluginRoot?.trim() ?? '', (await deliveredAt(sys))?.folder ?? '']) if (isAbs(plugin) && (await inside(sys, plugin, folder))) return { error: `the office cannot be inside the crew plugin's own folder (${norm(plugin)}); give another folder` }
 
     // One spelling per office, from its first moment: a folder typed through a link is where the link leads.
     folder = (await realOf(sys, folder)) ?? folder
@@ -170,8 +171,13 @@ export async function openOffice(sys: Sys, input: { target: string; sessionId: s
  * manager's folder, design E22): the file is written when its text differs, and `argv` is how a terminal is started
  * for it, in the office folder (absent where none can be: Linux under Windows). `error`: why there is no launcher.
  * While an office runs for the folder the file is that office's to write; the caller asks only when none does.
+ *
+ * `source`: the folder Crew is delivered from, for a session that was itself loaded from a live folder (`pluginRoot`
+ * then says nothing about it), '' for an installed Crew; left out when it is not known, and the folder the launcher
+ * names already stays then. `delivered`: the code of this session is the delivered Crew, which alone may write the
+ * rescue script anew; left out, it is when the session was not loaded from a live folder.
  */
-export async function officeLauncher(sys: Sys, input: { office: string; pluginRoot: string }): Promise<{ path: string; argv?: string[] } | { error: string }> {
+export async function officeLauncher(sys: Sys, input: { office: string; pluginRoot: string; source?: string; delivered?: boolean }): Promise<{ path: string; argv?: string[] } | { error: string }> {
   try {
     const loaded = await loadCrew(sys, input.office)
 
@@ -186,7 +192,7 @@ export async function officeLauncher(sys: Sys, input: { office: string; pluginRo
     if (claude === undefined) return { error: 'claude not found — set claudePath in crew.json' }
 
     const { product } = loaded.crew
-    const written = await syncLauncher(sys, { office: input.office, product, sessionId: loaded.crew.manager.sessionId, claude, platform, ...pluginFlag(sys, input.pluginRoot) })
+    const written = await syncLauncher(sys, { office: input.office, product, sessionId: loaded.crew.manager.sessionId, claude, platform, delivered: input.delivered ?? !isLiveFolder(input.pluginRoot), ...pluginFlag(sys, input) })
 
     if (written === undefined) return { error: 'no manager folder' }
     if ('error' in written) return written
@@ -197,14 +203,6 @@ export async function officeLauncher(sys: Sys, input: { office: string; pluginRo
   } catch (error) {
     return failed(error)
   }
-}
-
-/**
- * How a launcher names the mod: with its folder, unless it is installed (it then lies under `<home>/.claude` and the
- * manager's session, which reads the user's settings, loads it by itself).
- */
-function pluginFlag(sys: Sys, pluginRoot: string): { plugin?: string } {
-  return sys.home !== undefined && isUnder(join(sys.home, '.claude'), pluginRoot) ? {} : { plugin: pluginRoot }
 }
 
 /**

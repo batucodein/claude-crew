@@ -2,6 +2,7 @@
 // office writes for it. Pure. The session keeps a beat and writes one line per turn of the boss; the office reads
 // both. The script that opens the window and the way a terminal is started for it are worked out here as text.
 
+import { isLiveFolder } from './live'
 import { key } from './paths'
 import { clip, completeLines, parseJson } from './text'
 import type { HostFile, Platform, WindowBeat, WindowLine } from './types'
@@ -15,7 +16,7 @@ export const WINDOW_FRESH_MS = 90_000
 /** How often a member's own session writes its beat. */
 export const WINDOW_BEAT_MS = 30_000
 
-/** The store key of a seat's beat. Spelled with `key(office)`, so two spellings of one folder share it. */
+/** The registry's key of a seat's beat. Spelled with `key(office)`, so two spellings of one folder share it. */
 export function beatKey(office: string, seat: string): string {
   return `window:${key(office)}:${seat}`
 }
@@ -24,9 +25,13 @@ export function beatKey(office: string, seat: string): string {
 export function beatOf(raw: unknown): WindowBeat | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
 
-  const { sessionId, at, open } = raw as Record<string, unknown>
+  const { sessionId, at, open, later, from } = raw as Record<string, unknown>
 
-  return typeof sessionId === 'string' && typeof at === 'number' && Number.isFinite(at) && typeof open === 'boolean' ? { sessionId, at, open } : undefined
+  if (typeof sessionId !== 'string' || typeof at !== 'number' || !Number.isFinite(at) || typeof open !== 'boolean') return undefined
+
+  const words = Array.isArray(later) ? later.filter((one): one is string => typeof one === 'string' && one !== '') : []
+
+  return { sessionId, at, open, ...(words.length === 0 ? {} : { later: words }), ...(typeof from === 'string' && from !== '' ? { from } : {}) }
 }
 
 /** Open means `open` and younger than 90 s. A beat from the future is as stale as an old one: a clock set back keeps no dead window open. */
@@ -307,10 +312,23 @@ const LINUX_START = [
 ].join('\n')
 
 /**
- * How a terminal is started for a member's window: the command, run in the scripts' folder with the bare script name,
- * so no path stands on a cmd line (cmd strips the quotes around `& ( ) @ ^ |`). `custom` (crew.json `terminal`) takes
- * the table's place: an argument list in which `{script}` is the script's full path, `{dir}` its folder and `{name}`
- * the member. Undefined where none can be started (Linux under Windows, with no `terminal` set).
+ * How a terminal is started for a member's window: the command, run in the scripts' folder with the script named from
+ * that folder (`.\orders.cmd`, `./orders.sh`; `open` takes the file's name alone), so no full path stands on a cmd
+ * line (cmd strips the quotes around `& ( ) @ ^ |`). `custom` (crew.json `terminal`) takes the table's place: an
+ * argument list in which `{script}` is the script's full path, `{dir}` its folder and `{name}` the member. Undefined
+ * where none can be started (Linux under Windows, with no `terminal` set).
+ *
+ * Why `.\` on Windows: cmd looks for a command typed as a name alone in the current folder first, and it stops doing
+ * that where the variable `NoDefaultCurrentDirectoryInExePath` is set. A window started with `/k orders.cmd` then
+ * answers `'orders.cmd' is not recognized` in the very folder that holds the file. A name with a folder in front is
+ * no search: cmd takes the file from where the name says. The folder has to be written with a `\`: with `./` the
+ * search stays, and cmd reads a `/` as the start of a switch. A script's name is a seat's or a product's name with
+ * `.cmd`, so `.\` adds none of the characters above.
+ *
+ * Seen in the first real start on Windows (11, with that variable set): the window opened in the office folder and
+ * answered `'open-shop.cmd' is not recognized`. Measured there in plain cmd: `cmd /d /c t.cmd` is refused and `cmd /d
+ * /c .\t.cmd` runs.
+ * not run: the form with `start` (`cmd.exe /d /c start cmd.exe /k .\orders.cmd`) was not started on Windows yet.
  */
 export function terminalArgv(input: { platform: Platform; name: string; dir: string; script: string; custom?: string[] | null }): string[] | undefined {
   const { platform, name } = input
@@ -319,7 +337,7 @@ export function terminalArgv(input: { platform: Platform; name: string; dir: str
     return input.custom.map(word => word.replace(/\{(script|dir|name)\}/g, (_all, what: string) => (what === 'script' ? input.script : what === 'dir' ? input.dir : name)))
   }
 
-  if (platform === 'windows') return ['cmd.exe', '/d', '/c', 'start', 'cmd.exe', '/k', scriptFile(name, platform)]
+  if (platform === 'windows') return ['cmd.exe', '/d', '/c', 'start', 'cmd.exe', '/k', `.\\${scriptFile(name, platform)}`]
   if (platform === 'mac') return ['open', scriptFile(name, platform)]
   if (platform === 'linux') return ['sh', '-c', LINUX_START, 'sh', `./${scriptFile(name, platform)}`]
 
@@ -343,8 +361,13 @@ const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
  * tries `--resume <id>` and, when that ends in an error, `--session-id <id>`: the second starts the seat's
  * conversation anew when the engine has removed the old one, and is refused harmlessly when it has not. Before the
  * manager has a conversation the two tries are one, without an id: the session that starts in that folder takes the
- * seat by it. `plugin`: the mod's folder, when it is not installed (the manager reads the user's settings, so an
- * installed mod loads by itself).
+ * seat by it.
+ *
+ * Which Crew it loads is looked up at the moment it is started: the office's live folder when that is there (told by
+ * its hooks/hooks.json, which is written last), else `plugin`: the mod's folder, when it is not installed (the manager
+ * reads the user's settings, so an installed mod loads by itself). The live folder is named from the `manager` folder,
+ * so it moves with the office. Both ways always stand in the file: there is one text, whoever writes it and whether or
+ * not a live folder is there yet, and an office whose live folder was thrown away starts as it did without one.
  *
  * Written by the rules of a member's window script (`scriptText`): CRLF, `chcp 65001`, `call`, values in double
  * quotes with `%` four times and a closing `\` doubled on a `call` line, no `"` and no line break; `sh` with single
@@ -353,39 +376,66 @@ const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
  * The file is written again while it runs: the session its first run starts takes the seat, and the office then
  * writes the conversation into it. cmd and sh both read a script piece by piece and go on, after `claude` ends, at
  * the place where they stood, which in the new text is the middle of a line. So nothing is read after the tries were
- * started: on Windows they are one block (cmd reads a block whole) that ends the file itself with `exit /b`, and what
- * stands before the block is the same in every launcher; in sh they are one line with `exit`.
+ * started: on Windows each of the two ways is one block (cmd reads a block whole) that ends the file itself with `exit
+ * /b`, and what stands before the first block is the same in every launcher; in sh both ways are one line with `exit`.
+ *
+ * not run: the .cmd text with its two blocks was never started on Windows.
  */
 export function launcherText(platform: Platform, parts: { claude: string[]; plugin?: string; sessionId: string }): { text: string } | { error: string } {
-  const values = [...parts.claude, ...(parts.plugin === undefined ? [] : ['--plugin-dir', parts.plugin])]
+  const live = platform === 'windows' ? '..\\.crew\\live' : '../.crew/live'
+  const sign = platform === 'windows' ? '..\\.crew\\live\\hooks\\hooks.json' : '../.crew/live/hooks/hooks.json'
+  const ways = [live, parts.plugin].map(plugin => [...parts.claude, ...(plugin === undefined ? [] : ['--plugin-dir', plugin])])
   const id = PLAIN_ID.test(parts.sessionId) ? parts.sessionId : ''
 
   if (platform !== 'windows') {
     const quote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`
-    const [claude, ...flags] = values.map(word => (FLAG.test(word) ? word : quote(word)))
-    const start = (how: string): string => [claude, ...(id === '' ? [] : [how, id]), ...flags].join(' ')
+    const [first, second] = ways.map(values => {
+      const [claude, ...flags] = values.map(word => (FLAG.test(word) ? word : quote(word)))
+      const start = (how: string): string => [claude, ...(id === '' ? [] : [how, id]), ...flags].join(' ')
 
-    return { text: ['#!/bin/sh', 'cd "$(dirname "$0")/manager" || exit 1', `${id === '' ? start('') : `${start('--resume')} || ${start('--session-id')}`}; exit`].map(line => `${line}\n`).join('') }
+      return id === '' ? start('') : `${start('--resume')} || ${start('--session-id')}`
+    })
+
+    return { text: ['#!/bin/sh', 'cd "$(dirname "$0")/manager" || exit 1', `if [ -f ${sign} ]; then ${first}; else ${second}; fi; exit`].map(line => `${line}\n`).join('') }
   }
 
-  const bad = values.find(value => /["\r\n]/.test(value))
+  const bad = ways.flat().find(value => /["\r\n]/.test(value))
 
   if (bad !== undefined) return { error: `${bad.replace(/[\r\n]+/g, ' ')} holds a " or a line break` }
 
   const arg = (value: string): string => `"${value.replace(/%/g, '%%%%').replace(/\\+$/, tail => tail + tail)}"`
-  const [claude, ...flags] = values.map(word => (FLAG.test(word) ? word : arg(word)))
-  const start = (how: string): string => ['call', claude, ...(id === '' ? [] : [how, id]), ...flags].join(' ')
+  const [first = [], second = []] = ways.map(values => {
+    const [claude, ...flags] = values.map(word => (FLAG.test(word) ? word : arg(word)))
+    const start = (how: string): string => ['call', claude, ...(id === '' ? [] : [how, id]), ...flags].join(' ')
+
+    return [...(id === '' ? [start('')] : [start('--resume'), `if errorlevel 1 ${start('--session-id')}`]), 'if errorlevel 1 pause', 'exit /b', ')']
+  })
   const lines = [
     '@echo off',
     'chcp 65001 >nul',
     // `%~dp0` is the folder of this file, with its closing `\`.
     'cd /d "%~dp0manager" || (echo Crew: no manager folder beside this file & pause & exit /b 1)',
+    `if exist "${sign}" (`,
+    ...first,
     '(',
-    ...(id === '' ? [start('')] : [start('--resume'), `if errorlevel 1 ${start('--session-id')}`]),
-    'if errorlevel 1 pause',
-    'exit /b',
-    ')',
+    ...second,
   ]
 
   return { text: lines.map(line => `${line}\r\n`).join('') }
+}
+
+/**
+ * The folder a launcher's text names for an office without a live folder: what was handed to `launcherText` as `plugin`.
+ * Undefined for an installed Crew and for a text that is no launcher's. It is the last one named, also in the text of
+ * an older Crew, which has one way only.
+ */
+export function launcherPlugin(platform: Platform, text: string | undefined): string | undefined {
+  const words = [...(text ?? '').matchAll(platform === 'windows' ? / --plugin-dir "([^"\n]*)"/g : / --plugin-dir ((?:'[^']*'|\\')+)/g)]
+  const word = words[words.length - 1]?.[1]
+
+  if (word === undefined) return undefined
+
+  const plugin = platform === 'windows' ? word.replace(/%{4}/g, '%').replace(/\\+$/, tail => tail.slice(tail.length / 2)) : word.replace(/'([^']*)'|\\'/g, (_all, inner?: string) => inner ?? "'")
+
+  return isLiveFolder(plugin) ? undefined : plugin
 }

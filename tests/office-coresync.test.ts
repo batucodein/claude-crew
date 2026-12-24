@@ -16,6 +16,7 @@ import { writeBeat } from '../src/io/window'
 import type { GitAnswer } from './helpers/fakegit'
 import { HOME, MINUTE, OFFICE, SECOND, latch, simOf } from './helpers/sim'
 import type { MemberRun, Sim } from './helpers/sim'
+import { SLOW } from './helpers/slow'
 
 const SOURCE = '/code/orders'
 const COPY = `${OFFICE}/members/orders/repo`
@@ -981,7 +982,7 @@ describe('`/crew sync <name>`: a sync now', () => {
 })
 
 describe('the record of a sync at every end of its run', () => {
-  test('a run that fails after the model answered: one yes to now buys one run, no second run is started for the sync, and it rides the next mail', async () => {
+  test('a run that fails after the model answered: one yes to now buys one run, no second run is started for the sync, and it rides the next mail', SLOW, async () => {
     const w = await world()
     let n = 0
 
@@ -1034,7 +1035,7 @@ describe('the record of a sync at every end of its run', () => {
     w.office.stop()
   })
 
-  test('a run the owner stops: the member is paused, the sync stays ordered, and when he resumes it no run starts for the sync alone: it rides the next mail', async () => {
+  test('a run the owner stops: the member is paused, the sync stays ordered, and when he resumes it no run starts for the sync alone: it rides the next mail', SLOW, async () => {
     const w = await world()
     let n = 0
 
@@ -1084,7 +1085,7 @@ describe('the record of a sync at every end of its run', () => {
     w.office.stop()
   })
 
-  test('an office that starts and finds a sync that was sent with a run that is gone orders it again for the next mail: nobody knows how far that run came, so no second one is started for it', async () => {
+  test('an office that starts and finds a sync that was sent with a run that is gone orders it again for the next mail: nobody knows how far that run came, so no second one is started for it', SLOW, async () => {
     const gate = latch()
     const w = await world()
     let n = 0
@@ -1223,7 +1224,7 @@ describe('the record of a sync: no end of a run loses it, keeps it for good, or 
     w.office.stop()
   })
 
-  test('a run that is ended at its time limit: the sync is ordered again for the next mail, and no second run is started for it', async () => {
+  test('a run that is ended at its time limit: the sync is ordered again for the next mail, and no second run is started for it', SLOW, async () => {
     const w = await world()
     let n = 0
 
@@ -1344,7 +1345,7 @@ describe('the record of a sync: no end of a run loses it, keeps it for good, or 
     w.office.stop()
   })
 
-  test('an office that starts with a sync that was ordered for now starts its run; one that was ordered for the next mail starts none', async () => {
+  test('an office that starts with a sync that was ordered for now starts its run; one that was ordered for the next mail starts none', SLOW, async () => {
     const now = await world()
 
     now.script('orders', () => void merged(now))
@@ -1481,7 +1482,7 @@ describe('the record of a sync: no end of a run loses it, keeps it for good, or 
 })
 
 describe('`/crew sync <name> later`: the sync rides the next mail', () => {
-  test('it starts no run; the member’s next mail carries the text once, in front of its messages, and the mail after it carries none', async () => {
+  test('it starts no run; the member’s next mail carries the text once, in front of its messages, and the mail after it carries none', SLOW, async () => {
     const w = await world()
 
     expect(await w.office.coreSync('orders', ['later'])).toBe('orders: sync ordered for its next mail')

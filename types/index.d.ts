@@ -148,6 +148,29 @@ export type InstructionRow = { id: number; whom: string; text: string }
  */
 export type HookRow = { id: number; whom: string; kind: 'guard' | 'help'; when: 'before' | 'after'; tool: string; match: string; run: string; timeoutSec: number }
 
+/** Something that was refused to a member (PROTOCOL 19): the permission or the name that would have opened it (`pr`, `skill:x`, `mcp:x`; `claude` = Claude Code's own check), the call by its program and verb (`gh pr merge`), how often, and when last. */
+export type RefusedRow = { need: string; what: string; n: number; at: number }
+
+/** What one member may do and what is assigned to it, as the pane draws it. */
+export type RightsRow = {
+  name: string
+  kind: 'service' | 'custom'
+  /** The ids of the catalog (src/core/permissions.ts) that are on, in its order. */
+  may: string[]
+  skills: string[]
+  servers: string[]
+  plugins: string[]
+  /** What was given while its session was open and works from the next start only, as it is typed (`push`, `skill:x`). */
+  later: string[]
+  /** The server its repository lies on: `GitHub`, `Azure DevOps`; '' = another one, or no repository. */
+  host: string
+  /** Newest first. */
+  refused: RefusedRow[]
+}
+
+/** One skill, MCP server or plugin the boss has and can assign, and where it comes from. `of`, with `repository`: the member whose repository holds it. */
+export type GearRow = { kind: 'skill' | 'mcp' | 'plugin'; name: string; from: 'yours' | 'plugin' | 'built-in' | 'connector' | 'repository'; of?: string }
+
 export type View = {
   product: string
   office: string
@@ -163,10 +186,49 @@ export type View = {
   instructions: InstructionRow[]
   /** The hooks in force, in the order of the office's copy of the harness; empty when there is none or the copy's hooks cannot be read. */
   hooks: HookRow[]
+  /** What each member may do, in the order of the team; the member that changes Crew last. */
+  rights: RightsRow[]
+  /** A changed Crew that waits to go live in this crew, as one line; `until`: the end of that line, which says what it waits for and is not cut where the pane is narrow; `now`: `/crew now` would not wait for the members at work. Absent when none waits. */
+  change?: { text: string; until: string; now: boolean }
 }
 
-/** Where the boss is in the pane: the tab, the seat or work item whose detail is open ('' = none), and the instruction or the hook whose row is open (its id; 0 = none; never both). */
-export type PaneUi = { tab: 'team' | 'work' | 'mail' | 'harness'; seat: string; work: string; instruction: number; hook: number }
+/** A prompt the boss typed to the manager, cut to 1,000 characters. `wish`: the work item about Crew whose order took it along. */
+export type TypedPrompt = { text: string; wish?: string }
+
+/**
+ * What a session keeps of the prompts the boss typed to the manager in this conversation, for a load of the mod's code
+ * that begins in the middle of a turn. `typed`: the last three, newest last. `turn`: a turn runs, and who started it;
+ * `his`: it holds a prompt of his. `mail`: the beginning of each piece of mail that was handed over and whose turn has
+ * not begun. `at`: when the newest prompt was typed. `cost`: of a member with a spend limit, what the session had cost
+ * when its last turn began.
+ */
+export type TurnNote = { typed: TypedPrompt[]; turn?: 'boss' | 'office'; his?: true; mail?: string[]; at?: number; cost?: number }
+
+/**
+ * A name (`skill:ux`) that keeps its line in the open entry of a member although a press gave it or took it away, so that
+ * the next press hits the same name. `at`: where that line stands. `had`: among the names of the entry, since the member
+ * had it. `refused`: there too, since it was refused to the member before the entry was opened. `list`: in the open list
+ * of what can be given. `late`: at the end of the entry, since it was refused while that was open.
+ */
+export type KeptName = { word: string; at: 'had' | 'refused' | 'list' | 'late' }
+
+/**
+ * Where the boss is in the pane: the tab, the seat or work item whose detail is open ('' = none), and the instruction
+ * or the hook whose row is open (its id; 0 = none; never both). Of the tab `permissions`: the member that is open there
+ * ('' = none), which list of what can be given to it is open ('' = none), the page of that list (0 = the first), and
+ * the names whose line stays where it is.
+ */
+export type PaneUi = {
+  tab: 'team' | 'work' | 'mail' | 'permissions' | 'harness'
+  seat: string
+  work: string
+  instruction: number
+  hook: number
+  member: string
+  list: '' | 'skill' | 'mcp' | 'plugin'
+  page: number
+  kept: KeptName[]
+}
 
 declare module 'claude-code' {
   /**
@@ -179,6 +241,9 @@ declare module 'claude-code' {
     mcp__crew__work: { [key: string]: unknown }
     mcp__crew__status: { [key: string]: unknown }
     mcp__crew__spend: { [key: string]: unknown }
+    mcp__crew__command: { [key: string]: unknown }
+    mcp__crew__change: { [key: string]: unknown }
+    mcp__crew__release: { [key: string]: unknown }
   }
 
   interface PluginState {
@@ -186,8 +251,13 @@ declare module 'claude-code' {
       /** What the pane draws; the office replaces it whenever something changes. Null in a session with no crew. */
       view: Shaped<View | null>
       pane: Shaped<PaneUi>
+      /** What the boss has that can be assigned, as last read; null = not read yet. Apart from the view: it can be a few hundred names, and it changes seldom. */
+      gear: Shaped<GearRow[] | null>
       /** What tells this process's office from any other on the same folder; made at first use, kept across a hot reload. */
       nonce: Shaped<string>
+      /** This session has had a terminal; a hot reload keeps it. */
+      terminal: Shaped<boolean>
+      turn: Shaped<TurnNote>
     }
   }
 }

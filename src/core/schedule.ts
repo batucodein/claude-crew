@@ -5,7 +5,7 @@
 // was missed (the office stopped between a run's end and the nudge) is found again on the next pass.
 
 import { atLimit, contextPercent } from './books'
-import { effective, findMember, isOpenWork } from './config'
+import { devOf, effective, findMember, isOpenWork, teamOf } from './config'
 import { coreNow } from './coresync'
 import { nudgeText } from './frames'
 import { live, openFrom, openTo } from './ledger'
@@ -141,6 +141,19 @@ export function batchFor(queue: Envelope[], ledger: Ledger, policy: Policy, size
   return batch
 }
 
+/**
+ * What the member that changes Crew itself is handed of its queue: the mail of one wish, so that a run works on one
+ * and releases for it. The wish it was ordered first goes first, a later answer about it too: what was begun is ended
+ * before the next begins. Mail that names no work goes along. `wish` is undefined when nothing names one.
+ */
+export function wishMail(queue: Envelope[], ledger: Ledger, dev: string): { wish?: string; mail: Envelope[] } {
+  const mail = queue.filter(env => live(ledger, env))
+  const named = mail.flatMap(env => (env.work === undefined ? [] : [env.work]))
+  const wish = openTo(ledger, dev).find(item => item.kind === 'order' && item.work !== undefined && named.includes(item.work))?.work ?? named[0]
+
+  return wish === undefined ? { mail } : { wish, mail: mail.filter(env => env.work === undefined || env.work === wish) }
+}
+
 /** Mail of the manager's queue that may ride on a boss prompt: done/partial reports, replies, and the office's notes about work he did with a member himself. */
 export function rideAlong(queue: Envelope[]): Envelope[] {
   return queue.filter(env => env.kind === 'reply' || (env.kind === 'report' && (env.status === 'done' || env.status === 'partial')) || env.ride === true)
@@ -255,8 +268,14 @@ export function plan(input: PlanInput): Action[] {
             (unable(input, member.name) === undefined && wakes(member.name) && queueOf(member.name).some(env => env.work === work))),
       ))
 
-  // ---- Member runs: oldest pending first, up to maxParallel at a time (a compaction is a run too).
-  let slots = policy.maxParallel - Object.keys(runtime.running).length
+  // ---- Member runs: oldest pending first, up to maxParallel at a time (a compaction is a run too). The member that
+  // changes Crew has one place of its own: the product's team does not wait for it, and it does not wait for them.
+  const dev = devOf(crew)?.name
+  let slots = policy.maxParallel - Object.keys(runtime.running).filter(seat => seat !== dev).length
+  const place = (seat: string): boolean => seat === dev || slots > 0
+  const taken = (seat: string): void => {
+    if (seat !== dev) slots -= 1
+  }
 
   // A compaction the boss asked for (design E10) comes before anything else is run for the seat, and takes its place
   // before a colleague's run does. It needs a conversation: a member that never ran, lost its conversation or was
@@ -266,12 +285,11 @@ export function plan(input: PlanInput): Action[] {
   )
 
   for (const seat of asked) {
-    if (slots <= 0) break
-    if (runtime.running[seat] !== undefined || unable(input, seat, false) !== undefined) continue
+    if (!place(seat) || runtime.running[seat] !== undefined || unable(input, seat, false) !== undefined) continue
 
     // The mark leaves with `compacted`: one that a cold start holds back keeps it, and is planned again.
     compactions.push({ do: 'compact', seat }, { do: 'compacted', seat })
-    slots -= 1
+    taken(seat)
   }
 
   // A sync of the member's core that the boss ordered for now (step 7, part B) starts a run as urgent mail would,
@@ -284,9 +302,9 @@ export function plan(input: PlanInput): Action[] {
     .sort((a, b) => a.oldest - b.oldest)
 
   for (const { member } of runnable) {
-    if (slots <= 0) break
+    if (!place(member.name)) continue
 
-    const batch = batchFor(queueOf(member.name), ledger, policy, host.sizes)
+    const batch = batchFor(member.name === dev ? wishMail(queueOf(dev), ledger, dev).mail : queueOf(member.name), ledger, policy, host.sizes)
     const stats = host.seats[member.name]
 
     // A run is never started with an empty batch, but for a sync that was ordered for now.
@@ -297,7 +315,7 @@ export function plan(input: PlanInput): Action[] {
     const before = stats?.lastBatch ?? []
 
     runs.push({ do: 'run', seat: member.name, batch, again: (stats?.attempts ?? 0) > 0 && batch.some(env => before.includes(env.id)), fresh: !member.started || stats?.fresh === true })
-    slots -= 1
+    taken(member.name)
   }
 
   // ---- Obligations 1–2 and undeliverable mail, for every member that is not running.
@@ -339,7 +357,9 @@ export function plan(input: PlanInput): Action[] {
       }
 
       const newAsks = asks.filter(item => !item.reminded)
-      const newOrders = orders.filter(item => !item.reminded)
+      const quiet = orders.filter(item => !item.reminded)
+      // A run of the member that changes Crew works on one wish: it is reminded of one at a time, the oldest.
+      const newOrders = seat === dev ? quiet.filter(item => item.work === quiet[0]?.work) : quiet
       const fresh = [...newAsks, ...newOrders]
 
       if (fresh.length > 0) {
@@ -423,7 +443,7 @@ export function plan(input: PlanInput): Action[] {
   const hiring = host.onboardPending.some(isMember)
 
   if (!hiring && host.directory !== host.archSynced && (host.hiredSinceSync || due)) {
-    const names = crew.members.map(member => member.name)
+    const names = teamOf(crew).map(member => member.name)
 
     write(sync, { from: OFFICE, to: MANAGER, kind: 'notice', text: `the team's cards changed${names.length > 0 ? ` (${names.join(', ')})` : ''}: read them with the card tool and update ARCHITECTURE.md` })
     sync.push({ do: 'synced' })
@@ -440,7 +460,7 @@ export function plan(input: PlanInput): Action[] {
     const seat = member.name
     const stats = host.seats[seat]
 
-    if (slots <= 0) break
+    if (!place(seat)) continue
     // The boss asked for this one: planned above, or it waits for what stops it.
     if (asked.has(seat)) continue
     if (stats === undefined || stats.doneOrder === undefined || stats.compactedFor === stats.doneOrder) continue
@@ -458,7 +478,7 @@ export function plan(input: PlanInput): Action[] {
 
     // Noted when it starts, not when it ends: a compaction that fails is dropped, never tried again for that order.
     compactions.push({ do: 'compact', seat }, { do: 'compacted', seat })
-    slots -= 1
+    taken(seat)
   }
 
   return [...drops, ...runs, ...delivery, ...duties, ...stuck, ...sync, ...compactions]

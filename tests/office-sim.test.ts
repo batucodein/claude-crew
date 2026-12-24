@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'claude-code/testing'
 
+import { newLoad } from '../src/io/office'
 import { createMember } from '../src/member/member'
 import { DAY, HOME, MINUTE, NOON, OFFICE, PLUGIN_ROOT, SECOND, latch, simOf } from './helpers/sim'
 import type { MemberRun, Sim } from './helpers/sim'
+import { SLOW } from './helpers/slow'
 import { wake } from './helpers/wake'
 
 // The whole crew at work: the real office and the real member side of the mod on one machine in memory, with a script
@@ -143,7 +145,7 @@ describe('hiring (PROTOCOL 6 Onboarding)', () => {
     expect(sim.trace.filter(step => step.startsWith('manager'))).toEqual(['manager o4', 'manager o6'])
   })
 
-  test('a custom member: its desk and JOB.md are made, its onboarding order is its job, and it runs with the full profile', async () => {
+  test('a custom member: its desk and JOB.md are made, its onboarding order is its job, and it runs with the engine’s own tools and nothing of the boss’s that was not assigned', async () => {
     const sim = await simOf()
 
     sim.script('backlog', async run => {
@@ -162,9 +164,11 @@ describe('hiring (PROTOCOL 6 Onboarding)', () => {
     expect(sim.member('backlog')).toMatchObject({ kind: 'custom', root: `${OFFICE}/members/backlog`, started: true })
     expect(sim.sys.spawned[0]?.cwd).toBe(`${OFFICE}/members/backlog`)
     // PROTOCOL 8: no lean tool list, and the messaging and scheduling tools taken away instead.
-    expect(argv).toContain('--disallowedTools SendMessage,ListAgents,CronCreate,CronDelete,CronList,ScheduleWakeup,RemoteTrigger,PushNotification')
+    expect(argv).toContain('--disallowedTools SendMessage,ListAgents,CronCreate,CronDelete,CronList,ScheduleWakeup,RemoteTrigger,PushNotification,Skill')
     expect(argv).not.toContain('--tools')
-    expect(argv).not.toContain('--setting-sources')
+    // PROTOCOL 19: the boss's settings, MCP servers, skills and plugins only once they are assigned to it.
+    expect(argv).toContain('--setting-sources project,local')
+    expect(argv).toContain('--strict-mcp-config')
     expect(sim.handed.map(one => one.ids)).toEqual([['o2']])
     expect(sim.handed[0]?.frame).toEndWith('  backlog — Keeps the backlog\n  ask me:\n  - what is planned next')
     expect(await sim.office.hire({ custom: true, name: 'backlog', cwd: HOME })).toBe('usage: /crew hire --custom <name> <job>')
@@ -852,7 +856,7 @@ describe('failed runs (PROTOCOL 6 Failures)', () => {
     expect(sim.open()).toEqual([])
   })
 
-  test('PROTOCOL 6 Undeliverable: an order that has waited askPatienceMs on a seat that keeps failing is the manager’s and the boss’s to know', async () => {
+  test('PROTOCOL 6 Undeliverable: an order that has waited askPatienceMs on a seat that keeps failing is the manager’s and the boss’s to know', SLOW, async () => {
     const sim = await simOf({ members: ['orders'] })
 
     sim.script('orders', () => ({ fail: { stderr: `${OVERLOADED}\n` } }))
@@ -1309,6 +1313,206 @@ describe('one office per office folder (PROTOCOL 1)', () => {
     expect(sim.handed).toEqual([])
     expect(await first.send({ kind: 'tell', to: 'orders', text: 'Still here?' })).toBe(`NOT SENT: the office is not ready: ${OTHER}`)
   })
+
+  test('after a hot reload the office of the old code ends without a word, and the office of the new code goes on with its work', async () => {
+    const OLD = newLoad(NOON)
+    const NEW = newLoad(NOON + 1000)
+    const sim = await simOf({ members: ['orders', 'payments'], load: OLD })
+    const first = sim.office
+    const nonce = String((sim.sys.store.get(`office:${OFFICE}`) as { nonce: string }).nonce)
+
+    sim.script('orders', async run => {
+      if (run.nth === 1) return void (await run.stopped)
+
+      await diligent(run)
+
+      return undefined
+    })
+    await feature(sim, ['orders'])
+    // A process a member left behind carries the marks of the team: the old office must not take it for its own to end.
+    sim.left.set(9002, sim.member('payments').sessionId)
+
+    // The code is loaded again in the same process, and nothing told the old office that it is over.
+    const second = await sim.another(nonce, NEW)
+
+    expect(second.office.view().halted).toBe('')
+    expect(sim.sys.store.get(`office:${OFFICE}`)).toMatchObject({ nonce, load: NEW })
+
+    const files = new Map(sim.sys.files)
+    const shown = JSON.stringify(sim.shown)
+    const row = sim.sys.store.get(`office:${OFFICE}`)
+    const redraws = sim.redraws
+
+    // Neither its next look at the files nor what a hook of the old code still brings reaches a book or the screen.
+    sim.sys.clock.now += 20 * SECOND
+    first.kick()
+    await sim.rest()
+    expect(await first.pause('payments', true)).toStartWith('the office is not ready')
+    await first.stop()
+    await sim.rest()
+    expect([...sim.sys.files]).toEqual([...files])
+    expect(sim.sys.store.get(`office:${OFFICE}`)).toEqual(row)
+    expect(JSON.stringify(sim.shown)).toBe(shown)
+    expect(sim.redraws).toBe(redraws)
+    expect(sim.ended).toEqual([])
+    expect(sim.handed).toEqual([])
+    // Its child ended with it, as at every reload.
+    expect(sim.runs[0]?.ended).toBe('stopped')
+
+    // It cannot be brought back either.
+    await first.start()
+    await sim.rest()
+    expect(sim.sys.store.get(`office:${OFFICE}`)).toEqual(row)
+
+    // The new office finds the run cut off, and sends its batch again.
+    sim.sys.clock.now += 30 * SECOND
+    second.office.kick()
+    await sim.rest()
+    expect(sim.runs[1]?.frame).toStartWith(`[crew] 1 message ${AGAIN}`)
+    expect(second.handed.map(one => one.ids)).toEqual([['or1']])
+    expect(await second.office.pause('payments', true)).toBe('payments: paused')
+  })
+
+  describe('the new load begins while the old office is in the middle of something', () => {
+    const OLD = newLoad(1000)
+    const NEW = newLoad(2000)
+
+    /** From the first write whose path `at` names, the folder's row is that of the new load; `after`: what the old office wrote behind it. */
+    async function between(at: (path: string) => boolean): Promise<{ sim: Sim; after: string[] }> {
+      const sim = await simOf({ members: ['orders'], load: OLD })
+      const row = sim.sys.store.get(`office:${OFFICE}`) as object
+      const after: string[] = []
+      let begun = false
+
+      sim.knobs.diskFull = path => {
+        if (begun) after.push(path)
+        else if (at(path)) {
+          begun = true
+          sim.sys.store.set(`office:${OFFICE}`, { ...row, load: NEW })
+        }
+
+        return false
+      }
+
+      return { sim, after }
+    }
+
+    test('it is putting mail for the manager together: the mail is the new office’s to hand over, and comes once', async () => {
+      for (const reloaded of [false, true]) {
+        const sim = await simOf({ members: ['orders'], load: OLD })
+        const row = sim.sys.store.get(`office:${OFFICE}`) as object
+        let asked = false
+
+        sim.script('orders', async run => {
+          expect(await run.send({ kind: 'escalate', category: 'contract', text: 'The contract has no refund path. Add one, or leave refunds out?' })).toStartWith('sent #or1 to manager')
+          asked = true
+        })
+        // The cards are read for the frame the mail goes in, right before it is handed over.
+        sim.sys.onRead((path, text) => {
+          if (reloaded && asked && path.startsWith(`${OFFICE}/cards/`)) sim.sys.store.set(`office:${OFFICE}`, { ...row, load: NEW })
+
+          return text
+        })
+        await feature(sim, ['orders'])
+        expect(sim.handed.map(one => one.ids)).toEqual(reloaded ? [] : [['or1']])
+        expect(sim.sys.store.get(`office:${OFFICE}`)).toMatchObject({ load: reloaded ? NEW : OLD })
+        expect(sim.shown.toasts).toEqual([])
+      }
+    })
+
+    test('it is hiring somebody: nothing more is written, and the books stay the new office’s', async () => {
+      const { sim, after } = await between(path => path === `${OFFICE}/.crew/outbox/office/${DAY}.jsonl`)
+      const books = sim.sys.files.get(`${OFFICE}/crew.json`)
+
+      await sim.office.hire({ custom: true, name: 'backlog', job: 'Keep the product backlog in order.', cwd: HOME })
+      await sim.rest()
+      expect(after).toEqual([])
+      expect(sim.sys.files.get(`${OFFICE}/crew.json`)).toBe(books)
+    })
+
+    test('it is giving a member a new conversation: crew.json is not its to write any more, so the row of the conversation that stands there stays', async () => {
+      const sim = await simOf({ members: ['orders'], load: OLD })
+      const { store } = sim.sys
+      const row = store.get(`office:${OFFICE}`) as object
+      const before = sim.member('orders').sessionId
+
+      // He saved crew.json by hand, so the command reads it before it changes anything: the new load begins there.
+      sim.sys.clock.now += SECOND
+      await sim.sys.write(`${OFFICE}/crew.json`, `${sim.sys.files.get(`${OFFICE}/crew.json`) ?? ''}\n`)
+      sim.sys.onRead((path, text) => {
+        if (path === `${OFFICE}/crew.json`) store.set(`office:${OFFICE}`, { ...row, load: NEW })
+
+        return text
+      })
+      await sim.office.clear('orders')
+      await sim.rest()
+      expect(store.get(`office:${OFFICE}`)).toMatchObject({ load: NEW })
+      expect(sim.sys.files.get(`${OFFICE}/crew.json`)).toContain(before)
+      expect(store.get(`seat:${before}`)).toEqual({ office: OFFICE, seat: 'orders' })
+    })
+
+    test('it lets somebody go: what that member left running is not its to end any more', async () => {
+      const { sim } = await between(path => path === `${OFFICE}/.crew/outbox/office/${DAY}.jsonl`)
+
+      sim.script('orders', async run => void (await run.stopped))
+      await feature(sim, ['orders'])
+      sim.left.set(9002, sim.member('orders').sessionId)
+      await sim.office.fire('orders')
+      await sim.rest()
+      expect(sim.sys.store.get(`office:${OFFICE}`)).toMatchObject({ load: NEW })
+      expect(sim.ended).toEqual([])
+    })
+  })
+
+  test('an old office that is stopped before it has found the new one gives nothing up and ends nobody’s processes', async () => {
+    const sim = await simOf({ members: ['orders'], load: newLoad(NOON) })
+    const nonce = (sim.sys.store.get(`office:${OFFICE}`) as { nonce: string }).nonce
+
+    sim.left.set(9002, sim.member('orders').sessionId)
+    await sim.another(nonce, newLoad(NOON + 1000))
+
+    const row = sim.sys.store.get(`office:${OFFICE}`)
+
+    await sim.office.stop()
+    await sim.rest()
+    expect(sim.sys.store.get(`office:${OFFICE}`)).toEqual(row)
+    expect(sim.ended).toEqual([])
+  })
+
+  test('`stop` resolves when the folder is given up, also when a beat was on its way: the next office holds it at once', async () => {
+    const sim = await simOf({ members: ['orders'], load: newLoad(NOON) })
+
+    sim.sys.clock.now += 20 * SECOND
+    sim.office.kick()
+    await sim.office.stop()
+    expect(sim.sys.store.get(`office:${OFFICE}`)).toMatchObject({ beat: 0 })
+    await sim.rest()
+    expect(sim.sys.store.get(`office:${OFFICE}`)).toMatchObject({ beat: 0 })
+
+    const second = await sim.another('another-session:1', newLoad(NOON + 1000))
+
+    expect(second.office.view().halted).toBe('')
+  })
+
+  test('an office that takes hold of its folder puts the registry right for everybody in crew.json', async () => {
+    const sim = await simOf({ members: ['orders', 'payments'] })
+    const orders = sim.member('orders').sessionId
+    const payments = sim.member('payments').sessionId
+
+    await sim.office.stop()
+    await sim.rest()
+    sim.sys.store.delete(`seat:${orders}`)
+    sim.sys.store.set(`seat:${payments}`, { office: '/elsewhere', seat: 'payments' })
+    sim.sys.store.delete('crew:shop')
+    sim.sys.store.set('crews', { bank: '/Users/b/crew/bank' })
+    await sim.restart()
+    expect(sim.sys.store.get(`seat:${orders}`)).toEqual({ office: OFFICE, seat: 'orders' })
+    expect(sim.sys.store.get(`seat:${payments}`)).toEqual({ office: OFFICE, seat: 'payments' })
+    expect(sim.sys.store.get(`seat:${sim.crew().manager.sessionId}`)).toEqual({ office: OFFICE, seat: 'manager' })
+    expect(sim.sys.store.get('crew:shop')).toEqual({ office: OFFICE })
+    // The other crews of this computer stay in the list.
+    expect(sim.sys.store.get('crews')).toEqual({ bank: '/Users/b/crew/bank', shop: OFFICE })
+  })
 })
 
 describe('mail of the direct line that an office from before review 1 left in the outboxes (E18)', () => {
@@ -1335,7 +1539,7 @@ describe('mail of the direct line that an office from before review 1 left in th
     expect(sim.host().ledger.scopes[`day:${DAY}`]?.total).toBe(1)
   })
 
-  test('an office that stopped during a run for the boss’s say: the new office drops the say, starts no run for it, and the seat takes the next mail as new', async () => {
+  test('an office that stopped during a run for the boss’s say: the new office drops the say, starts no run for it, and the seat takes the next mail as new', SLOW, async () => {
     const sim = await simOf({ members: ['orders'] })
 
     sim.office.stop()
@@ -1377,7 +1581,7 @@ describe('mail of the direct line that an office from before review 1 left in th
 })
 
 describe('a test’s own wake (tests/helpers/wake.ts)', () => {
-  test('an urgent notice of the office wakes the member, opens nothing and expects nothing', async () => {
+  test('an urgent notice of the office wakes the member, opens nothing and expects nothing', SLOW, async () => {
     const sim = await simOf({ members: ['orders'] })
 
     sim.script('orders', () => ({ text: 'Seen.', costUsd: 0.03 }))
@@ -1489,7 +1693,7 @@ describe('the boss’s hand on the team (PROTOCOL 6 Roster, PROTOCOL 10 Commands
     expect(sim.open()).toEqual([])
   })
 
-  test('PROTOCOL 6 Undeliverable: mail that has waited askPatienceMs on a paused seat is answered for it, and the manager and the boss are told of the order', async () => {
+  test('PROTOCOL 6 Undeliverable: mail that has waited askPatienceMs on a paused seat is answered for it, and the manager and the boss are told of the order', SLOW, async () => {
     const sim = await simOf({ members: ['orders', 'payments'] })
 
     sim.script('orders', async run => {
@@ -1662,7 +1866,7 @@ describe('crew.json edited by hand (PROTOCOL 2 Files, PROTOCOL 6 Roster)', () =>
 
     // The boss saves the file and types a command before the office's timer has looked at the folder again.
     await sim.sys.write(sim.paths.crew, `${JSON.stringify({ ...crew, members: crew.members.map(member => (member.name === 'orders' ? { ...member, settings: { model: 'opus', effort: 'high' } } : member)) }, null, 2)}\n`)
-    expect(await sim.office.set('payments', ['model=haiku', 'effort', 'low', 'push=on'])).toBe('payments: haiku·low from its next wake')
+    expect(await sim.office.set('payments', ['model=haiku', 'effort', 'low', 'push=on'])).toBe('payments: haiku·low from its next wake\npayments may now: push its own branches, never with force · /crew allow payments push')
     expect(await sim.office.set('payments', ['effort=ultra'])).toContain('effort')
     await feature(sim, ['orders', 'payments'])
 

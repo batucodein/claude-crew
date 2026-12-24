@@ -121,7 +121,7 @@ describe('/crew compact <name> and /crew clear <name>: typing the name is the co
 
     expect(after[0]).toBe(SID_ORDERS)
     expect(after[1]).not.toBe(SID_PAYMENTS)
-    expect((await roster(m)).members.map(one => one.started)).toEqual([true, false])
+    expect((await roster(m)).members.map(one => one.started)).toEqual([true, false, false])
     // The manager's own conversation is cleared with Claude Code's `/clear`.
     expect(await crew($, 'clear manager')).toBe('no member manager')
   })

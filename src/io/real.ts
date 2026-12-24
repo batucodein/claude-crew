@@ -1,8 +1,8 @@
 // Where the paths of a tool call really lead (PROTOCOL 9): a link inside one's own folder may point into a place that
 // is somebody else's, so the guard judges a path both as written and with its links resolved.
 
-import { toolPaths } from '../core/guard'
-import { basename, dirname, join } from '../core/paths'
+import { CLAUDE_KEEPS, toolPaths } from '../core/guard'
+import { basename, dirname, isUnder, join, resolve } from '../core/paths'
 import type { Sys } from '../core/types'
 
 /** The spellings of the home folder a path may start with (the same ones src/core/guard.ts reads). */
@@ -39,6 +39,27 @@ export async function realOf(sys: Sys, path: string): Promise<string | undefined
   }
 
   return undefined
+}
+
+/**
+ * Where Claude Code keeps what is the boss's own, its folder and the file with the MCP servers, in every spelling a call
+ * may name: at home, where `CLAUDE_CONFIG_DIR` puts them, and where a link of either, or of what lies directly in the
+ * folder, leads, as for somebody who keeps theirs among their dotfiles. `cwd`: where a name that is no whole path is
+ * read from. Never rejects: what cannot be looked up stands as it was named.
+ */
+export async function claudePlaces(sys: Sys, cwd: string): Promise<string[]> {
+  const at = (paths: readonly string[]): string[] => [...new Set(paths.map(path => resolve(cwd, path)))]
+  const folders = at([...(sys.home === undefined ? [] : [join(sys.home, '.claude')]), ...(sys.claude === undefined ? [] : [sys.claude.folder])])
+  const files = at([...(sys.home === undefined ? [] : [join(sys.home, '.claude.json')]), ...(sys.claude === undefined ? [] : [sys.claude.file])])
+  const real = async (path: string): Promise<string[]> => {
+    const found = await sys.real(path).catch(() => undefined)
+
+    return found === undefined || found.kind === 'other' ? [] : [found.path]
+  }
+  const places = [...folders, ...files, ...(await Promise.all([...folders, ...files].map(real))).flat()]
+  const inside = (await Promise.all(folders.flatMap(folder => CLAUDE_KEEPS.map(name => real(join(folder, name)))))).flat()
+
+  return [...new Set([...places, ...inside.filter(path => !places.some(place => isUnder(place, path)))])]
 }
 
 /**

@@ -1,6 +1,6 @@
 # The office (`src/host/host.ts`) — builder notes
 
-How the office is put together. Behaviour is `docs/PROTOCOL.md` (5, 6 and 12 to 16); the API is `docs/MODULES.md`
+How the office is put together. Behaviour is `docs/PROTOCOL.md` (5, 6, 12 to 16 and 19); the API is `docs/MODULES.md`
 ("Roles"). This file adds the parts a builder would otherwise have to invent. Where this file and PROTOCOL disagree,
 PROTOCOL wins — and say so.
 
@@ -14,6 +14,10 @@ Everything that reads-then-writes office state (`crew`, `host`, `runtime`) runs 
 (`serial(fn)`): the cycle, every tool handler (`send`, `card`, `work`, `spend`), every boss action (`hire`, `set`,
 `limit`, `compact`, `clear`, `open`, …), the part of `turnStart` that follows a new session id, the booking of a
 reading of the manager's session, the result of a hand-over to the manager, the `entered()` of `bossContext`.
+The manager's sixth tool, `command`, has no handler here: the wiring (`hooks/register.tsx`) runs the command it is
+given through the same function as the typed `/crew`, so it reaches the same boss actions, each under the mutex as
+it does when typed. Its question to the boss is put before any action is called, so nothing waits on his answer under the
+mutex.
 
 Outside it, on purpose:
 - Everything that asks git how far a seat is behind, and every fetch (cycle step 4a): the look at each seat's two
@@ -61,12 +65,29 @@ Timer: unless `deps.autoTick === false` (tests), a loop of `await sys.sleep(next
 2 s while anything moves — a run in progress, a hand-over under way, mail in `outgoing`, or a seat that could be
 started (`schedule.startable`) — else 5 s, and 15 s once nothing has moved for two minutes. While any window is open
 or opening (`runtime.windows` is not empty) it never slows below 5 s: a beat goes stale in 90 s, and what the boss
-does in a window is booked while he does it. A wait the engine cancels (a hot reload) ends the loop.
+does in a window is booked while he does it. An office whose conversation was moved here (`deps.movedFrom`) and that
+looks on is at 2 s for its first minute. A wait the engine cancels (a hot reload) ends the loop.
 
-`stop()`: ends the loop and every child (reason `stopped`). An office that holds the folder then takes its beat away
-(`unbeat`, so the next office need not wait for it to go stale) and ends what its members' runs left running (`sweep`
-of every member's session id, see Leftovers). An office that only watched does neither: the runs are the other
-office's, and they carry the same marks.
+With `deps.hidden` (PROTOCOL 1 A conversation that moves) the loop sleeps at most 3 s at a time and asks it after each
+sleep: one question inside this process, no file. When it answers true the look comes at once in an office that holds
+the folder, and does not come at all in one that does not.
+
+`stop()`: ends the loop and every child (reason `stopped`), and waits for a beat that is on its way (`beating`), which
+would take the folder back. An office that holds the folder then ends what its members' runs left running (`sweep` of
+every member's session id, see Leftovers; nobody waits for it) and takes its beat away (`unbeat`, so the next office
+need not wait for it to go stale). `stop` resolves when that is written, and never rejects: the wiring lets the end of
+the session wait for it, a second at most. An office that only watched does neither: the runs are the other office's,
+and they carry the same marks.
+
+`retire()`: the end of an office whose place a newer load of the mod's code has taken, in the same process (PROTOCOL 1
+One office; `deps.load`). It is found in two places: by the beat of a cycle (`replaced`), and by `outdated()`, one read
+of the row before anything runs under the mutex, before `save()` and `saveSync()` write, before a run is started and
+before mail is handed to the manager: a hook of the old code can bring an action seconds before the next cycle. From then on `retired`, `stopped` and
+`hostLoaded = false` hold for good (`start` does nothing), settlements and lines that wait are dropped, and everything
+for the screen goes through one object, `ui`, that is silent. What was in the middle of its steps goes on to its end and
+changes nothing: the `Sys` the office works with is one of its own, whose writes (files and registry) are refused from
+then on. Its children are ended. No beat, no `unbeat`, no `sweep`,
+no write. One line in the debug log says so. An office without `deps.load` never retires.
 
 Telling the boss, three ways:
 - `tell(key, line)` shows a line once per `key` (toast, notification, transcript; the keys are kept in `host.told` and
@@ -119,11 +140,16 @@ Telling the boss, three ways:
    asks git about the folders that were due; nothing is drawn and nothing is written then. A `HEAD` whose read
    never returns (a file that is no plain file) would leave `headsOut` set for good, and the pane would keep the
    last branches; whether the engine's read can hang so is not known.
+   Before all of this the cycle asks `deps.hidden`. An office that nobody sees and that does not hold the folder ends its
+   cycle there, with `runtime.halted = OFFICE_ELSEWHERE`. One that holds it goes on to step 4 and calls `giveUp` in place
+   of the beat: `watchOnly` (what `other` does below), a wait for the ended children (3 s at most), `sweep`, `unbeat`. The
+   beat is taken away last, since the next office starts the same conversations at its first look.
 3. **host.json.** While the office does not hold the books (`hostLoaded` is false: at start, and in every cycle of an
    office that only watches): `loadHost`. `broken` → halted as above, stop here. `none` → `newHost()`. `hostRead` is
    set: from here on `host` is at least what the file said, which is what a watching office judges the manager's
    limit by.
-4. **Heartbeat.** `beat(sys, office, nonce, now)`; `other` → end every child (`stopped`), forget the settlements, the
+4. **Heartbeat.** `beat(sys, office, nonce, now, load)`, where `load` says which load of the code asks and what this
+   office is to the folder so far (`new`, `view`, `holds`); `replaced` → `retire()` (above), nothing more; `other` → end every child (`stopped`), forget the settlements, the
    spend lines that wait for the log (`unlogged`: they go with the books this office gives up), the `running` marks
    of runs that have no child (they are the other office's to settle: it finds them in `inflight`) and the windows it
    knew (`runtime.windows = {}`); the office's copy of the harness is read from disk for the pane's tab (`loadHarness`:
@@ -136,8 +162,11 @@ Telling the boss, three ways:
    compaction that was cut off failed nothing and is not tried again), `windowSeen` and `hookSeen` are emptied, the scripts are due
    (`scriptsDue`), the harness is to be read anew (`harnessLoaded = false`: another office may have written its copy
    since), and the copies are due for a look (`copiesDue`, when any member works in a copy); with
-   `deps.briefed` the current session id is added to `host.briefed`. The host counts as changed, so the first cycle
-   that runs to its end saves. A takeover thus starts from the files as they are, like a start.
+   `deps.briefed` the current session's entry is added to `host.briefed`. The host counts as changed, so the first cycle
+   that runs to its end saves. With `deps.movedFrom`, what the books hold by that id (`briefed`, `harnessSeen`, the kept
+   total) is put under the session's own (`movedHere`); `crew.json` follows with a turn (`followManager`). A takeover thus starts from the files as they are, like a start. Last,
+   `registerTeam(sys, office, team)` puts the registry right for everybody in `crew.json` (PROTOCOL 2 The registry); it
+   writes only the rows whose files are missing or wrong, and one that cannot be written is logged and passed.
    **4a. Behind, and the fetches** (PROTOCOL 10 How far a seat is behind). Example: the member `payments` works in
    a copy of the repository `payments`, and its base is the branch `main`, which follows `origin/main`. Crew starts.
    This step of the first cycle that holds the folder reads `.crew/sync.json` and starts one round: one `fetchBase`
@@ -346,8 +375,11 @@ Telling the boss, three ways:
    manager's conversation id changed) or the layout of the manager's terminal became known or changed
    (`deps.fullscreen()` against the layout the scripts were last written for), and `claude` is resolved:
    `syncScripts()` writes every member's window script whose text differs (`windowArgv` → `scriptText` →
-   `writeScript`, plus `window.json` for a fullscreen layout), then `launcher(team)` does the same for the office's
-   launcher (`syncLauncher`; only an office whose `manager` folder is on disk has one). The kind of machine is asked
+   `writeScript`, with the member's kit laid ready before it, the window's own settings file among it, which says the
+   layout; "What a member may do" below), then `launcher(team)` does the same for the office's
+   launcher (`syncLauncher`; only an office whose `manager` folder is on disk has one) and for the rescue script beside
+   it, which is written anew only while the code at work is the delivered Crew. The same is done when what `deps.source`
+   or `deps.delivered` answers has changed since (`originNow`; both are asked in every cycle). The kind of machine is asked
    here at the first need (`platformOf`: one `uname -sr` unless the home folder has a Windows shape) and kept. A
    script that cannot be written is logged and passed; nothing here throws.
 9. **Settlements** of runs that ended (below), one at a time; each leaves the list only once it was applied, so one
@@ -356,7 +388,7 @@ Telling the boss, three ways:
    the members' runs is read and told. After the settlements, so a run that just ended is in it; in every cycle,
    not only when a run ends, because a guard that cannot start refuses a whole run and the boss should hear of it
    while it goes on. Nothing is looked at while no hook is in force. Never throws.
-10. **The windows look** (`windowsLook`). One store read per member and one folder listing; no process. First the
+10. **The windows look** (`windowsLook`). One registry read per member and one folder listing; no process. First the
     beats: `readBeat` for each member → `runtime.windows[seat]` = `open` for a fresh beat, `opening` for a window that
     was asked for (`runtime.opening[seat]`) and has not reported; an asked-for window ends its wait at a beat, after
     `OPENING_MAX_MS` (10 min), or at `/crew run`; after `OPENING_TOLD_MS` (60 s) without a beat the boss is told once
@@ -465,11 +497,13 @@ timer may be in the middle of a 15 s sleep, and a first run that gets no answer 
 | The office's own mail | `.crew/outbox/office/…` | When a `write` step, a notice or a window note is made; the cycle that follows takes it in |
 | The boss's harness | `harness.json` (his file), then `.crew/harness.json` (the copy) | His file: by `instruct`, `uninstruct`, `hook` and `unhook`, and when an entry he wrote without an id got one (an instruction or a hook). The copy: whenever what is in force differs from what its file holds, and again when it is gone while the harness has `hooks`. Neither in `save()`, neither with a `.bak` |
 | The lines the boss's hooks left in a member's runs | `.crew/harness/<seat>.jsonl` | Never by the office: by that member's own session. The office only reads them (step 9a) |
+| What each member's next session is started with | `.crew/kit/<seat>.json`, `.run.json`, `.window.json`, and the copies of skills under `members/<seat>/.claude/skills` | Before every run, and wherever a window script is written. Not in `save()`, no `.bak`: a kit is made anew from `crew.json` |
+| What was refused to a member | `.crew/refused/<seat>.jsonl` | Never by the office: by that member's own session. What the office took of it is in the books (`seats.<name>.refused`), in `save()` |
 | The marks of each member's core and the record of an open sync | `host.json` (`seats.<name>.coreMarks`, `.coreSync`) | With the books, in `save()`: at the end of the cycle whose `applyCore`, `coreSweep`, settlement or `apply` changed them, and at the end of `sync <name>`, `sync <name> off`, `sync <name> done`, `set <name> base=` and `fire` |
 | The switch of the office's fetches, what each base follows and when it was fetched, each seat's number, the copy of each member's marks and the answers of the last look at its core | `.crew/sync.json` | By `saveSync()` (cycle step 4a): after a look that changed something, after a fetch was taken in, at `fetch on`, `fetch off` and `set <name> base=`. Whole, and only when its text differs. Not in `save()`, no `.bak`. Only by the office that holds the folder |
-| Window scripts, `window.json`, the launcher | `.crew/open/…`, `<office>/open-<product>.*` | Cycle step 8, and at hire, `set`, `clear`, and before `open` starts one; only when the text differs |
-| The heartbeat | store `office:<office>` | In a cycle, at most every 10 s |
-| Seat rows | store `seat:<id>` | At hire, clear, a followed `/clear`, fire, and when the manager's id changed |
+| Window scripts, the launcher, the rescue script | `.crew/open/…`, `<office>/open-<product>.*`, `<office>/crew-back.*` | Cycle step 8, and at hire, `set`, `clear`, and before `open` starts one; only when the text differs |
+| The heartbeat | registry `office:<office>` | In a cycle, at most every 10 s; at once by an office that begins; by `stop()` |
+| Seat rows | registry `seat:<id>` | At hire, clear, a followed `/clear`, fire, and when the manager's id changed; when the office takes the folder, the ones that are missing or wrong, with `crew:<product>` and the product in `crews` |
 
 New fields of `host.json` (each is read field by field in `hostOf`, `src/io/office.ts`; a field that is written and
 not read there is gone at the next load): `spend` (`{ month, seats }`), `windows` (seat → the highest `n` of its
@@ -479,12 +513,40 @@ stamp `lastRequestAt`, `model`, `cacheShort`, `launchKey` (required; `zeroStats(
 `launchBase` (the base the seat's last run was started with; a text of at most 512 chars, absent in books written
 before it and for a seat that never ran) and
 `record` (`seatRecordOf`), and `harnessSeen` and `harnessBefore` (`seenOf`: a conversation's id and a digest, both
-or nothing; absent in books written before them, and in every office without a harness), and `arrival`
+or nothing; absent in books written before them, and in every office without a harness), `refused` (the rows of what was
+refused to a member; absent for none), and `arrival`
 (`arrivalOf`: a conversation's id, and the record the one before it left when there was one; "A new conversation"
 below). A window's line has `harness` and `arrival` (`windowLineOf`). `crew.json` has `prices` (`pricesOf` in `src/core/config.ts`; `storedCrew` writes it
 back). Gone:
 `bossLog`, `lastAnswer`, and every open item, queued envelope and mail line of the kinds `say` and `answer` (dropped
-at the load). Memory only (`Runtime`, lost at a restart): `windows`, `opening`, `compactAsked`, `heads`, `behind`.
+at the load). Memory only (`Runtime`, lost at a restart): `windows`, `opening`, `compactAsked`, `heads`, `behind`,
+`hosts`, `later`.
+
+## A change of Crew (PROTOCOL 18, `src/host/change.ts`)
+
+Example: `live` in the store names a new version while `orders` works. The cycle runs as always up to its step 17, then
+asks `changer.look(inTheWay(), save)`. The answer `{ starts: false, hands: true }` keeps every start and compaction of
+`apply` back, and hands mail over; `{ starts: false, hands: false }` does neither: the live folder names another
+version, or will at the next look. The next cycle after the run of `orders` has ended switches.
+
+- `inTheWay()` is what a load of new code would run into. `runs`: `runtime.running`. `turn`: `managerBusy`, or a hand-over
+  on its way. `busy`: the wiring's `idle()` says no, a line not yet booked, a copy being made, a fetch round out or
+  waiting to be taken in. `brief`: `asking`, a process the office waits for (`processes`: `sys.exec` is wrapped for
+  the count), a queued action, a settlement or a record not yet written.
+- `pass()` is one cycle and what belongs around it: when the cycle did not get to its `look` because the office stands
+  still, and no other office holds the folder, `look` is called behind it; then `changer.ended(<why it stopped>)`, in
+  every case, also when the cycle threw. Three of those in a row take a version on trial off again.
+- A look that was put off (`putOff()`) is made up when the last process and the last question have ended (`cleared()`).
+  Only then: a look starts readings of its own, and their end would start the next one without a pause.
+- `headsLook` and `behindLook` are left out while a change could go in but for something brief (`clear()`): they start a
+  process at nearly every look.
+- `nextLook()` is 2 s while a change waits.
+- What the runs of the member that changes Crew work on goes into `runtime.running[<seat>].works`: `/crew now` waits for
+  a run that has itself released what waits.
+
+The office saves nothing for this in its books: what outlives a load is in the live folder's state.json and tried.json.
+`shut()` ends the run of the member that changes Crew when the wish it works on is closed; a run that is still being made
+ready ends before its process starts. Neither counts as a failure, and the member is not paused.
 
 ## The books (spend)
 
@@ -572,7 +634,7 @@ launch({ seat, batch, again, compact, asked }):
     directory = lost, or seats[seat].directorySeen !== host.directory (never for a batch that is only the onboarding order)
     cards = loadCards(every member when the directory goes along, else the members named in any `with`)
     files = every `attach` of the batch and of the lost orders, read through `attachment`
-    due   = harnessLoaded ? harnessDelivery(harness, seat, seenBy(seats[seat], member.sessionId)) : undefined
+    due   = harnessLoaded ? harnessDelivery(harness, seat, seenBy(seats[seat], member.sessionId), rightsText(<its rights>, …)) : undefined
             → FrameCtx.harness = due.text; delivered = { sessionId: member.sessionId, digest: due.digest }
     first = arriving(seats[seat], member)       ← { left } when the conversation is new, else undefined ("A new conversation")
             → FrameCtx.left = first.left ? leftText(first.left, zone(first.left.at)) : ''
@@ -581,8 +643,11 @@ launch({ seat, batch, again, compact, asked }):
               arrival = { sessionId: member.sessionId }      ← also when both texts are ''
     input = stdinLine(renderBatch(batch, ctx))
   a compaction run: input = stdinLine(compactPrompt(instructionsFor(harness, seat).length > 0)), no batch
-  { argv, env } = launchArgv({ claude, crew, member, pluginRoot, office, fresh })
+  kit = the member's two files and the copies of its skills, laid ready (src/io/kit.ts; "What a member may do")
+  { argv, env } = launchArgv({ claude, crew, member, pluginRoot, office, fresh, kit })
   another office took the folder meanwhile (`hostLoaded` is false) → failed end "stopped": the run is that office's
+  the member was let go meanwhile, or what it may do is not what the start was made ready with → failed end "stopped":
+      the next look starts it anew, with the kit and the login of now; the kit of one that was let go is taken away
   sys.log("run <seat> " + argv.join(" "))            ← the end-to-end test reads this line from the debug log
   handle = startRun(sys, { argv, env, cwd: member.root, input, pluginName: 'crew',
                            onActivity: line → runtime.running[seat].activity = line; ui.changed(),
@@ -903,7 +968,8 @@ Not run: no real session ever wrote such a file, and no real hook ever left a li
 - `noteSeen(stats, sessionId, digest, former?)`: the conversation has read the list (`''` = it was told that the
   list was taken back, and its entry goes). With `former` (the manager's seat) the conversation that `harnessSeen`
   named before stays known in `harnessBefore`, the newest `MAX_BEFORE`.
-- `blurSeen(stats, sessionId?)`: the conversation was compacted; its digest becomes `HARNESS_UNKNOWN`.
+- `blurSeen(stats, sessionId?)`: the conversation was compacted; its digest becomes `harnessForgotten` of it: `?` for
+  each half it had read.
 - `unseen(stats)`: both fields go.
 
 **At a member's run** (`launch`): `harnessDelivery(harness, seat, seenBy(…))` as the frame is written, and only
@@ -932,6 +998,54 @@ rules still go through `mailContext`, as before.
 
 `instructed(id)` is `harnessDelivery(harness, manager, seenBy(seats.manager, id))`, the one function behind both
 of the manager's carriers.
+
+## What a member may do (PROTOCOL 19)
+
+Example: `/crew allow orders pr mcp:github` writes four values into the settings of `orders` in `crew.json`. Nothing is
+pushed to the member. Its next run gets another kit, and the head of its next mail says what it may do now.
+
+**What the office does.**
+- *A change* (`allow`, `deny`, the pane's press; through `act`): the typed names are looked up in what the boss has,
+  outside the mutex, since Claude Code may be asked for its plugins and that takes seconds. Then `changeRights` on the
+  crew, the rows of refusals that are answered go, `save()`, and the window scripts of the members that changed are
+  written again. A name that was not found is looked up once more in a list that is read anew.
+- *What the boss has* (`gearNow`): `readGear` of `src/io/gear.ts`, kept for five minutes. Read when a
+  command, the pane or a kit needs it, outside the mutex. (One case is inside: a window's script for which a name was
+  not found.) It never fails as a whole: what could not be read is named in `missing`.
+- *The kit*: made before every run and with every window script from the crew as it is then. Something that is
+  assigned and is not there any more is left out, and the boss is told once: `orders starts without skill
+  release-notes: not found any more`. So is a skill of theirs that the member's repository has too:
+  `… : its repository has a skill of that name`.
+- *The server of a repository*: `hostOf` of the address of a remote of its repository, asked of git beside the
+  cycle, or before a start that does not know it yet, kept for ten minutes and shown from `runtime.hosts`.
+- *Refusals*, in every cycle: `readRefused` lists one folder and reads the files that changed; `foldRefused` takes the
+  new lines into `seats.<name>.refused`. The boss is told `orders was refused: …` once for each member and need, until
+  it is given or a day has passed. What is new since the manager was last told stands under the member's report in the
+  frame.
+- *The first start on a file from before the catalog*: `lostRights` of the file as it parses; one line for each member
+  that lost something, and one for the team: `members use skills, MCP servers and plugins only when assigned · /crew
+  permissions`.
+
+**What it uses of the engine.** Each was tried in real sessions of Claude Code 2.1.357 on macOS, with a scripted
+stand-in for the model. A later release may do otherwise.
+
+| Event | Used for | Seen |
+|---|---|---|
+| `mcp.connect` | A server that is not assigned is answered `{ value: { isConnected: false, reason: 'policy', message } }` | The server is never started. A hook that throws lets every server start, so the hook has a `.catch` that answers the same. A server that an agent file of the repository starts does not raise the event. In a window, not in a run, the server of the mod's own tools raises it, provider `crew@inline` or `crew@<marketplace>`: held back, its tools answer "switched off" |
+| `plugin.register` | A plugin nobody assigned is refused; one that is there for one skill or one server is handed on with everything else taken out of `provides` | What is taken out does not load: the plugin's hooks and its other servers do not run |
+| `prompt.attachment`, type `skill_listing` | The list of skills the model sees is cut to the assigned ones | The model reads the cut list. A skill more changes the message at the end and no byte before it |
+| `tool.check` | The guard for shell commands inside a skill's file; letting a granted call through | A line `` !`command` `` of a skill raises it and raises no `tool.call`; a `deny` stops the line. An `allow` of the mod's own wins over a `deny` rule and over a hook of the repository's, so the mod asks `next(e)` first and turns only a plain `ask`. It loosens in the modes `auto`, `acceptEdits`, `manual` and `dontAsk`, and not in `plan` |
+
+| Flag | Used for | Seen |
+|---|---|---|
+| `--mcp-config <file>` | The boss's own `.claude.json` is named, and no copy of a definition is made | The engine takes the servers from the key `mcpServers` of that file. One of them wins over a server of the same name in the repository |
+| `--strict-mcp-config` | A member with no server, or with the boss's own ones only. Left out when one of the repository, of a plugin or a connector is assigned; the two locks hold the others back then | Only the servers of the file named by `--mcp-config` are looked at; with no such file, none |
+| `--settings <file>` | `env`, `enabledPlugins`, `allowedMcpServers`, `deniedMcpServers`, `disableClaudeAiConnectors`, `tui` | Of two such flags the last alone counts. Its `env` wins over the `env` of the repository's own settings, which wins over the environment the program was started with. `allowedMcpServers` holds when the mod did not load; it takes no name of a plugin's server and none with a space, so `deniedMcpServers` stands in for it then |
+| `--add-dir <folder>` | The folder that holds `.claude/skills` with the copies | The skills there are found, and are called by their folder's name. In a window the engine asks at every start whether that folder is trusted, "no" first; `permissions.additionalDirectories` in the settings file asks nothing, and the model reads the same line, but the skills below the folder are not loaded |
+
+**Not run:** any of these on Windows; `disableClaudeAiConnectors` and `mcp.connect` with a real connector; a server
+that asks for a sign-in; a real model that reads a refusal; `gh` and `az` with the token that is none in their
+environment. An `az` that was signed in with `az login` is not stopped by `AZURE_DEVOPS_EXT_PAT`.
 
 ## A new conversation (PROTOCOL 7 What a new conversation is given, 14)
 
@@ -1025,6 +1139,27 @@ Git is asked through `src/io/git.ts`, always outside the mutex.
   and `relink`; when the copy is still not listed, `makeCopy({ again: true })` and `carry` for every file of
   `member.bring`. `refused` (the hold stays) or a `tail` for the answer (` · not brought: …`).
 
+## The member that changes Crew (PROTOCOL 17)
+
+`changer` is `createChanger(…)` of `src/host/change.ts` when the wiring hands in `HostDeps.change` and its `interactive`
+is true, else undefined: then nothing of this section happens.
+
+- *Added*: a cycle that holds the folder and finds no `devOf(team)` calls `devAdded`: `addDev`, its `JOB.md`, the
+  registry's row, zero stats. The cycle ends there and is made again, so that one look works with one roster.
+- *A run*: `plan` hands `launch` the mail of one wish (`wishMail`). Outside the mutex, before the live check,
+  `readied(team, member, wish)`: `changer.ready()`, then `code.clone(<desk>/code, { wish: wishName(team, wish), types })`;
+  a reason is thrown and settles as a failed run. Its answer is `FrameCtx.notes`: the branch of work left from
+  another wish, and `changer.told()`. `launchArgv` gets `change: wish` (`CREW_CHANGE`). `types` is the folder the
+  engine writes its declarations to, below the folder this session was loaded from.
+- *Its harness*: `harnessFor(member)` = `byName(harness)`; the member's own session does the same (`src/io/hooks.ts`
+  `apart`, `instructed`).
+- *Its reports*: `frameCtx` for the manager asks `changer.about(work)` for each report of it in the batch and puts what
+  it says in front of that message (`FrameCtx.before`): the office's line, and the notes of the changes under it, set
+  in. That starts git, outside the mutex. When it throws, `unknownLine` says that it cannot be read right now: the
+  report alone would pass for the truth.
+- *The delivered folder*: `deliveredFrom` = `deliveredAt(sys)?.folder`, read in the first cycle and again after a
+  wish; it stands in `guardCtx().delivered` and in `protect` of the hires.
+
 ## Leftovers (`src/io/procs.ts`)
 
 `launchArgv` puts `CREW_RUN=<session id>` in every run's environment; whatever the run starts inherits it.
@@ -1038,18 +1173,28 @@ found. A window's script sets no mark: what a member starts in its window is not
 
 ## Tools and actions (each through `act` unless it says otherwise: under the mutex, then `kick()`)
 
-- `send(input)` — `validate(draftOf('manager', input), { from: 'manager', crew, ledger, recent:
+- `send(input, his?)` — for a draft to `crew-dev` that is no `reply` and no `bounce`: `NOT SENT: a wish about Crew goes
+  through the tool change.` Then `posted(team, draft, his)`, which `change` below uses too: `validate(draftOf('manager', input), { from: 'manager', crew, ledger, recent:
   readOutbox(manager, [yesterday, today]), now, bossTurn: runtime.turnOrigin === 'boss' })` → refused:
-  `NOT_SENT + reason`; else `appendOutbox(office, 'manager', 'm', ready)` → `receipt(envelope)`. An `appendOutbox`
+  `NOT_SENT + reason`; a recipient that is `crew-dev` while `his` is not true (the wiring's `hisTurn`): refused, the
+  boss answers its question; else `appendOutbox(office, 'manager', 'm', ready)` → `receipt(envelope)`. An `appendOutbox`
   rejection is answered as `NOT_SENT + message`.
+- `change(input, typed)` — PROTOCOL 17. `text` empty or over 4,000 characters: refused. Outside the mutex, since the
+  first wish on a computer takes seconds: `changer.ready()`; without a changer (`HostDeps.change` left out, or nobody
+  sits in front of the session) or with its reason: `NOT SENT: Crew cannot be changed here: <reason>`. Under `act`: the
+  work item (`openWork` with `Crew: <first line>`, or the open wish `input.change` names), `posted` with the text of
+  `wishText(typedOf(typed, id), text, maxOrderChars)`, then `HostDeps.change.ordered(words, id)` with the prompts that
+  were new to this wish, and only then `setCrew` and `save`: an order that was refused leaves no work item and marks no
+  prompt. The answer adds what the wish waits for: reopening the crew (`changer.fromLive` false), its window, a pause,
+  its limit. `scriptsDue` is set and the delivered folder is read again, since the live folder may just have come to be.
 - `card(input)` — read only for the manager: `of` → `renderCard`, `<of> has no card yet` or `no member <of>`; nothing →
   `directoryText`.
 - `work(input)` — `open`: only when `runtime.turnOrigin === 'boss'` (`Work items are opened only in a turn the boss
   started. Tell him what you would open.`); a title is needed; `openWork` (the title cut at 80 chars), save; answers
   `W-3 opened. Write PLAN.md and contracts/<provider>.md in <abs work folder>, then send kind=order to each member
   (attach the contract files; name counterparties in with).` `close`: `closeWork`, `ledger.dropWork`, drop that work's
-  mail from `pending` and `outgoing`, save → `W-3 closed`. `list`, and any other action: one line per open work, or
-  `No open work.`
+  mail from `pending` and `outgoing`, save → `W-3 closed`. `list`, and any other action: one line per open work, or `No
+  open work.`
 - `spend(period?)` — `periodOf(period, this month)` (an error is the usage line), `readSpend(office, month)`,
   `spendText(label, lines, limits)`; `limits` = each seat's limit as it is set now, for a period of one month only.
   An unreadable log file answers `<file> cannot be read`.
@@ -1067,16 +1212,17 @@ found. A window's script sets no mark: what a member starts in its window is not
 - `limitDrop()`, `left(usd)` — not through `act`; see Limits. Neither rejects.
 - `bossContext(fresh?)` — not through `act`. Nothing while the office does not hold the books. `fresh` = the
   conversation has made no request yet (the wiring asks `$.session.turns()`): its system prompt carries the manager
-  rules, so its id goes into `host.briefed` (the newest 50). Blocks: `managerRules(crew, office)` when the current
-  session id is not in `host.briefed` (a conversation that had already talked when it became the manager's: the
-  engine does not send it the section); then the boss's instructions for the manager, one block, when
+  rules, so its entry goes into `host.briefed` (the newest 50; `briefedAs(id, rules)` = the id and `hash16` of the
+  rules' text, one entry for a conversation). Blocks: `managerRules(crew, office)` when `host.briefed` does not hold
+  that entry (a conversation that had already talked when it became the manager's: the engine does not send it the
+  section; or one that read other rules); then the boss's instructions for the manager, one block, when
   `instructed(id)` answers ("The harness" below); then `frames.bossContext(riding, owed, ctx)` with riding =
   `rideAlong(pending.manager)` — reports, replies and the notes about windows; nothing while something is
   `submitting` or the manager is at its limit — and owed = the open items addressed to the manager that were
   delivered to it. No block → nothing is marked. `runtime.submitting` = the ids that ride, set before anything is
   awaited and only when something rides (a prompt nothing rides on must not clear the mark of a hand-over that is
   under way). `entered()`, under the mutex: clear `submitting` when it was set here, remove the ridden mail from
-  `pending.manager`, `deliver`, add the session id to `briefed` when the rules rode, `noteSeen(manager, id, digest,
+  `pending.manager`, `deliver`, note the entry in `briefed` when the rules rode, `noteSeen(manager, id, digest,
   former = true)` when the instructions rode, save. `dropped()`: clear
   `submitting` when it was set here; the mail stays pending.
 - `mailContext(fresh?)` — the same for a prompt the office hands over: the manager rules as one block when this
@@ -1089,7 +1235,8 @@ found. A window's script sets no mark: what a member starts in its window is not
   `name` and `job` required (`usage: /crew hire --custom <name> <job>`); root = `officePaths.member(name)`;
   `addMember({ kind: 'custom', job, … })`; write `<desk>/JOB.md`; `seated(made)`. `protect = [pluginRoot,
   <home>/.claude]` and `home = sys.home` for `addMember` in both.
-- `fire(name)` — end its run (`stopped`). From the open items addressed to it (`letGo`): one `notice` to every seat
+- `fire(name)` — the member with the mark `dev` is refused (`crew-dev comes with Crew · /crew pause crew-dev`). Else
+  end its run (`stopped`). From the open items addressed to it (`letGo`): one `notice` to every seat
   with an open ask (`<name> was let go; decide without it.`; never to `office`) and, when it has open orders other
   than `onboard`, one urgent `notice` to the manager (`<name> was let go. Its open orders: <work> #<id>, ….`). Then
   delete `pending[name]`, `inflight[name]`, its entry in `compacting` and its compact mark — not `outgoing[name]`:
@@ -1097,12 +1244,14 @@ found. A window's script sets no mark: what a member starts in its window is not
   of `onboardPending`; `directory += 1`; `removeMember`; `forgetSeat`; save; `sweep` its session id. The marks of
   its core and an open sync leave the books with it (`coreMarks`, `coreSync`, `confirmMissAt`, `seeded`), so a
   member hired under the name later starts with none; the copy in `.crew/sync.json` goes at the next look.
-  Nothing on disk is removed. Answers `<name> was let go`, for a member with a copy `<name> was let go · its copy stays: git -C
-  <source> worktree remove <path>`.
+  Of the disk only its kit and its file of refusals are removed (`dropKit`). Answers `<name> was let go`, for a member
+  with a copy `<name> was let go · its copy stays: git -C <source> worktree remove <path>`.
 - `bring(name, file)` — `unlocked`; see Copies.
 - `set(name, words)` — `parseSet` → `setMember` → save → `syncScripts(name)` (a window starts with the flags of the
   runs). Answers `<name>: <model>·<effort> from its next wake`, `<name>: compact at 40%` when only `compactat` was
-  set, both joined with ` · ` when both were. A `compactAt` at or below the seat's current percentage calls
+  set, both joined with ` · ` when both were. The three words from before the catalog (`push=`, `mcp=`, `user=`) are
+  answered as `allow` and `deny` answer, with the command they are called by now behind it. A `compactAt` at or below
+  the seat's current percentage calls
   `askCompact` once (its answer is not shown). `set manager compactat=…` alone goes to `setCompactAt` and answers
   `manager: compact at 60%` / `manager: compact at default`.
   `set(name, ['base=<branch>'])` (also `base <branch>` and `--base=<branch>`; `baseWords`) does not go this way: it
@@ -1124,6 +1273,11 @@ found. A window's script sets no mark: what a member starts in its window is not
   goes with nothing marked, and where the member had a base before, its marks become `noMarks({ branch: <the
   branch its folder stands on now>, base: <the old base> })`, with `hired` kept for a member whose onboarding is
   not reported. A first base keeps the marks.
+- `allow(words)`, `deny(words)` — "What a member may do". Not by `act` alone: the names are looked up first, outside the
+  mutex. The answer is one line for each member that changed or was named.
+- `allowFacts(words)` — the same up to the change, which is not made: the lines under the question of the manager's
+  tool, or the error the command would answer.
+- `permissions(name)`, `catalog(word)` — only read. `gear()` — what the boss has, for the pane's lists.
 - `coreSync(name, words)` — `coreCommand` (cycle step 4b). An empty name, more than one word, or a word other than
   none, `later`, `done`, `off` (case and blanks aside) → `SYNC_USAGE`, without the mutex. An unknown name → `no
   member <name>`. `off`, through `act`: `offAnswer(name, record)`; where it says so the record and
@@ -1175,13 +1329,16 @@ found. A window's script sets no mark: what a member starts in its window is not
   order left (Leftovers).
 - `guardCtx(cwd)` — `{ role: 'manager', seat: 'manager', cwd, office, home: sys.home, pluginRoot, roots: for every
   service its member folder (`officePaths.member(name)`) when it works in a copy, else its root, sources: every
-  member's `source` and `tree`, sealed: the three launcher names, `manager/.mcp.json`, and `CLAUDE.md`,
+  member's `source` and `tree`, sealed: the three launcher names and the three of the rescue script, `manager/.mcp.json`, and `CLAUDE.md`,
   `CLAUDE.local.md` and `.claude` at the office, `manager` and `members`, readRepos: crew.manager.readRepos,
   mailTurn: managerBusy && turnOrigin === 'office', sessionNames: every member's <product>-<name> }`.
 - `view()` — `buildView(input(), office, script, harness)`; before `crew.json` is read, an empty view (with
-  `instructions: []` and `hooks: []`) whose `halted` says why (`starting` at first). `script` is the path of a member's window script with `{name}` where the member's name goes
+  `rights: []`, `instructions: []` and `hooks: []`) whose `halted` says why (`starting` at first). `script` is the
+  path of a member's window script with `{name}` where the member's name goes
   (`<office>/.crew/open/{name}.command`), empty until the kind of machine is known. While the office only watches
   (`halted` is `OFFICE_ELSEWHERE`), `buildView` draws as working whoever the books name (`inflight`, `compacting`).
 - `input()` — `{ now, crew, host, runtime }` as they stand (an empty crew before the file is read).
 
-Every answer is one short line: these are shown to the boss as-is.
+Every answer is one short line: these are shown to the boss as-is. A boss action that the manager's tool `command`
+ran gives the same line to the manager's model as the tool's result (PROTOCOL 10 Commands through the manager);
+nothing here tells the two apart.

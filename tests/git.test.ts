@@ -5,7 +5,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { standing } from '../src/core/copies'
 import type { Tree } from '../src/core/copies'
-import { branchOf, copyFile, copyListed, dropCopy, isTracked, lacking, locate, makeCopy, relink, sameFolder, spelled, stateOf, treesOf, uncommitted } from '../src/io/git'
+import { branchOf, copyFile, copyListed, dropCopy, isTracked, lacking, locate, makeCopy, relink, sameFolder, spelled, stateOf, treesOf, uncommitted, untrackedIn, wordsOf } from '../src/io/git'
 import { fakeGit } from './helpers/fakegit'
 import type { FakeGit, FakeRepo } from './helpers/fakegit'
 import { fakeSys } from './helpers/fakesys'
@@ -164,7 +164,7 @@ describe('makeCopy: a worktree on the member’s own branch (design E24 step 5)'
     expect([...repo.trees]).toEqual([[SHOP, 'main'], [COPY, 'crew/catalog/_home']])
     expect(git.ran).toEqual([
       ['git', '-C', SHOP, 'worktree', 'list', '--porcelain', '-z'],
-      ['git', '-C', SHOP, '-c', 'core.longpaths=true', 'worktree', 'add', '-B', 'crew/catalog/_home', COPY, 'HEAD'],
+      ['git', '-C', SHOP, '-c', 'core.longpaths=true', '-c', 'core.fsmonitor=false', 'worktree', 'add', '-B', 'crew/catalog/_home', COPY, 'HEAD'],
       ['git', '-C', `${COPY}/services/catalog`, 'rev-parse', '--is-inside-work-tree'],
     ])
     expect(limits).toEqual([undefined, 600_000, undefined])
@@ -341,7 +341,7 @@ describe('makeCopy, again: the copy of a member that had one is made anew (desig
       ['git', '-C', SHOP, 'worktree', 'list', '--porcelain', '-z'],
       ['git', '-C', SHOP, 'worktree', 'remove', '--force', '--force', COPY],
       ['git', '-C', SHOP, 'rev-parse', '--verify', '--quiet', 'refs/heads/crew/catalog/_home'],
-      ['git', '-C', SHOP, '-c', 'core.longpaths=true', 'worktree', 'add', COPY, 'crew/catalog/_home'],
+      ['git', '-C', SHOP, '-c', 'core.longpaths=true', '-c', 'core.fsmonitor=false', 'worktree', 'add', COPY, 'crew/catalog/_home'],
       ['git', '-C', `${COPY}/services/catalog`, 'rev-parse', '--is-inside-work-tree'],
     ])
     expect(sys.files.get(`${COPY}/services/catalog/main.go`)).toBe('package catalog\n')
@@ -597,8 +597,8 @@ describe('lacking: what a copy does not hold (design E24 step 7)', () => {
     expect(await lacking(sys, `${SHOP}/services/catalog`, SHOP, 'catalog')).toEqual({ untracked: ['secrets/'], changed: 0, submodules: false, branches: [] })
     // The status is asked without the optional locks: a plain one writes his index back while he may be using it.
     expect(git.ran.slice(-3)).toEqual([
-      ['git', '-C', `${SHOP}/services/catalog`, 'ls-files', '-z', '--others', '--directory'],
-      ['git', '-C', `${SHOP}/services/catalog`, '--no-optional-locks', 'status', '--porcelain', '-z'],
+      ['git', '-C', `${SHOP}/services/catalog`, '-c', 'core.fsmonitor=false', 'ls-files', '-z', '--others', '--directory'],
+      ['git', '-C', `${SHOP}/services/catalog`, '-c', 'core.fsmonitor=false', '--no-optional-locks', 'status', '--porcelain', '-z'],
       ['git', '-C', SHOP, 'for-each-ref', 'refs/heads/crew/catalog/'],
     ])
   })
@@ -733,7 +733,7 @@ describe('isTracked and copyFile (design E27)', () => {
     expect(await isTracked(sys, SHOP, '.env')).toBe(false)
     expect(await isTracked(sys, `${SHOP}/services/catalog`, 'main.go')).toBe(true)
     expect(await isTracked(sys, `${SHOP}/services/catalog`, 'secrets/dev.env')).toBe(false)
-    expect(git.ran.at(-1)).toEqual(['git', '-C', `${SHOP}/services/catalog`, '--literal-pathspecs', 'ls-files', '-z', '--', 'secrets/dev.env'])
+    expect(git.ran.at(-1)).toEqual(['git', '-C', `${SHOP}/services/catalog`, '-c', 'core.fsmonitor=false', '--literal-pathspecs', 'ls-files', '-z', '--', 'secrets/dev.env'])
     git.missing = true
     expect(await isTracked(sys, SHOP, 'go.mod')).toBeUndefined()
   })
@@ -776,6 +776,43 @@ describe('isTracked and copyFile (design E27)', () => {
   })
 })
 
+describe('a program the repository names for watching its folders (`core.fsmonitor`)', () => {
+  const WATCH = `${SHOP}/watch.sh`
+
+  test('no command of the office starts it: a copy shares its settings with the boss’s folder, so a member could have named it', async () => {
+    const { sys, git, repo } = lab()
+
+    repo.config.set('core.fsmonitor', WATCH)
+
+    expect(await locate(sys, `${SHOP}/services/catalog`)).toMatchObject({ top: SHOP })
+    await uncommitted(sys, SHOP, 'services/catalog')
+    expect(await makeCopy(sys, { top: SHOP, name: 'catalog', path: COPY, root: `${COPY}/services/catalog` })).toBeUndefined()
+    expect(await lacking(sys, `${SHOP}/services/catalog`, SHOP, 'catalog')).toMatchObject({ untracked: ['secrets/'] })
+    expect(await untrackedIn(sys, SHOP)).toContain('.env')
+    expect(await isTracked(sys, SHOP, 'go.mod')).toBe(true)
+    expect(await wordsOf(sys, COPY)).toMatchObject({ branch: 'crew/catalog/_home' })
+    expect(await stateOf(sys, COPY)).toMatchObject({ branch: 'crew/catalog/_home' })
+    expect(await branchOf(sys, COPY)).toBe('crew/catalog/_home')
+    expect(await copyListed(sys, await known(sys, SHOP), COPY)).toBe(true)
+    await relink(sys, SHOP, COPY)
+    await dropCopy(sys, SHOP, 'catalog', COPY)
+
+    expect(git.ran.length).toBeGreaterThan(12)
+    expect(repo.started).toEqual([])
+  })
+
+  test('the same commands without the office’s word for it do start it, as a real git did', () => {
+    const { git, repo } = lab()
+
+    repo.config.set('core.fsmonitor', WATCH)
+
+    for (const words of [['status', '--porcelain', '-z'], ['ls-files', '-z', '--others', '--directory'], ['ls-files', '-z', '--', 'go.mod'], ['worktree', 'add', '-B', 'crew/catalog/_home', COPY, 'HEAD']]) expect(git.exec(['git', '-C', SHOP, ...words])?.code).toBe(0)
+    for (const words of [['log', '-1', '--format=%h'], ['symbolic-ref', '-q', '--short', 'HEAD'], ['worktree', 'list', '--porcelain', '-z']]) expect(git.exec(['git', '-C', SHOP, ...words])?.code).toBe(0)
+
+    expect(repo.started).toEqual(Array.from({ length: 4 }, () => `${WATCH} ${SHOP}`))
+  })
+})
+
 describe('stateOf: git’s words about the folder a member works in (G6)', () => {
   test('two commands, the status without the optional locks, 5 s each at most: the branch, the short commit, the count and the first three names', async () => {
     const { sys, git, limits } = lab()
@@ -787,7 +824,7 @@ describe('stateOf: git’s words about the folder a member works in (G6)', () =>
     expect(await stateOf(sys, `${SHOP}/services/catalog`)).toEqual({ branch: 'main', commit: 'fef4adb', files: 5, names: ['docs/GUIDE.md', 'services/catalog/main.go', '.env'] })
     // A plain `git status` writes the index back; the folder may be the boss's own working tree.
     expect(git.ran).toEqual([
-      ['git', '-C', `${SHOP}/services/catalog`, '--no-optional-locks', 'status', '--porcelain', '-z', '--branch'],
+      ['git', '-C', `${SHOP}/services/catalog`, '-c', 'core.fsmonitor=false', '--no-optional-locks', 'status', '--porcelain', '-z', '--branch'],
       ['git', '-C', `${SHOP}/services/catalog`, 'log', '-1', '--format=%h'],
     ])
     expect(limits).toEqual([5000, 5000])

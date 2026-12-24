@@ -2,7 +2,8 @@
 // checked against the engine with .scratch/io-probe): reads are `clean` text and undefined when missing, a listing of
 // a missing folder is empty, `exec` never rejects, a child that cannot start exits with -1 and its reason on stderr, a
 // stopped child exits with null, the store hands back JSON copies, `real` follows links and answers undefined for what
-// is not there. Time is the test's: `sleep` resolves at once and moves the clock.
+// is not there. Time is the test's: `sleep` resolves at once and moves the clock. The registry's rows are the map
+// `store`, not files: how the real one keeps them is src/io/registry.ts, tested in tests/registry.test.ts.
 
 import { isUnder, join, key, norm } from '../../src/core/paths'
 import { clean } from '../../src/core/text'
@@ -24,7 +25,8 @@ export type FakeSys = Sys & {
   /**
    * Symbolic links: a path → where it leads. `real` and the file calls follow one wherever it sits in a path
    * (`/repo/vendor` → `/code/shared` makes `/repo/vendor/a.ts` the file `/code/shared/a.ts`). A link whose target is
-   * not there leads nowhere: `real` answers it as it was spelled, with kind `other`. Listings do not show links.
+   * not there leads nowhere: `real` answers it as it was spelled, with kind `other`. A listing shows a link as what it is,
+   * an entry of kind `other`, wherever it leads.
    */
   links: Map<string, string>
   store: Map<string, unknown>
@@ -60,6 +62,8 @@ export type FakeSys = Sys & {
    */
   failRead: (path: string, text: string, count: number) => void
   logs: string[]
+  /** When each file was last changed, by `key` of its path; one that is not named has time 0. A test moves it as another program would. */
+  written: Map<string, number>
   /** What `sshEnv` answers: the two variables of the environment that name git's ssh program. Default: neither is set. */
   ssh: { command?: string; program?: string }
 }
@@ -124,8 +128,8 @@ function segments(path: string): string[] {
 /** How many links one path may lead through; a loop of links leads nowhere. */
 const MAX_HOPS = 16
 
-/** A `Sys` on memory. `files` are stored as given; `now` defaults to 2026-11-10 12:00 UTC; `home` to none. */
-export function fakeSys(init?: { files?: Record<string, string>; now?: number; home?: string }): FakeSys {
+/** A `Sys` on memory. `files` are stored as given; `now` defaults to 2026-11-10 12:00 UTC; `home` to none; `claude` (CLAUDE_CONFIG_DIR) too. */
+export function fakeSys(init?: { files?: Record<string, string>; now?: number; home?: string; claude?: string }): FakeSys {
   const files = new Map<string, string>(Object.entries(init?.files ?? {}))
   const links = new Map<string, string>()
   const store = new Map<string, unknown>()
@@ -241,6 +245,7 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
     spawned,
     execs,
     logs,
+    written,
     ssh,
     onSpawn: handler => {
       spawnHandler = handler
@@ -310,7 +315,47 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
         else if (!entries.has(same(child))) entries.set(same(child), { name: child, kind: 'dir', size: 0, mtimeMs: 0 })
       }
 
+      for (const name of links.keys()) {
+        const parts = segments(name)
+        const child = parts[depth]
+
+        if (child === undefined || !isUnder(path, name)) continue
+
+        // The folders above a link are there, as those above a file are.
+        if (parts.length === depth + 1) entries.set(same(child), { name: child, kind: 'other', size: 0, mtimeMs: 0 })
+        else if (!entries.has(same(child))) entries.set(same(child), { name: child, kind: 'dir', size: 0, mtimeMs: 0 })
+      }
+
       return [...entries.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    },
+
+    remove: async asked => {
+      // The link itself goes, never what it leads to.
+      for (const from of links.keys()) if (key(from) === key(asked)) return links.delete(from)
+
+      const name = storedName(asked)
+
+      // (A folder is there only while a file lies below it: never empty.)
+      return name !== undefined && files.delete(name)
+    },
+
+    rename: async (from, to) => {
+      const name = storedName(from)
+      const path = landed(to)
+
+      if (name === undefined || path === undefined) throw new Error(`ENOENT: no such file or directory, rename '${from}' -> '${to}'`)
+
+      const text = files.get(name) ?? ''
+      const at = written.get(key(name))
+      const over = storedName(path)
+
+      if (over === undefined) for (const one of files.keys()) if (isUnder(path, one)) throw new Error(`EISDIR: illegal operation on a directory, rename '${from}' -> '${to}'`)
+
+      files.delete(name)
+      files.set(over ?? path, text)
+
+      // The file keeps its time, as on a disk.
+      if (at !== undefined) written.set(key(path), at)
     },
 
     exec: async (argv, opts) => {
@@ -355,7 +400,17 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
       else store.set(name, kept)
     },
 
-    storeKeys: async () => [...store.keys()],
+    storeEnsure: async (name, value) => {
+      const kept = copy(value)
+
+      if (JSON.stringify(store.get(name)) === JSON.stringify(kept)) return false
+
+      store.set(name, kept)
+
+      return true
+    },
+
+    storeKeys: async (prefix = '') => [...store.keys()].filter(name => name.startsWith(prefix)),
 
     classify: async (text, labels) => {
       try {
@@ -376,6 +431,8 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
     },
 
     home: init?.home,
+
+    claude: init?.claude !== undefined ? { folder: init.claude, file: join(init.claude, '.claude.json') } : init?.home !== undefined ? { folder: join(init.home, '.claude'), file: join(init.home, '.claude.json') } : undefined,
 
     sshEnv: async () => ({ ...(ssh.command === undefined || ssh.command === '' ? {} : { command: ssh.command }), ...(ssh.program === undefined || ssh.program === '' ? {} : { program: ssh.program }) }),
   }

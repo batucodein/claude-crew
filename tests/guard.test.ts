@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { cmp, commandPaths, guardCommand, guardPath, guardTool, toolPaths } from '../src/core/guard'
+import { cmp, commandPaths, guardCommand as commandDeny, guardPath, guardTool as toolDeny, toolPaths } from '../src/core/guard'
+import { startRights } from '../src/core/permissions'
 import type { GuardCtx } from '../src/core/guard'
+import { EVERYTHING, lackIn, mayNot, NOT_GIVEN, withRights } from './helpers/rights'
+
+/** The two answers of the guard, with the refusal for any permission of the catalog in one word (`PUSH_DENY`). */
+const guardCommand = (...call: Parameters<typeof commandDeny>): string | undefined => lackIn(commandDeny(...call))
+const guardTool = (...call: Parameters<typeof toolDeny>): string | undefined => lackIn(toolDeny(...call))
 
 const OFFICE = '/Users/b/crew/shop'
 const DESK = '/Users/b/crew/shop/desks/backlog'
@@ -53,7 +59,10 @@ const OFFICE_DENY = "That is the team's office or the crew tool itself; use the 
 const SETTINGS_DENY = "Ask the boss to change this repo's Claude settings."
 const GLOB_DENY = 'The crew guard cannot read ( ) inside a path. Spell the path out, or quote the text.'
 const MAIL_DENY = 'This turn was started by team mail. In it only the crew tools work, and Read, Glob, Grep, Edit and Write inside the office (writes: work/ and ARCHITECTURE.md). Anything else only the boss can ask for: say so in your last line.'
-const PUSH_DENY = 'Local commits only; the boss pushes and opens pull requests.'
+/** Whatever of the remote side it was that the member may not do: which permission each line needs is held in tests/guard-rights.test.ts. */
+const PUSH_DENY = NOT_GIVEN
+/** What the refusal of a script's text says too (python, node …): the model may only be writing that text to a file. */
+const TEXT_HINT = ' If that only stands in text you write to a file: use Edit or Write.'
 const KILL_DENY = "That ends every process of that name: a colleague's and the boss's too. End your own by its pid (keep $! when you start it) or by the port it listens on."
 
 function belongs(path: string, owner: string): string {
@@ -105,6 +114,12 @@ function notRefused(ctx: GuardCtx, reason: string, commands: string[]): string[]
 function letThrough(ctx: GuardCtx, commands: string[]): string[] {
   return commands.filter(command => guardCommand(ctx, command) === undefined)
 }
+
+/** A member that was given everything there is. */
+const OPEN = EVERYTHING
+/** ORDERS and WIN, given everything: so the places are what a call of any tool is judged by. */
+const HELD = member('orders', { rights: OPEN })
+const WIN_HELD = winMember('orders', { rights: OPEN })
 
 describe('cmp (PROTOCOL 9 Path comparison)', () => {
   test('`~`, `$HOME`, `${HOME}`, `%USERPROFILE%`, `$env:USERPROFILE` expand to home', () => {
@@ -551,6 +566,40 @@ describe('guardPath: what else is closed to a member (PROTOCOL 9)', () => {
     expect(at(ORDERS, '/Users/b/tools')).toBeUndefined()
     expect(at(member('orders', { pluginRoot: '' }), PLUGIN_ROOT + '/x')).toBeUndefined()
     expect(at(winMember('orders'), 'C:\\Users\\b\\tools\\crew\\hooks\\register.tsx')).toBe(OFFICE_DENY)
+  })
+
+  test('PROTOCOL 9: <home>/.crew, where the registry says which session holds which seat', () => {
+    for (const path of ['/Users/b/.crew', '~/.crew/registry/crews-e7a01a51d799e28e.json', '$HOME/.crew/registry', '/Users/B/.Crew/x', '~/.cr*/registry']) {
+      expect(at(HOMED, path)).toBe(OFFICE_DENY)
+      expect(write(HOMED, path)).toBe(OFFICE_DENY)
+    }
+
+    for (const path of ['~/.crewrc', '~/crew-notes/x', '/tmp/.crew/x']) expect(at(HOMED, path)).toBeUndefined()
+
+    expect(at(winMember('orders', { home: 'C:\\Users\\b' }), '%USERPROFILE%\\.crew\\registry')).toBe(OFFICE_DENY)
+  })
+
+  test('PROTOCOL 9: the manager may read <home>/.crew and change nothing there', () => {
+    const his = manager({ home: '/Users/b' })
+    const windows = manager({ home: 'C:\\Users\\b', office: 'C:\\crew\\shop', cwd: 'C:\\crew\\shop\\manager', roots: [] })
+
+    for (const path of ['/Users/b/.crew', '~/.crew/registry/crews-e7a01a51d799e28e.json', '$HOME/.crew/registry', '/Users/B/.Crew/x', '~/.cr*/registry']) {
+      expect(at(his, path)).toBeUndefined()
+      expect(write(his, path)).toBe(OFFICE_DENY)
+    }
+
+    expect(guardTool(his, 'Write', { file_path: '/Users/b/.crew/registry/x.json', content: '{}' })).toBe(OFFICE_DENY)
+    expect(guardTool(windows, 'Edit', { file_path: 'C:\\Users\\b\\.crew\\registry\\x.json', old_string: 'a', new_string: 'b' })).toBe(OFFICE_DENY)
+    // A search of the boss's home folder is not stopped by it.
+    expect(guardTool(manager({ home: '/Users/b', roots: [] }), 'Grep', { pattern: 'x', path: '/Users/b' })).toBeUndefined()
+
+    for (const command of ['rm -rf ~/.crew', 'rm -r $HOME/.crew/registry', 'echo {} > ~/.crew/registry/x.json', "sed -i '' s/a/b/ ~/.crew/registry/x.json", 'cp /tmp/x ~/.crew/registry/', 'cd ~/.crew && rm -rf registry', 'git --git-dir=/Users/b/.crew/code.git update-ref refs/heads/live HEAD', 'git -C ~/.crew/code.git update-ref -d refs/heads/live']) {
+      expect(`${command}: ${guardCommand(his, command) ?? 'passes'}`).toBe(`${command}: ${OFFICE_DENY}`)
+    }
+
+    for (const command of ['ls ~/.crew/registry', 'cat ~/.crew/registry/x.json', 'grep -r shop ~/.crew/registry']) expect(guardCommand(his, command)).toBeUndefined()
+
+    for (const command of ['del C:\\Users\\b\\.crew\\registry\\x.json', 'Remove-Item -Recurse $env:USERPROFILE\\.crew']) expect(`${command}: ${guardCommand(windows, command) ?? 'passes'}`).toBe(`${command}: ${OFFICE_DENY}`)
   })
 
   test('PROTOCOL 9: <home>/.claude and <home>/.claude.json', () => {
@@ -1115,8 +1164,6 @@ describe('guardCommand for a member', () => {
         'bash -c "cat ../payments/x"',
         "bash -c 'cat \"/code/payments/x\"'",
         'bash -c "bash -c \'cat ../payments/x\'"',
-        'python3 -c "print(open(\'../payments/x\').read())"',
-        'node -e "require(\'fs\').readFileSync(\'/code/payments/x\')"',
         'echo "$(cat ../payments/x)"',
         'echo `cat ../payments/x`',
         'cat $(ls ../payments/x)',
@@ -1127,6 +1174,7 @@ describe('guardCommand for a member', () => {
         'xargs -I{} sh -c "cp {} ../payments/x"',
       ]),
     ).toEqual([])
+    expect(notRefused(ORDERS, deny + TEXT_HINT, ['python3 -c "print(open(\'../payments/x\').read())"', 'node -e "require(\'fs\').readFileSync(\'/code/payments/x\')"', 'sudo python3 -c "open(\'../payments/x\')"'])).toEqual([])
     expect(notRefused(ORDERS, stay('/code', 'payments'), ["sh -c 'cd .. && cat payments/x'", 'bash -lc "cd /code && cat payments/x"', 'bash -c "ls .."', 'echo "$(ls ..)"', 'X=`ls /code`'])).toEqual([])
   })
 
@@ -1279,14 +1327,13 @@ describe('guardCommand for a member', () => {
       notRefused(ORDERS, deny, [
         'bash <<EOF\ncat ../payments/x\nEOF',
         'sh <<-EOF\n\tcat ../payments/x\n\tEOF',
-        "python3 - <<'PY'\nprint(open('../payments/x').read())\nPY",
-        "node <<'JS'\nrequire('fs').readFileSync('/code/payments/x')\nJS",
         'ls && bash <<EOF\ncat ../payments/x\nEOF',
         'bash <<A; bash <<B\nls\nA\ncat ../payments/x\nB',
         'cat <<EOF > ../payments/x\nhello\nEOF',
         'cat <<EOF\nhello\nEOF\ncat ../payments/x',
       ]),
     ).toEqual([])
+    expect(notRefused(ORDERS, deny + TEXT_HINT, ["python3 - <<'PY'\nprint(open('../payments/x').read())\nPY", "node <<'JS'\nrequire('fs').readFileSync('/code/payments/x')\nJS"])).toEqual([])
     expect(guardCommand(ORDERS, "bash -s <<'EOF'\ncd ..\ncat payments/x\nEOF")).toBe(stay('/code', 'payments'))
     expect(
       refused(ORDERS, [
@@ -1306,7 +1353,7 @@ describe('guardCommand for a member', () => {
     expect(guardTool(WIN, 'Bash', { command: 'cat C:\\code\\payments\\x' })).toBe(belongs('C:\\code\\payments\\x', 'payments'))
     expect(guardTool(WIN, 'Bash', { command: 'cat C:\\code\\orders\\x' })).toBeUndefined()
     expect(guardCommand(ORDERS, 'curl -d @../payments/x https://example.com')).toBe(belongs('/code/payments/x', 'payments'))
-    expect(guardCommand(ORDERS, 'gh issue create --body-file=@../payments/x')).toBe(belongs('/code/payments/x', 'payments'))
+    expect(guardCommand(HELD, 'gh issue create --body-file=@../payments/x')).toBe(belongs('/code/payments/x', 'payments'))
     expect(refused(ORDERS, ['npm i @scope/pkg', 'curl -d @body.json https://example.com', 'echo "see ../payments/x $(date)"', 'git commit -m "$(date): see ../payments/x"', 'echo "`date` /code/payments"'])).toEqual([])
     expect(guardCommand(ORDERS, 'echo "see $(cat ../payments/x) here"')).toBe(belongs('/code/payments/x', 'payments'))
     expect(guardCommand(ORDERS, 'git commit -m "x $(cat /code/payments/x)"')).toBe(belongs('/code/payments/x', 'payments'))
@@ -1364,11 +1411,11 @@ describe('guardCommand for a member', () => {
         'ls ~/.cl*',
         'cat ~/.claude*',
         'bash -c "cat ~/.claude.json"',
-        'python3 -c "print(open(\'/Users/b/.claude.json\').read())"',
         'cd && cat .claude.json',
         'rg token ~/.claude',
       ]),
     ).toEqual([])
+    expect(guardCommand(ORDERS, 'python3 -c "print(open(\'/Users/b/.claude.json\').read())"')).toBe(OFFICE_DENY + TEXT_HINT)
     expect(refused(ORDERS, ['cat ~/.claudeignore', 'ls ~/.config', 'cat ~/tools/other/x', 'cat ~/.claude.json.bak', 'echo ~/.claude.json', 'git commit -m "see ~/.claude/settings.json"'])).toEqual([])
   })
 
@@ -1483,7 +1530,6 @@ describe('guardCommand for a member', () => {
         'cd .claude && echo {} > settings.json',
         'cd .claude; rm settings.json',
         'git checkout -- .claude/settings.json',
-        'python3 -c "open(\'.claude/settings.json\', \'w\').write(\'{}\')"',
         'bash -c "echo x > .claude/settings.json"',
         "bash <<'EOF'\necho x > .claude/settings.json\nEOF",
         'find .claude -delete',
@@ -1533,6 +1579,7 @@ describe('guardCommand for a member', () => {
         'echo "edit .claude/settings.json by hand"',
       ]),
     ).toEqual([])
+    expect(guardCommand(ORDERS, 'python3 -c "open(\'.claude/settings.json\', \'w\').write(\'{}\')"')).toBe(SETTINGS_DENY + TEXT_HINT)
     expect(guardCommand(BACKLOG, 'echo {} > .claude/settings.json')).toBe(SETTINGS_DENY)
     expect(guardCommand(ORDERS, 'echo {} > ../payments/.claude/settings.json')).toBe(belongs('/code/payments/.claude/settings.json', 'payments'))
     expect(guardCommand(manager({ cwd: OFFICE }), 'echo {} > .claude/settings.json')).toBeUndefined()
@@ -1586,15 +1633,15 @@ describe('guardCommand for a member', () => {
         'git \\\n  push',
         'git commit -m x && \\\n  git push',
         "bash <<'EOF'\ngit add -A\ngit push\nEOF",
-        'python3 -c "import subprocess; subprocess.run(\'git push\', shell=True)"',
       ]),
     ).toEqual([])
+    expect(guardCommand(ORDERS, 'python3 -c "import subprocess; subprocess.run(\'git push\', shell=True)"')).toBe(PUSH_DENY + TEXT_HINT)
     expect(guardTool(ORDERS, 'Bash', { command: 'g\\it push' })).toBe(PUSH_DENY)
     expect(guardTool(ORDERS, 'Bash', { command: 'git\\ push' })).toBeUndefined()
   })
 
-  test('a member the boss lets push (settings.push) is not held to it; every other rule still holds', () => {
-    const pusher = member('orders', { push: true })
+  test('a member that was given everything is not held to it; every other rule still holds', () => {
+    const pusher = member('orders', { rights: OPEN })
 
     expect(refused(pusher, ['git push', 'git push origin crew/W-3', 'git commit -m x && git push', 'gh pr create --fill', 'gh pr merge 12 --squash', 'bash -c "git push"'])).toEqual([])
     expect(guardTool(pusher, 'Bash', { command: 'git push -u origin crew/W-3' })).toBeUndefined()
@@ -1603,7 +1650,7 @@ describe('guardCommand for a member', () => {
     expect(guardCommand(pusher, 'cd ../payments && git push')).toBe(belongs('/code/payments', 'payments'))
     expect(guardCommand(pusher, `git push && cat ${OFFICE}/crew.json`)).toBe(OFFICE_DENY)
     // Off, or not said: local commits only.
-    expect(guardCommand(member('orders', { push: false }), 'git push')).toBe(PUSH_DENY)
+    expect(guardCommand(member('orders', { rights: startRights('service') }), 'git push')).toBe(PUSH_DENY)
     expect(guardCommand(ORDERS, 'git push')).toBe(PUSH_DENY)
   })
 
@@ -1672,15 +1719,9 @@ describe('guardCommand for a member', () => {
         'Remove-Item Env:GIT_CONFIG_COUNT',
         '$env:GH_TOKEN = ""',
         'set GIT_CONFIG_COUNT=',
-        'git config --global url.https://github.com/.insteadOf crew-no-push://blocked/',
-        'git config url."https://github.com/".pushInsteadOf "crew-no-push://blocked/"',
         'git -c url.https://x/.insteadOf=crew-no-push://blocked/ fetch',
-        'git config remote.origin.pushurl https://github.com/b/orders',
-        'git remote set-url --push origin HTTPS://github.com/b/orders',
-        'git remote set-url origin file:///tmp/mirror',
         'git send-pack origin main',
         'git subtree push --prefix=api origin api',
-        'git config credential.helper store',
         'git -c core.sshCommand="ssh -i k" fetch',
         'gh api repos/b/orders/pulls -f title=x',
         'gh release create v1',
@@ -1690,9 +1731,21 @@ describe('guardCommand for a member', () => {
         'gh auth setup-git',
       ]),
     ).toEqual([])
+    // Those that stand in git's settings are answered with the rule about settings: no permission opens them.
+    expect(
+      notRefused(ORDERS, "These git settings are the boss's: remotes, and what a fetch runs by.", [
+        'git config --global url.https://github.com/.insteadOf crew-no-push://blocked/',
+        'git config url."https://github.com/".pushInsteadOf "crew-no-push://blocked/"',
+        'git config remote.origin.pushurl https://github.com/b/orders',
+        'git remote set-url --push origin HTTPS://github.com/b/orders',
+        'git remote set-url origin file:///tmp/mirror',
+        'git config credential.helper store',
+        'git config core.hooksPath .husky',
+      ]),
+    ).toEqual([])
     // A member the boss lets push has no block to keep.
-    expect(guardCommand(member('orders', { push: true }), 'unset GIT_CONFIG_COUNT')).toBeUndefined()
-    expect(guardCommand(member('orders', { push: true }), 'gh release create v1')).toBeUndefined()
+    expect(guardCommand(member('orders', { rights: OPEN }), 'unset GIT_CONFIG_COUNT')).toBeUndefined()
+    expect(guardCommand(member('orders', { rights: OPEN }), 'gh release create v1')).toBeUndefined()
   })
 
   test('what only mentions pushing passes', () => {
@@ -1706,7 +1759,7 @@ describe('guardCommand for a member', () => {
         'git commit -m "push later"',
         'git commit -m "git push is for the boss"',
         'git commit -am "gh pr create later"',
-        'git config alias.p push',
+        'git config alias.p',
         'git show HEAD:push',
         'git pull',
         'git fetch origin',
@@ -1714,15 +1767,12 @@ describe('guardCommand for a member', () => {
         'echo git push',
         'echo "git push"',
         'grep -rn "git push" docs',
-        'gh pr view 12',
-        'gh pr list',
-        'gh pr checkout 12',
-        'gh issue create --title "pr create fails"',
-        'gh repo view',
         './push.sh',
         'npm run push-schema',
       ]),
     ).toEqual([])
+    // Reading the remote side is a permission of its own since the catalog.
+    expect(refused(member('orders', { rights: withRights('issues') }), ['gh pr view 12', 'gh pr list', 'gh pr checkout 12', 'gh issue create --title "pr create fails"', 'gh repo view'])).toEqual([])
   })
 })
 
@@ -2007,12 +2057,12 @@ describe('guardTool', () => {
   test('PROTOCOL 9: the guard runs on every tool call: an argument named `command` gets the command rules', () => {
     expect(guardTool(ORDERS, 'Monitor', { command: 'tail -f ../payments/app.log' })).toBe(belongs('/code/payments/app.log', 'payments'))
     expect(guardTool(ORDERS, 'Monitor', { command: 'git push origin main' })).toBe(PUSH_DENY)
-    expect(guardTool(ORDERS, 'mcp__shell__run', { command: 'cat ~/crew/shop/crew.json' })).toBe(OFFICE_DENY)
-    expect(guardTool(ORDERS, 'mcp__shell__run', { command: 'rg TODO ..' })).toBe(stay('/code', 'payments'))
-    expect(guardTool(ORDERS, 'mcp__shell__run', { command: 'echo {} > .claude/settings.json' })).toBe(SETTINGS_DENY)
+    expect(guardTool(HELD, 'mcp__shell__run', { command: 'cat ~/crew/shop/crew.json' })).toBe(OFFICE_DENY)
+    expect(guardTool(HELD, 'mcp__shell__run', { command: 'rg TODO ..' })).toBe(stay('/code', 'payments'))
+    expect(guardTool(HELD, 'mcp__shell__run', { command: 'echo {} > .claude/settings.json' })).toBe(SETTINGS_DENY)
     // The shell is not known: the line is cut both ways.
-    expect(guardTool(WIN, 'mcp__shell__run', { command: 'Get-Content ..\\payments\\x' })).toBe(belongs('C:\\code\\payments\\x', 'payments'))
-    expect(guardTool(ORDERS, 'mcp__shell__run', { command: 'cat ../pay\\ments/x' })).toBe(belongs('/code/payments/x', 'payments'))
+    expect(guardTool(WIN_HELD, 'mcp__shell__run', { command: 'Get-Content ..\\payments\\x' })).toBe(belongs('C:\\code\\payments\\x', 'payments'))
+    expect(guardTool(HELD, 'mcp__shell__run', { command: 'cat ../pay\\ments/x' })).toBe(belongs('/code/payments/x', 'payments'))
     expect(guardTool(ORDERS, 'Monitor', { command: 'tail -f build.log' })).toBeUndefined()
     expect(guardTool(ORDERS, 'Monitor', { command: 42 })).toBeUndefined()
     expect(guardTool(manager(), 'Monitor', { command: 'tail -f /code/payments/app.log' })).toBe(owns('payments', '/code/payments/app.log'))
@@ -2021,36 +2071,36 @@ describe('guardTool', () => {
   test('PROTOCOL 9: the guard runs on every tool call: every path-shaped string argument gets the path rule', () => {
     const deny = belongs('/code/payments/x', 'payments')
 
-    expect(guardTool(ORDERS, 'mcp__fs__read_file', { path: '/code/payments/x' })).toBe(deny)
-    expect(guardTool(ORDERS, 'mcp__fs__read_file', { path: '../payments/x' })).toBe(deny)
-    expect(guardTool(ORDERS, 'mcp__fs__read_many', { paths: ['src/a.go', '/code/payments/x'] })).toBe(deny)
-    expect(guardTool(ORDERS, 'mcp__fs__search', { options: { roots: [{ dir: '~/crew/shop' }] } })).toBe(OFFICE_DENY)
+    expect(guardTool(HELD, 'mcp__fs__read_file', { path: '/code/payments/x' })).toBe(deny)
+    expect(guardTool(HELD, 'mcp__fs__read_file', { path: '../payments/x' })).toBe(deny)
+    expect(guardTool(HELD, 'mcp__fs__read_many', { paths: ['src/a.go', '/code/payments/x'] })).toBe(deny)
+    expect(guardTool(HELD, 'mcp__fs__search', { options: { roots: [{ dir: '~/crew/shop' }] } })).toBe(OFFICE_DENY)
     expect(guardTool(ORDERS, 'LSP', { operation: 'hover', filePath: 'src/../../payments/x' })).toBe(deny)
-    expect(guardTool(ORDERS, 'WebFetch', { url: 'file:///code/payments/x' })).toBe(deny)
-    expect(guardTool(ORDERS, 'WebFetch', { url: 'file:///code/pay%6Dents/x' })).toBe(deny)
+    expect(guardTool(HELD, 'WebFetch', { url: 'file:///code/payments/x' })).toBe(deny)
+    expect(guardTool(HELD, 'WebFetch', { url: 'file:///code/pay%6Dents/x' })).toBe(deny)
     expect(guardTool(ORDERS, 'Bash', { command: 'ls', file_path: '/code/payments/x' })).toBe(deny)
     expect(guardTool(ORDERS, 'constructor', { file_path: '/code/payments/x' })).toBe(deny)
-    expect(guardTool(ORDERS, 'Task', { prompt: '/code/payments/x' })).toBe(deny)
-    expect(guardTool(ORDERS, 'mcp__x__call', { arguments: '{"file":"../payments/x"}' })).toBe(deny)
-    expect(guardTool(ORDERS, 'mcp__fs__read_file', { path: PLUGIN_ROOT + '/package.json' })).toBe(OFFICE_DENY)
-    expect(guardTool(ORDERS, 'mcp__fs__read_file', { path: '~/.claude.json' })).toBe(OFFICE_DENY)
+    expect(guardTool(HELD, 'Task', { prompt: '/code/payments/x' })).toBe(deny)
+    expect(guardTool(HELD, 'mcp__x__call', { arguments: '{"file":"../payments/x"}' })).toBe(deny)
+    expect(guardTool(HELD, 'mcp__fs__read_file', { path: PLUGIN_ROOT + '/package.json' })).toBe(OFFICE_DENY)
+    expect(guardTool(HELD, 'mcp__fs__read_file', { path: '~/.claude.json' })).toBe(OFFICE_DENY)
     // What an unknown tool does with a folder is not known: it may walk down, it may write.
-    expect(guardTool(ORDERS, 'mcp__fs__list', { dir: '..' })).toBe(stay('/code', 'payments'))
-    expect(guardTool(ORDERS, 'mcp__fs__list', { dir: '/' })).toBe(stay('/', 'payments'))
-    expect(guardTool(ORDERS, 'mcp__fs__list', { dir: '~' })).toBe(stay('/Users/b', 'the crew tool'))
-    expect(guardTool(ORDERS, 'mcp__fs__touch', { target: '.claude/settings.json' })).toBe(SETTINGS_DENY)
-    expect(guardTool(ORDERS, 'mcp__fs__touch', { target: './.claude/hooks/x.sh' })).toBe(SETTINGS_DENY)
+    expect(guardTool(HELD, 'mcp__fs__list', { dir: '..' })).toBe(stay('/code', 'payments'))
+    expect(guardTool(HELD, 'mcp__fs__list', { dir: '/' })).toBe(stay('/', 'payments'))
+    expect(guardTool(HELD, 'mcp__fs__list', { dir: '~' })).toBe(stay('/Users/b', 'the crew tool'))
+    expect(guardTool(HELD, 'mcp__fs__touch', { target: '.claude/settings.json' })).toBe(SETTINGS_DENY)
+    expect(guardTool(HELD, 'mcp__fs__touch', { target: './.claude/hooks/x.sh' })).toBe(SETTINGS_DENY)
 
-    expect(guardTool(ORDERS, 'mcp__fs__read_file', { path: 'src/a.go' })).toBeUndefined()
-    expect(guardTool(ORDERS, 'mcp__fs__read_file', { path: '/code/orders/go.mod' })).toBeUndefined()
-    expect(guardTool(ORDERS, 'mcp__fs__list', { dir: '.' })).toBeUndefined()
-    expect(guardTool(ORDERS, 'mcp__fs__list', { dir: '/tmp' })).toBeUndefined()
-    expect(guardTool(ORDERS, 'WebFetch', { url: 'https://example.com/code/payments/x' })).toBeUndefined()
-    expect(guardTool(ORDERS, 'WebSearch', { query: 'payments api ../ relative imports' })).toBeUndefined()
-    expect(guardTool(ORDERS, 'Task', { prompt: 'Look at how ../payments is called from here' })).toBeUndefined()
+    expect(guardTool(HELD, 'mcp__fs__read_file', { path: 'src/a.go' })).toBeUndefined()
+    expect(guardTool(HELD, 'mcp__fs__read_file', { path: '/code/orders/go.mod' })).toBeUndefined()
+    expect(guardTool(HELD, 'mcp__fs__list', { dir: '.' })).toBeUndefined()
+    expect(guardTool(HELD, 'mcp__fs__list', { dir: '/tmp' })).toBeUndefined()
+    expect(guardTool(HELD, 'WebFetch', { url: 'https://example.com/code/payments/x' })).toBeUndefined()
+    expect(guardTool(HELD, 'WebSearch', { query: 'payments api ../ relative imports' })).toBeUndefined()
+    expect(guardTool(HELD, 'Task', { prompt: 'Look at how ../payments is called from here' })).toBeUndefined()
     expect(guardTool(ORDERS, 'TodoWrite', { todos: [{ content: 'ask payments', status: 'pending' }] })).toBeUndefined()
-    expect(guardTool(ORDERS, 'mcp__x__y', { n: 3, flag: true, nothing: null, list: [1, 2] })).toBeUndefined()
-    expect(guardTool(ORDERS, 'mcp__x__y', {})).toBeUndefined()
+    expect(guardTool(HELD, 'mcp__x__y', { n: 3, flag: true, nothing: null, list: [1, 2] })).toBeUndefined()
+    expect(guardTool(HELD, 'mcp__x__y', {})).toBeUndefined()
 
     // The manager: member roots, and a folder above them only for what is a search for sure.
     expect(guardTool(manager(), 'mcp__fs__read_file', { path: '/code/payments/x' })).toBe(owns('payments', '/code/payments/x'))
@@ -2064,8 +2114,8 @@ describe('guardTool', () => {
     expect(guardTool(ORDERS, 'mcp__crew__card', { of: '../payments' })).toBeUndefined()
     expect(guardTool(manager(), 'mcp__crew__send', { kind: 'order', to: 'orders', text: '/code/orders/go.mod: bump it' })).toBeUndefined()
     // Only that prefix.
-    expect(guardTool(ORDERS, 'mcp__crewx__send', { text: '/code/payments/x' })).toBe(belongs('/code/payments/x', 'payments'))
-    expect(guardTool(ORDERS, 'mcp__other__crew__send', { text: '/code/payments/x' })).toBe(belongs('/code/payments/x', 'payments'))
+    expect(guardTool(HELD, 'mcp__crewx__send', { text: '/code/payments/x' })).toBe(belongs('/code/payments/x', 'payments'))
+    expect(guardTool(HELD, 'mcp__other__crew__send', { text: '/code/payments/x' })).toBe(belongs('/code/payments/x', 'payments'))
     expect(guardTool(ORDERS, 'crew__send', { text: '/code/payments/x' })).toBe(belongs('/code/payments/x', 'payments'))
   })
 
@@ -2271,7 +2321,7 @@ describe('guardTool for the manager in a turn that team mail started (PROTOCOL 6
     expect(guardTool(boss, 'NotebookEdit', { notebook_path: '/tmp/n.ipynb', new_source: '' })).toBeUndefined()
     expect(guardTool(member('orders', { mailTurn: true }), 'Bash', { command: 'go test ./...' })).toBeUndefined()
     expect(guardTool(member('orders', { mailTurn: true }), 'Read', { file_path: 'go.mod' })).toBeUndefined()
-    expect(guardTool(member('orders', { mailTurn: true }), 'WebSearch', { query: 'x' })).toBeUndefined()
+    expect(guardTool(member('orders', { mailTurn: true, rights: OPEN }), 'WebSearch', { query: 'x' })).toBeUndefined()
   })
 })
 
@@ -2367,7 +2417,6 @@ describe('the manager and the office\u2019s own files (PROTOCOL 9: crew.json, cr
         `rm ${OFFICE}/.crew/host.json`,
         `echo x >> ${OFFICE}/.crew/outbox/boss/2026-11-10.jsonl`,
         `mv ${OFFICE}/cards/orders.json /tmp/`,
-        `python3 -c "import json; open('${OFFICE}/crew.json', 'w').write('{}')"`,
         `bash -c "echo {} > ${OFFICE}/crew.json"`,
         'cat ~/crew/shop/crew.json',
         'cat crew/shop/.crew/ledger.json',
@@ -2382,6 +2431,7 @@ describe('the manager and the office\u2019s own files (PROTOCOL 9: crew.json, cr
     expect(
       notRefused(IN_OFFICE, OWN_DENY, ['cat crew.json', 'echo {} > crew.json', "sed -i '' s/false/true/ crew.json", 'jq .policy crew.json', 'rm -rf .crew', 'ls cards', 'cat ./cards/orders.md', 'cp crew.json /tmp/x', 'node -e "x" > .crew/host.json']),
     ).toEqual([])
+    expect(guardCommand(manager(), `python3 -c "import json; open('${OFFICE}/crew.json', 'w').write('{}')"`)).toBe(OWN_DENY + TEXT_HINT)
     expect(guardTool(manager(), 'Bash', { command: `cat ${OFFICE}/crew.json` })).toBe(OWN_DENY)
     expect(guardTool(manager({ office: WIN_OFFICE, cwd: 'C:\\Users\\b', roots: WIN_ROOTS }), 'PowerShell', { command: 'Set-Content crew\\shop\\crew.json "{}"' })).toBe(OWN_DENY)
     expect(guardCommand(manager({ readRepos: true }), `cat ${OFFICE}/crew.json`)).toBe(OWN_DENY)
@@ -2440,9 +2490,9 @@ describe('the deny texts, word for word (docs/MODULES.md: the model acts on them
     expect(guardTool(ORDERS, 'Read', { file_path: '/Users/b/.claude/settings.json' })).toBe("That is the team's office or the crew tool itself; use the crew tools.")
     expect(guardTool(ORDERS, 'Read', { file_path: '/Users/b/.claude.json' })).toBe("That is the team's office or the crew tool itself; use the crew tools.")
     expect(guardTool(ORDERS, 'Write', { file_path: '.claude/settings.json', content: '{}' })).toBe("Ask the boss to change this repo's Claude settings.")
-    expect(guardTool(ORDERS, 'Bash', { command: 'git push' })).toBe('Local commits only; the boss pushes and opens pull requests.')
-    expect(guardTool(ORDERS, 'Bash', { command: 'gh pr create --fill' })).toBe('Local commits only; the boss pushes and opens pull requests.')
-    expect(guardTool(ORDERS, 'Bash', { command: 'gh pr merge 3' })).toBe('Local commits only; the boss pushes and opens pull requests.')
+    expect(toolDeny(ORDERS, 'Bash', { command: 'git push' })).toBe(mayNot('push'))
+    expect(toolDeny(ORDERS, 'Bash', { command: 'gh pr create --fill' })).toBe('You may not open, change or comment on pull requests here. Do the rest, and say in your report what is left for the boss.')
+    expect(toolDeny(ORDERS, 'Bash', { command: 'gh pr merge 3' })).toBe('You may not approve or merge pull requests here. Do the rest, and say in your report what is left for the boss.')
     expect(guardTool(ORDERS, 'SendMessage', { to: 'shop-payments', message: 'hi' })).toBe('Use the crew send tool to reach payments.')
   })
 

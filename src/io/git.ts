@@ -25,6 +25,14 @@ const NO_GIT = 'git was not found: install Git for Windows or put it on PATH'
 /** `rev-parse --path-format` came with git 2.31; an older one answers something else. */
 const OLD_GIT = 'git 2.31 or newer is needed'
 
+/**
+ * In front of every command here that looks through a working tree or writes one (`status`, `ls-files`, `worktree
+ * add`). Git asks a program what changed in a folder when its settings name one (`core.fsmonitor`), and each of these
+ * three starts it (measured); a member's copy shares those settings with the boss's own folder. With this word git looks
+ * for itself, starts nothing, and leaves no watcher behind that holds a copy's folder open.
+ */
+const LOOK = ['-c', 'core.fsmonitor=false']
+
 type Out = { code: number; stdout: string; stderr: string }
 
 function git(sys: Sys, folder: string, words: string[], timeoutMs?: number): Promise<Out> {
@@ -93,12 +101,29 @@ export async function branchOf(sys: Sys, top: string): Promise<string> {
 }
 
 /**
+ * The address of a working tree's remote: of `origin`, else of the first one there is; undefined without one, and where
+ * git does not answer. One question, with the boss's own rewrites of addresses applied. The address may hold a password:
+ * the caller reads the server off it (`hostOf`) and keeps nothing else.
+ */
+export async function remoteOf(sys: Sys, folder: string): Promise<string | undefined> {
+  const out = await git(sys, folder, ['remote', '-v'], 5000)
+  // `<name>\t<address> (fetch)`; a partial clone has its filter in brackets behind that.
+  const rows = out.code !== 0 ? [] : out.stdout.split('\n').flatMap(line => {
+    const row = /^([^\t]+)\t(.+) \(fetch\)/.exec(line)
+
+    return row === null ? [] : [{ name: row[1], address: row[2] }]
+  })
+
+  return (rows.find(row => row.name === 'origin') ?? rows[0])?.address
+}
+
+/**
  * Git's words about a working tree after a turn that changed something in a member's own window (design E21): the
  * branch (`''` on none), the short commit, and how many entries `git status --porcelain` lists. Undefined when git
  * does not answer for the folder: the words are then left out. Three short commands, 5 s each at most.
  */
 export async function wordsOf(sys: Sys, folder: string): Promise<{ branch: string; commit: string; files: number } | undefined> {
-  const status = await git(sys, folder, ['--no-optional-locks', 'status', '--porcelain', '-z'], 5000)
+  const status = await git(sys, folder, [...LOOK, '--no-optional-locks', 'status', '--porcelain', '-z'], 5000)
 
   if (status.code !== 0) return undefined
 
@@ -117,7 +142,7 @@ export async function wordsOf(sys: Sys, folder: string): Promise<{ branch: strin
  * writes it back, and the folder may be the boss's own working tree, or hold something the member left running.
  */
 export async function stateOf(sys: Sys, folder: string): Promise<{ branch: string; commit: string; files: number; names: string[] } | undefined> {
-  const status = await git(sys, folder, ['--no-optional-locks', 'status', '--porcelain', '-z', '--branch'], 5000)
+  const status = await git(sys, folder, [...LOOK, '--no-optional-locks', 'status', '--porcelain', '-z', '--branch'], 5000)
 
   if (status.code !== 0) return undefined
 
@@ -292,7 +317,7 @@ export async function makeCopy(sys: Sys, input: { top: string; name: string; pat
 
   const kept = input.again === true && (await git(sys, top, ['rev-parse', '--verify', '--quiet', `refs/heads/${home}`])).code === 0
   // `core.longpaths`: every path in the copy is longer than in his clone, and Git for Windows stops at 260 chars.
-  const added = await sys.exec([GIT, '-C', top, '-c', 'core.longpaths=true', 'worktree', 'add', ...(kept ? [path, home] : ['-B', home, path, 'HEAD'])], { timeoutMs: ADD_MS })
+  const added = await sys.exec([GIT, '-C', top, '-c', 'core.longpaths=true', ...LOOK, 'worktree', 'add', ...(kept ? [path, home] : ['-B', home, path, 'HEAD'])], { timeoutMs: ADD_MS })
   const inside = added.code === 0 ? await git(sys, input.root, ['rev-parse', '--is-inside-work-tree']) : added
 
   if (inside.code === 0) return undefined
@@ -307,7 +332,7 @@ export async function makeCopy(sys: Sys, input: { top: string; name: string; pat
  * in `/`. Undefined when git could not say (the repo was moved or deleted).
  */
 export async function untrackedIn(sys: Sys, folder: string): Promise<string[] | undefined> {
-  const out = await git(sys, folder, ['ls-files', '-z', '--others', '--directory'])
+  const out = await git(sys, folder, [...LOOK, 'ls-files', '-z', '--others', '--directory'])
 
   return out.code === 0 ? parseUntracked(out.stdout) : undefined
 }
@@ -322,7 +347,7 @@ export async function lacking(sys: Sys, folder: string, top: string, name: strin
   const untracked = (await untrackedIn(sys, folder)) ?? []
   // Without the optional locks: a plain `git status` refreshes his index and writes it back, and a command of his
   // own that runs in that moment would find the index locked.
-  const status = await git(sys, folder, ['--no-optional-locks', 'status', '--porcelain', '-z'])
+  const status = await git(sys, folder, [...LOOK, '--no-optional-locks', 'status', '--porcelain', '-z'])
   const refs = await git(sys, top, ['for-each-ref', `refs/heads/${branchPrefix(name)}`])
 
   return {
@@ -411,7 +436,7 @@ export async function spelled(sys: Sys, folder: string, rel: string): Promise<st
 
 /** Whether git tracks `file` (a name below `folder`, taken letter for letter); undefined when git could not say. */
 export async function isTracked(sys: Sys, folder: string, file: string): Promise<boolean | undefined> {
-  const out = await sys.exec([GIT, '-C', folder, '--literal-pathspecs', 'ls-files', '-z', '--', file])
+  const out = await sys.exec([GIT, '-C', folder, ...LOOK, '--literal-pathspecs', 'ls-files', '-z', '--', file])
 
   return out.code === 0 ? out.stdout !== '' : undefined
 }

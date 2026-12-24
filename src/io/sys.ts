@@ -1,12 +1,16 @@
 // The machine as Crew uses it. This is the one file that touches the engine's file system, processes, store, clock,
 // small model and environment; every other module takes the `Sys` built here, and tests hand them one made in memory
 // (tests/helpers/fakesys.ts). Kept thin: each entry is one engine call with its failure turned into the plain answer
-// `Sys` promises.
+// `Sys` promises. The registry (`storeGet` and its neighbours) is more than that and has a module of its own,
+// src/io/registry.ts, made from the calls here.
 
 import type { EngineInterface } from 'claude-code'
 
+import { MEMBER_PAIRS, NO_LOGIN } from '../core/config'
+import { join } from '../core/paths'
 import { clean } from '../core/text'
 import type { Child, Chunk, DirEntry, Sys } from '../core/types'
+import { registryOf } from './registry'
 
 /** `$.process.run` kills a command after ten minutes at most; a longer wish is cut to that. */
 const MAX_EXEC_MS = 600_000
@@ -140,13 +144,19 @@ function childOf($: EngineInterface, req: { argv: string[]; cwd: string; env: Re
  * handed on only the first part of what the command wrote); `classify` answers undefined on any failure; `spawn` wraps
  * `$.process.spawn`: chunks until the child ends, `exit` with its code (-1 when it could not start, null when it was
  * stopped), `stop()` = the stream's `return()`; `real` = `$.fs.stat(path, { resolve: true })` as `{ path: realPath ??
- * path, kind }`, undefined when nothing is there; `sleep` = `$.clock.sleep`; `sshEnv` reads the two variables that
- * name git's ssh program, and one that cannot be read counts as unset.
+ * path, kind }`, undefined when nothing is there; `remove` answers false where `$.fs.remove` rejects and `rename` =
+ * `$.fs.rename`; `sleep` = `$.clock.sleep`; `sshEnv` reads the two variables that name git's ssh program, and one that
+ * cannot be read counts as unset. The `store…` calls are the registry (src/io/registry.ts): files below the home
+ * folder, with the engine's `$.store` behind them for the rows an older Crew wrote.
  */
 export async function sysOf($: EngineInterface): Promise<Sys> {
   const home = filled(await $.env.get('USERPROFILE').catch(() => undefined)) ?? filled(await $.env.get('HOME').catch(() => undefined))
 
-  return {
+  const config = filled(await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined))
+  // With the variable the file lies in the folder; without it, beside the folder.
+  const claude = config !== undefined ? { folder: config, file: join(config, '.claude.json') } : home !== undefined ? { folder: join(home, '.claude'), file: join(home, '.claude.json') } : undefined
+
+  const machine: Omit<Sys, 'storeGet' | 'storeSet' | 'storeEnsure' | 'storeKeys'> = {
     now: () => $.clock.now(),
 
     read: async path => {
@@ -168,6 +178,19 @@ export async function sysOf($: EngineInterface): Promise<Sys> {
         return []
       }
     },
+
+    remove: async path => {
+      try {
+        await $.fs.remove(path)
+
+        return true
+      } catch {
+        return false
+      }
+    },
+
+    // `async`: an engine that does not know the call throws where a refusal rejects, and the caller waits for one.
+    rename: async (from, to) => $.fs.rename(from, to),
 
     exec: async (argv, opts) => {
       const limit = opts?.timeoutMs === undefined ? RUN_MS : Math.max(1, Math.min(opts.timeoutMs, MAX_EXEC_MS))
@@ -213,12 +236,6 @@ export async function sysOf($: EngineInterface): Promise<Sys> {
 
     spawn: req => childOf($, req),
 
-    storeGet: key => $.store.get(key),
-
-    storeSet: (key, value) => $.store.set(key, value),
-
-    storeKeys: () => $.store.keys(),
-
     classify: async (text, labels) => {
       try {
         const label = await $.model.classify(text, labels)
@@ -243,6 +260,8 @@ export async function sysOf($: EngineInterface): Promise<Sys> {
 
     home,
 
+    claude,
+
     // The names are spelled out at each call: the engine takes a variable's name only as a string literal.
     sshEnv: async () => {
       const command = filled(await $.env.get('GIT_SSH_COMMAND').catch(() => undefined))
@@ -251,6 +270,8 @@ export async function sysOf($: EngineInterface): Promise<Sys> {
       return { ...(command === undefined ? {} : { command }), ...(program === undefined ? {} : { program }) }
     },
   }
+
+  return { ...machine, ...registryOf(machine, { get: key => $.store.get(key), set: (key, value) => $.store.set(key, value), keys: () => $.store.keys() }) }
 }
 
 /**
@@ -270,34 +291,113 @@ export function localOffset(ts: number): number {
  * `run` is the mark of a member's run (`CREW_RUN`, src/io/procs.ts), read here and left in place: everything a run
  * starts inherits it, a Claude session too, and one that has no seat and carries it refuses to work.
  *
+ * `change` is the wish about Crew a run works on (`CREW_CHANGE`), taken and cleared like the first two.
+ *
  * The names are spelled out at each call: the engine takes a variable's name only as a string literal, one per read.
  */
-export async function takeSeatEnv($: EngineInterface): Promise<{ seat?: string; office?: string; run?: string }> {
+export async function takeSeatEnv($: EngineInterface): Promise<{ seat?: string; office?: string; run?: string; change?: string }> {
   const seat = await $.env.get('CREW_SEAT').catch(() => undefined)
   const office = await $.env.get('CREW_OFFICE').catch(() => undefined)
   const run = filled(await $.env.get('CREW_RUN').catch(() => undefined))
+  const change = await $.env.get('CREW_CHANGE').catch(() => undefined)
 
   // A variable that is not set is left alone: an inert session writes nothing to its environment.
   if (seat !== undefined) await cleared($, 'CREW_SEAT', $.env.set('CREW_SEAT', undefined))
   if (office !== undefined) await cleared($, 'CREW_OFFICE', $.env.set('CREW_OFFICE', undefined))
+  if (change !== undefined) await cleared($, 'CREW_CHANGE', $.env.set('CREW_CHANGE', undefined))
 
   const here = filled(seat)
   const from = filled(office)
+  const wish = filled(change)
 
-  return { ...(here === undefined ? {} : { seat: here }), ...(from === undefined ? {} : { office: from }), ...(run === undefined ? {} : { run }) }
+  return { ...(here === undefined ? {} : { seat: here }), ...(from === undefined ? {} : { office: from }), ...(run === undefined ? {} : { run }), ...(wish === undefined ? {} : { change: wish }) }
+}
+
+/**
+ * What a session is told by before it has a role (PROTOCOL 19): the seat of a run the office started, and the file with
+ * what is assigned to the member (`CREW_KIT`), which a member's own window is started with too. Read and left in place:
+ * a load of new code reads the file's name again.
+ */
+export async function kitEnv($: EngineInterface): Promise<{ seat?: string; kit?: string }> {
+  const kit = filled(await $.env.get('CREW_KIT').catch(() => undefined))
+  const seat = filled(await $.env.get('CREW_SEAT').catch(() => undefined))
+
+  return { ...(seat === undefined ? {} : { seat }), ...(kit === undefined ? {} : { kit }) }
+}
+
+/** `CLAUDE_JOB_DIR`: the engine's own folder of a background session (src/io/job.ts). A program such a session starts inherits it. */
+export async function jobFolder($: EngineInterface): Promise<string | undefined> {
+  return filled(await $.env.get('CLAUDE_JOB_DIR').catch(() => undefined))
+}
+
+/**
+ * Takes a member's variables out of a session that is not the member's (PROTOCOL 1 A conversation that moves): all
+ * background sessions of a computer come from one process of the engine's, and that one has the environment of the
+ * terminal it was started from, which can be a member's own window. Only values that Crew alone writes are taken.
+ *
+ * The names are spelled out, as in `takeSeatEnv`.
+ */
+export async function dropMemberEnv($: EngineInterface): Promise<void> {
+  const get = async (value: Promise<string | undefined>): Promise<string> => (await value.catch(() => undefined)) ?? ''
+
+  await cleared($, 'CREW_KIT', $.env.set('CREW_KIT', undefined))
+  if ((await get($.env.get('GH_TOKEN'))) === NO_LOGIN) await cleared($, 'GH_TOKEN', $.env.set('GH_TOKEN', undefined))
+  if ((await get($.env.get('AZURE_DEVOPS_EXT_PAT'))) === NO_LOGIN) await cleared($, 'AZURE_DEVOPS_EXT_PAT', $.env.set('AZURE_DEVOPS_EXT_PAT', undefined))
+  if ((await get($.env.get('GCM_INTERACTIVE'))) === 'never') await cleared($, 'GCM_INTERACTIVE', $.env.set('GCM_INTERACTIVE', undefined))
+  if ((await get($.env.get('GIT_TERMINAL_PROMPT'))) === '0') await cleared($, 'GIT_TERMINAL_PROMPT', $.env.set('GIT_TERMINAL_PROMPT', undefined))
+  // Without its count git reads none of the pairs.
+  if (MEMBER_PAIRS.includes(await get($.env.get('GIT_CONFIG_KEY_0')))) await cleared($, 'GIT_CONFIG_COUNT', $.env.set('GIT_CONFIG_COUNT', undefined))
+}
+
+/**
+ * Gives a member's window that was moved what its own window was opened with (PROTOCOL 1 A conversation that moves): the
+ * file with what is assigned to it, and what git, `gh` and `az` read (`remoteEnv`). The engine started the session with
+ * the environment of whatever terminal it was first asked from. What `env` does not name stays as it is. False when one
+ * of them could not be written.
+ *
+ * The names are spelled out, as in `takeSeatEnv`; no member has more than six pairs of git's settings.
+ */
+export async function giveMemberEnv($: EngineInterface, kit: string, env: Readonly<Record<string, string>>): Promise<boolean> {
+  const { GH_TOKEN: gh, AZURE_DEVOPS_EXT_PAT: az, GIT_TERMINAL_PROMPT: prompt, GCM_INTERACTIVE: gcm, GIT_CONFIG_COUNT: count } = env
+  const done = [await cleared($, 'CREW_KIT', $.env.set('CREW_KIT', kit), 'write')]
+
+  if (gh !== undefined) done.push(await cleared($, 'GH_TOKEN', $.env.set('GH_TOKEN', gh), 'write'))
+  if (az !== undefined) done.push(await cleared($, 'AZURE_DEVOPS_EXT_PAT', $.env.set('AZURE_DEVOPS_EXT_PAT', az), 'write'))
+  if (prompt !== undefined) done.push(await cleared($, 'GIT_TERMINAL_PROMPT', $.env.set('GIT_TERMINAL_PROMPT', prompt), 'write'))
+  if (gcm !== undefined) done.push(await cleared($, 'GCM_INTERACTIVE', $.env.set('GCM_INTERACTIVE', gcm), 'write'))
+  if (count === undefined) return done.every(Boolean)
+
+  done.push(await cleared($, 'GIT_CONFIG_KEY_0', $.env.set('GIT_CONFIG_KEY_0', env.GIT_CONFIG_KEY_0), 'write'))
+  done.push(await cleared($, 'GIT_CONFIG_VALUE_0', $.env.set('GIT_CONFIG_VALUE_0', env.GIT_CONFIG_VALUE_0), 'write'))
+  done.push(await cleared($, 'GIT_CONFIG_KEY_1', $.env.set('GIT_CONFIG_KEY_1', env.GIT_CONFIG_KEY_1), 'write'))
+  done.push(await cleared($, 'GIT_CONFIG_VALUE_1', $.env.set('GIT_CONFIG_VALUE_1', env.GIT_CONFIG_VALUE_1), 'write'))
+  done.push(await cleared($, 'GIT_CONFIG_KEY_2', $.env.set('GIT_CONFIG_KEY_2', env.GIT_CONFIG_KEY_2), 'write'))
+  done.push(await cleared($, 'GIT_CONFIG_VALUE_2', $.env.set('GIT_CONFIG_VALUE_2', env.GIT_CONFIG_VALUE_2), 'write'))
+  done.push(await cleared($, 'GIT_CONFIG_KEY_3', $.env.set('GIT_CONFIG_KEY_3', env.GIT_CONFIG_KEY_3), 'write'))
+  done.push(await cleared($, 'GIT_CONFIG_VALUE_3', $.env.set('GIT_CONFIG_VALUE_3', env.GIT_CONFIG_VALUE_3), 'write'))
+  done.push(await cleared($, 'GIT_CONFIG_KEY_4', $.env.set('GIT_CONFIG_KEY_4', env.GIT_CONFIG_KEY_4), 'write'))
+  done.push(await cleared($, 'GIT_CONFIG_VALUE_4', $.env.set('GIT_CONFIG_VALUE_4', env.GIT_CONFIG_VALUE_4), 'write'))
+  done.push(await cleared($, 'GIT_CONFIG_KEY_5', $.env.set('GIT_CONFIG_KEY_5', env.GIT_CONFIG_KEY_5), 'write'))
+  done.push(await cleared($, 'GIT_CONFIG_VALUE_5', $.env.set('GIT_CONFIG_VALUE_5', env.GIT_CONFIG_VALUE_5), 'write'))
+  // Last: git reads as many pairs as the count says, and stops at one that is missing.
+  done.push(await cleared($, 'GIT_CONFIG_COUNT', $.env.set('GIT_CONFIG_COUNT', count), 'write'))
+
+  return done.every(Boolean)
 }
 
 // The engine may hold an environment write (a session that takes its settings from its organization) and a hook may
-// refuse one. The values were read all the same, so the session keeps its seat; the debug log says the variable is
-// still there for children.
-async function cleared($: EngineInterface, name: string, write: Promise<{ deny?: string }>): Promise<void> {
+// refuse one. For a variable that is taken out the values were read all the same, so the session keeps its seat; the
+// debug log says it is still there for children. True when it was done.
+async function cleared($: EngineInterface, name: string, write: Promise<{ deny?: string }>, what: 'clear' | 'write' = 'clear'): Promise<boolean> {
   const held = await write.then(result => result.deny, reason)
 
-  if (held === undefined) return
+  if (held === undefined) return true
 
   try {
-    $.ui.log(`crew: could not clear ${name}: ${held}`, { to: 'debug' })
+    $.ui.log(`crew: could not ${what} ${name}: ${held}`, { to: 'debug' })
   } catch {
     // A log line is never worth a failure.
   }
+
+  return false
 }

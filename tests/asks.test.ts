@@ -23,10 +23,10 @@ describe('the question of the button `sync` (PROTOCOL 10 A sync of a member’s 
   // No run of the seat can be started now: the row leaves `now` out, and its question ends with the reason.
   const HELD: SyncAsk = { question: 'Sync payments? It corrects its core for origin/main. It is paused: the sync rides its next mail.', now: null, later: 'with its next mail', no: 'no' }
 
-  test('the labels in the dialog’s order: `now` with its price, `with its next mail`, `no`; without `now` where no run can start', () => {
-    expect(syncLabels(ASK)).toEqual(['now · from ~$3.68', 'with its next mail', 'no'])
-    expect(syncLabels({ ...ASK, now: 'now' })).toEqual(['now', 'with its next mail', 'no'])
-    expect(syncLabels(HELD)).toEqual(['with its next mail', 'no'])
+  test('the labels in the dialog’s order: `no` first, for a bare Enter; `now` with its price, `with its next mail`; without `now` where no run can start', () => {
+    expect(syncLabels(ASK)).toEqual(['no', 'now · from ~$3.68', 'with its next mail'])
+    expect(syncLabels({ ...ASK, now: 'now' })).toEqual(['no', 'now', 'with its next mail'])
+    expect(syncLabels(HELD)).toEqual(['no', 'with its next mail'])
   })
 
   test('only the exact label of `now` or of `with its next mail` goes on', () => {
@@ -74,6 +74,11 @@ describe('an ask that rejected', () => {
   test('a dialog the boss closed is a cancel', () => {
     expect(dismissed(CLOSED)).toBe(true)
     expect(dismissed('the dialog was dismissed')).toBe(true)
+  })
+
+  test('a dialog closed with Esc in a real terminal: its reason holds the word `rejected`, in whatever letters; a cancel too', () => {
+    expect(dismissed(new Error('crew: $.ui.ask: no answer (the person rejected the question)'))).toBe(true)
+    expect(dismissed('Rejected by the person')).toBe(true)
   })
 
   test('anything else is a failure, said with its reason alone, on one line', () => {

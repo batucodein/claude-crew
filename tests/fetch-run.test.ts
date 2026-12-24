@@ -571,10 +571,24 @@ describe('what the repository\u2019s own settings may not start: the question in
   test('a value whose place git does not name is taken as the repository\u2019s own: a helper there stops the fetch', async () => {
     const { sys, git } = lab()
 
-    git.script('config --show-scope', { code: 0, stdout: 'unknown\0credential.helper\nstore\0', stderr: '' })
+    git.script('config --show-scope', { code: 0, stdout: 'submodule\0credential.helper\nstore\0', stderr: '' })
 
     expect(await fetchBase(sys, { source: SHOP, base: 'main', timeoutMs: FETCH_MS })).toEqual({ follows: MAIN, end: { end: 'skip', line: HELPER } })
     expect(fetched(sys)).toEqual([])
+  })
+
+  test('the helper that Apple ships with its git stops no fetch, and one of the repository behind it still does', async () => {
+    // As git 2.50.1 (Apple Git-155) answers it in every repository.
+    const shipped = 'unknown\0credential.helper\nosxkeychain\0'
+
+    for (const [own, end] of [['', { end: 'ok', moved: true, commit: NEW }], ['local\0credential.helper\nstore\0', { end: 'skip', line: HELPER }], ['worktree\0credential.helper\nstore\0', { end: 'skip', line: HELPER }]] as const) {
+      const { sys, git } = lab()
+
+      git.script('config --show-scope', { code: 0, stdout: `${shipped}${own}`, stderr: '' })
+
+      expect(await fetchBase(sys, { source: SHOP, base: 'main', timeoutMs: FETCH_MS })).toEqual({ follows: MAIN, end })
+      expect(fetched(sys)).toHaveLength(own === '' ? 1 : 0)
+    }
   })
 })
 

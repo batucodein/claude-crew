@@ -4,7 +4,7 @@
 // before anyone uses it. No value read earlier stands in for a file: what is on disk is all there is.
 
 import { parseCard, renderCard } from '../core/cards'
-import { normalizeCrew, storedCrew, worktreeOf } from '../core/config'
+import { lostRights, normalizeCrew, storedCrew, worktreeOf } from '../core/config'
 import { copyDoc } from '../core/copies'
 import { coreMarksOf, coreSyncOf } from '../core/coresync'
 import { MAX_BEFORE, copyOf } from '../core/harness'
@@ -13,9 +13,10 @@ import { hookLines, withHookLine } from '../core/hooks'
 import type { HookLine } from '../core/hooks'
 import { newLedger } from '../core/ledger'
 import { basename, isUnder, join, key, resolve, safeName } from '../core/paths'
-import { clip, completeLines, parseJson, utcDay } from '../core/text'
-import { OFFICE } from '../core/types'
-import type { Card, Category, CrewFile, Envelope, HostFile, Kind, Ledger, MailLine, Member, MonthSpend, OpenItem, Ready, ReportStatus, ScopeStats, SeatRecord, SeatStats, SpendKind, SpendLine, Sys } from '../core/types'
+import { MAX_REFUSED_ROWS, refusedLineOf } from '../core/refused'
+import { clip, completeLines, parseJson, utcDay, uuid } from '../core/text'
+import { MANAGER, OFFICE } from '../core/types'
+import type { Card, Category, CrewFile, Envelope, HostFile, Kind, Ledger, MailLine, Member, MonthSpend, OpenItem, Ready, RefusedRow, ReportStatus, ScopeStats, SeatRecord, SeatStats, SpendKind, SpendLine, Sys } from '../core/types'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Paths
@@ -55,12 +56,18 @@ export function officePaths(office: string): {
   windowDir: string
   windowFile: (seat: string) => string
   openDir: string
-  openSettings: string
   harness: string
   harnessCopy: string
   hookLogDir: string
   hookLog: (seat: string) => string
   hookHome: string
+  kitDir: string
+  kit: (seat: string) => string
+  kitSettings: (seat: string, start: 'run' | 'window') => string
+  kitCopies: (seat: string) => string
+  refusedDir: string
+  refused: (seat: string) => string
+  skills: (seat: string) => string
 } {
   return {
     crew: join(office, 'crew.json'),
@@ -87,9 +94,8 @@ export function officePaths(office: string): {
     // The turns the boss had with a member in its own window, one file per seat, written by that session.
     windowDir: join(office, '.crew', 'window'),
     windowFile: seat => join(office, '.crew', 'window', `${part(seat)}.jsonl`),
-    // The scripts that open a member's window, and the settings file such a window is started with.
+    // The scripts that open a member's window.
     openDir: join(office, '.crew', 'open'),
-    openSettings: join(office, '.crew', 'open', 'window.json'),
     // The boss's own instructions and hooks for the seats (G7): his file, which the office alone reads, and the
     // office's checked copy of it, which every session reads.
     harness: join(office, 'harness.json'),
@@ -101,6 +107,18 @@ export function officePaths(office: string): {
     // there (the manager's by the office's own files, a member by the office zone), and it is there whenever a hook
     // is in force, because the copy the hooks are read from lies in it.
     hookHome: join(office, '.crew'),
+    // What a member's session is started with (PROTOCOL 19), written before every start: the lists its own session holds
+    // everything else back by, and the settings file of a run and of its window.
+    kitDir: join(office, '.crew', 'kit'),
+    kit: seat => join(office, '.crew', 'kit', `${part(seat)}.json`),
+    kitSettings: (seat, start) => join(office, '.crew', 'kit', `${part(seat)}.${start}.json`),
+    // The names of the copies of the boss's skills that the office itself laid below `skills`: it touches no other folder there.
+    kitCopies: seat => join(office, '.crew', 'kit', `${part(seat)}.copies.json`),
+    // What was refused to a member, one line each, written by that member's session and read by the office.
+    refusedDir: join(office, '.crew', 'refused'),
+    refused: seat => join(office, '.crew', 'refused', `${part(seat)}.jsonl`),
+    // The copies of the boss's own skills that are assigned to a member: its session is given this folder.
+    skills: seat => join(office, 'members', part(seat), '.claude', 'skills'),
   }
 }
 
@@ -325,6 +343,13 @@ function arrivalOf(raw: unknown): { sessionId: string; left?: SeatRecord } | und
   return sessionId === undefined ? undefined : { sessionId, ...(left === undefined ? {} : { left }) }
 }
 
+function refusedRowOf(raw: unknown): RefusedRow | undefined {
+  const line = refusedLineOf(raw)
+  const n = counter(rec(raw)?.n)
+
+  return line === undefined || n === undefined || n < 1 ? undefined : { need: line.need, what: line.what, n, at: line.at }
+}
+
 // Every field of a seat's stats is named here: one that is not is lost at the next read of host.json.
 function seatStatsOf(raw: unknown): SeatStats | undefined {
   const r = rec(raw)
@@ -336,6 +361,9 @@ function seatStatsOf(raw: unknown): SeatStats | undefined {
   const harnessSeen = seenOf(r.harnessSeen)
   const harnessBefore = (Array.isArray(r.harnessBefore) ? r.harnessBefore : []).flatMap(one => seenOf(one) ?? []).slice(-MAX_BEFORE)
   const arrival = arrivalOf(r.arrival)
+  // PROTOCOL 19: what was refused to the member, and how far its file of refusals is in the books.
+  const refused = rows(r.refused, refusedRowOf).slice(0, MAX_REFUSED_ROWS)
+  const refusedAt = num(r.refusedAt)
 
   const lastError = str(r.lastError)
   const hold = str(r.hold)
@@ -349,6 +377,8 @@ function seatStatsOf(raw: unknown): SeatStats | undefined {
   // Step 7, part B: what the seat's core was checked against, and a sync of it that is open.
   const coreMarks = coreMarksOf(r.coreMarks)
   const coreSync = coreSyncOf(r.coreSync)
+  // What the manager was told of its refusals (PROTOCOL 19).
+  const refusedTold = table(r.refusedTold, counter)
 
   return {
     runs: amount(r.runs),
@@ -376,12 +406,15 @@ function seatStatsOf(raw: unknown): SeatStats | undefined {
     cacheShort: r.cacheShort === true,
     launchKey: typeof r.launchKey === 'string' ? r.launchKey : '',
     ...(typeof r.launchBase === 'string' && r.launchBase.length <= 512 ? { launchBase: r.launchBase } : {}),
+    ...(Object.keys(refusedTold).length === 0 ? {} : { refusedTold }),
     ...(coreMarks === undefined ? {} : { coreMarks }),
     ...(coreSync === undefined ? {} : { coreSync }),
     ...(record === undefined ? {} : { record }),
     ...(harnessSeen === undefined ? {} : { harnessSeen }),
     ...(harnessBefore.length === 0 ? {} : { harnessBefore }),
     ...(arrival === undefined ? {} : { arrival }),
+    ...(refused.length === 0 ? {} : { refused }),
+    ...(refusedAt === undefined || refusedAt <= 0 ? {} : { refusedAt }),
   }
 }
 
@@ -510,14 +543,21 @@ function pretty(value: unknown): string {
 
 /**
  * crew.json (else crew.bak.json) through `normalizeCrew`. `ok` with the crew; `none` when neither file exists;
- * `broken` with the file's path when one exists and neither is a crew.
+ * `broken` with the file's path when one exists and neither is a crew. `lost`: the file is from before there was a
+ * catalog of permissions, and this is what its members had by default and have no longer (`lostRights`); absent for a
+ * file that knows the catalog.
  */
-export async function loadCrew(sys: Sys, office: string): Promise<{ state: 'ok'; crew: CrewFile } | { state: 'none' } | { state: 'broken'; path: string }> {
+export async function loadCrew(sys: Sys, office: string): Promise<{ state: 'ok'; crew: CrewFile; lost?: { name: string; words: string[] }[] } | { state: 'none' } | { state: 'broken'; path: string }> {
   const paths = officePaths(office)
   // With the office the file was read from: it is what a member's root is checked against (PROTOCOL 1 Roots).
-  const got = await loadPair(sys, paths.crew, paths.crewBak, raw => normalizeCrew(raw, office))
+  let lost: { name: string; words: string[] }[] | undefined
+  const got = await loadPair(sys, paths.crew, paths.crewBak, raw => {
+    lost = lostRights(raw)
 
-  return got.state === 'ok' ? { state: 'ok', crew: got.value } : got
+    return normalizeCrew(raw, office)
+  })
+
+  return got.state === 'ok' ? { state: 'ok', crew: got.value, ...(lost === undefined ? {} : { lost }) } : got
 }
 
 /**
@@ -1111,7 +1151,7 @@ export async function readAttachment(sys: Sys, office: string, rel: string, max:
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Registry (`$.store`, one writer per key)
+// The registry (src/io/registry.ts, one writer per key)
 // ---------------------------------------------------------------------------------------------------------------
 
 // A lookup that fails reads as "not registered": the session then stays inert, which is the safe side.
@@ -1119,23 +1159,30 @@ async function stored(sys: Sys, name: string): Promise<Raw | undefined> {
   try {
     return rec(await sys.storeGet(name))
   } catch (error) {
-    sys.log(`store read of ${name} failed: ${error instanceof Error ? error.message : String(error)}`)
+    sys.log(`registry read of ${name} failed: ${error instanceof Error ? error.message : String(error)}`)
 
     return undefined
   }
 }
 
-/** Store key `seat:<sessionId>` → `{ office, seat }`. */
-export function registerSeat(sys: Sys, sessionId: string, office: string, seat: string): Promise<void> {
-  return sys.storeSet(`seat:${sessionId}`, { office, seat })
+/**
+ * Row `seat:<sessionId>` → `{ office, seat }`. `from`: written by a member's own window for the conversation a
+ * `/clear` typed there started: the conversations the window held the seat under before it. crew.json names one of
+ * those until the office has followed the clear. `moved`: written by a session a conversation was moved to, the id
+ * that one had before (PROTOCOL 1 A conversation that moves).
+ */
+export function registerSeat(sys: Sys, sessionId: string, office: string, seat: string, from: string[] = [], moved?: string): Promise<void> {
+  return sys.storeSet(`seat:${sessionId}`, { office, seat, ...(from.length === 0 ? {} : { from }), ...(moved === undefined ? {} : { moved }) })
 }
 
-export async function lookupSeat(sys: Sys, sessionId: string): Promise<{ office: string; seat: string } | undefined> {
+export async function lookupSeat(sys: Sys, sessionId: string): Promise<{ office: string; seat: string; from?: string[]; moved?: string } | undefined> {
   const raw = await stored(sys, `seat:${sessionId}`)
   const office = str(raw?.office)
   const seat = str(raw?.seat)
+  const from = strings(raw?.from)
+  const moved = str(raw?.moved)
 
-  return office === undefined || seat === undefined ? undefined : { office, seat }
+  return office === undefined || seat === undefined ? undefined : { office, seat, ...(from.length === 0 ? {} : { from }), ...(moved === undefined ? {} : { moved }) }
 }
 
 /** Stores null: `Sys` has no call that removes a key, and null reads as "not registered". */
@@ -1144,7 +1191,7 @@ export function forgetSeat(sys: Sys, sessionId: string): Promise<void> {
 }
 
 /**
- * Store key `crew:<product>` → `{ office }`, and the product's entry in the row `crews` (name → folder: what `/crew
+ * Row `crew:<product>` → `{ office }`, and the product's entry in the row `crews` (name → folder: what `/crew
  * open` lists). The list has no writer of its own, so it is read and written whole; when that fails the office is
  * registered all the same.
  */
@@ -1152,11 +1199,9 @@ export async function registerCrew(sys: Sys, product: string, office: string): P
   await sys.storeSet(`crew:${product}`, { office })
 
   try {
-    const known = rec(await sys.storeGet('crews')) ?? {}
-
-    if (known[product] !== office) await sys.storeSet('crews', { ...known, [product]: office })
+    await sys.storeEnsure('crews', { ...(await crewsRow(sys)), [product]: office })
   } catch (error) {
-    sys.log(`store write of crews failed: ${error instanceof Error ? error.message : String(error)}`)
+    sys.log(`registry write of crews failed: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
@@ -1169,28 +1214,70 @@ export async function storedCrews(sys: Sys): Promise<Record<string, string>> {
 
 /**
  * The folders the rows `crew:<product>` name: an office that was registered before the row `crews` was kept has only
- * that. Empty when the store's keys cannot be listed.
+ * that. Empty when the registry's keys cannot be listed.
  */
 export async function registeredCrews(sys: Sys): Promise<string[]> {
-  let keys: string[]
-
   try {
-    keys = await sys.storeKeys()
+    return Object.values(await crewRows(sys))
   } catch (error) {
-    sys.log(`store keys failed: ${error instanceof Error ? error.message : String(error)}`)
+    sys.log(`registry keys failed: ${error instanceof Error ? error.message : String(error)}`)
 
     return []
   }
+}
 
-  const folders: string[] = []
+/** Every row `crew:<product>` as name → folder. Rejects when the registry's keys cannot be listed. */
+async function crewRows(sys: Sys): Promise<Record<string, string>> {
+  const rows: Record<string, string> = {}
 
-  for (const name of keys) {
-    const office = name.startsWith('crew:') ? await lookupCrew(sys, name.slice('crew:'.length)) : undefined
+  for (const name of await sys.storeKeys('crew:')) {
+    const product = name.slice('crew:'.length)
+    const office = await lookupCrew(sys, product)
 
-    if (office !== undefined) folders.push(office)
+    if (office !== undefined) rows[product] = office
   }
 
-  return folders
+  return rows
+}
+
+/**
+ * The row `crews` as whoever adds a crew to it writes it back. One that is there and cannot be read (a computer that
+ * went off in the middle of a write leaves half a file, and nothing else would ever mend it) is made again from the
+ * rows `crew:<product>`: it is not written over with one crew alone. Rejects when those cannot be listed either.
+ */
+async function crewsRow(sys: Sys): Promise<Raw> {
+  try {
+    return rec(await sys.storeGet('crews')) ?? {}
+  } catch (error) {
+    sys.log(`registry read of crews failed, made again from the rows of each crew: ${error instanceof Error ? error.message : String(error)}`)
+
+    return crewRows(sys)
+  }
+}
+
+/**
+ * The office that takes hold of its folder makes sure of the rows of everybody in its crew.json: `seat:<sessionId>`
+ * for the manager and every member, `crew:<product>`, and the product's entry in `crews`. Rows that are right are not
+ * written again. This repairs a computer an older Crew was used on: its rows are in the store of that one plugin id,
+ * where a member's own window does not find them. A row that cannot be written is logged and passed. Never rejects.
+ */
+export async function registerTeam(sys: Sys, office: string, crew: CrewFile): Promise<void> {
+  const sure = async (name: string, value: () => unknown): Promise<void> => {
+    try {
+      await sys.storeEnsure(name, await value())
+    } catch (error) {
+      sys.log(`registry write of ${name} failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  for (const { sessionId, seat } of [{ sessionId: crew.manager.sessionId, seat: MANAGER }, ...crew.members.map(one => ({ sessionId: one.sessionId, seat: one.name }))]) {
+    if (sessionId !== '') await sure(`seat:${sessionId}`, () => ({ office, seat }))
+  }
+
+  if (crew.product === '') return
+
+  await sure(`crew:${crew.product}`, () => ({ office }))
+  await sure('crews', async () => ({ ...(await crewsRow(sys)), [crew.product]: office }))
 }
 
 export async function lookupCrew(sys: Sys, product: string): Promise<string | undefined> {
@@ -1203,45 +1290,111 @@ export async function lookupCrew(sys: Sys, product: string): Promise<string | un
  */
 const BEAT_FRESH_MS = 45_000
 /**
- * An office writes its own beat at most this often. The store is a file, a tick comes every 2 s while the team works,
+ * An office writes its own beat at most this often. The row is a file, a tick comes every 2 s while the team works,
  * and a terminal left open overnight should not write that file 40,000 times.
  */
 const BEAT_EVERY_MS = 10_000
 
 /**
- * The office heartbeat (PROTOCOL 1 One office per office folder), store key `office:<office>` → `{ nonce, beat }`.
- * `mine` when the key is absent, stale (its beat is 45 s old or more) or holds this nonce — and then `{ nonce, beat:
- * now }` is written, unless this nonce's own beat is younger than 10 s; `other` when another nonce holds it with a
- * fresh beat, and nothing is written.
+ * How long this process has run its mods, in microseconds. Not the time of day: that can be set back while a session is
+ * open, and the later of two loads would then look like the earlier one. This count only goes up, also over a hot
+ * reload (measured with a real one). An engine that has no such count gives the time of day.
+ */
+function running(): number {
+  const since = (globalThis as { performance?: { now?: () => number } }).performance?.now?.()
+
+  return Math.round((since ?? Date.now()) * 1000)
+}
+
+/**
+ * The mark one load of the mod's code has: a random id, with the moment it was made ahead of it (`running`), so that of
+ * two loads of one process the later one can be told. Made once each time the code is loaded.
+ */
+export function newLoad(at: number = running()): string {
+  return `${at}-${uuid()}`
+}
+
+/** When a load was made; undefined for an id that does not say. */
+function madeAt(load: string): number | undefined {
+  const at = /^(\d+)-/.exec(load)?.[1]
+
+  return at === undefined ? undefined : Number(at)
+}
+
+/** How an office asks: `id` = its load, `state` = what it is to the folder (`Load`). */
+export type Load = {
+  id: string
+  /** `new`: it has not looked at the folder yet. `view`: it looked, and another office held it. `holds`: it holds the folder. */
+  state: 'new' | 'view' | 'holds'
+}
+
+/**
+ * Whether the load a beat of this process's own nonce names has taken the place of `mine`. An office that has only
+ * begun is the newest there is. After that the later of the two goes on: a beat of the old code that was on its way
+ * while the new code began must not end the new one. Two ids that do not say when they were made: the one that held
+ * the folder is the old one.
+ */
+function outlived(theirs: string | undefined, mine: Load | undefined): boolean {
+  if (theirs === undefined || mine === undefined || theirs === mine.id || mine.state === 'new') return false
+
+  const other = madeAt(theirs)
+  const own = madeAt(mine.id)
+
+  return other !== undefined && own !== undefined && other !== own ? other > own : mine.state === 'holds'
+}
+
+/**
+ * The office heartbeat (PROTOCOL 1 One office per office folder), row `office:<office>` → `{ nonce, beat, load }`.
+ * `mine` when there is no row, it is stale (its beat is 45 s old or more) or holds this nonce — and then `{ nonce,
+ * beat: now, load }` is written, unless this nonce's own beat is younger than 10 s; `other` when another nonce holds
+ * it with a fresh beat, and nothing is written.
+ *
+ * `load`: which load of the mod's code asks. A hot reload keeps the process and its nonce, and the loop of the old
+ * code can go on beside the new one when a hook of it was still under way. The new office writes its load at once,
+ * however young the beat is; the old one then reads a load that is not its own and gets `replaced`: nothing is
+ * written, and it is to end. A row without a load (an older Crew wrote it) counts as the same one.
  *
  * The key is spelled with `key(office)`, so two spellings of one folder share it. A beat from the future counts as
- * stale once it is 45 s off, so a clock that was set back cannot keep a dead office alive. The store has no
+ * stale once it is 45 s off, so a clock that was set back cannot keep a dead office alive. The registry has no
  * compare-and-set: of two sessions that start in the same moment both may answer `mine` once; the next beat of the
- * one that wrote first reads the other's nonce and answers `other`. A store that cannot be read or written is
+ * one that wrote first reads the other's nonce and answers `other`. A row that cannot be read or written is
  * logged and answers `mine`: the guard is against a second terminal, and failing it must not stop the only office.
  */
-export async function beat(sys: Sys, office: string, nonce: string, now: number): Promise<'mine' | 'other'> {
+export async function beat(sys: Sys, office: string, nonce: string, now: number, load?: Load): Promise<'mine' | 'other' | 'replaced'> {
   const name = `office:${key(office)}`
   const held = await stored(sys, name)
   const holder = str(held?.nonce)
   const last = num(held?.beat)
+  const theirs = str(held?.load)
 
   if (holder !== undefined && holder !== nonce && last !== undefined && Math.abs(now - last) < BEAT_FRESH_MS) return 'other'
+  if (holder === nonce && outlived(theirs, load)) return 'replaced'
+
+  // A load that is not named in the row yet names itself at once, but for one that goes on after an older Crew's row.
+  const named = load === undefined || theirs === load.id || (theirs === undefined && load.state === 'holds')
+
   // Its own beat is young enough to hold the folder until the next tick: nothing to write.
-  if (holder === nonce && last !== undefined && now >= last && now - last < BEAT_EVERY_MS) return 'mine'
+  if (holder === nonce && named && last !== undefined && now >= last && now - last < BEAT_EVERY_MS) return 'mine'
 
   try {
-    await sys.storeSet(name, { nonce, beat: now })
+    await sys.storeSet(name, { nonce, beat: now, ...(load === undefined ? {} : { load: load.id }) })
   } catch (error) {
-    sys.log(`store write of ${name} failed: ${error instanceof Error ? error.message : String(error)}`)
+    sys.log(`registry write of ${name} failed: ${error instanceof Error ? error.message : String(error)}`)
   }
 
   return 'mine'
 }
 
+/** Whether a newer load of the mod's code runs this process's office by now (`beat`). A look that writes nothing; a row that cannot be read answers false. */
+export async function replaced(sys: Sys, office: string, nonce: string, load: Load): Promise<boolean> {
+  const row = await stored(sys, `office:${key(office)}`)
+
+  return str(row?.nonce) === nonce && outlived(str(row?.load), load)
+}
+
 /**
  * Whether an office runs this folder now, whichever process it is in: its beat is younger than 45 s. A member's own
- * window asks (it draws `office closed`, and takes no run for going on, when none does). One store read; never rejects.
+ * window asks (it draws `office closed`, and takes no run for going on, when none does). One read of the registry; never rejects.
  */
 export async function officeAlive(sys: Sys, office: string, now: number): Promise<boolean> {
   const last = num((await stored(sys, `office:${key(office)}`))?.beat)
@@ -1251,7 +1404,7 @@ export async function officeAlive(sys: Sys, office: string, now: number): Promis
 
 /**
  * Whether an office other than this process's own holds the folder right now: a look at the beat that writes nothing
- * (a session that only asks must not take the folder from anybody). A store that cannot be read answers false.
+ * (a session that only asks must not take the folder from anybody). A row that cannot be read answers false.
  */
 export async function held(sys: Sys, office: string, nonce: string, now: number): Promise<boolean> {
   const found = await stored(sys, `office:${key(office)}`)
@@ -1263,14 +1416,17 @@ export async function held(sys: Sys, office: string, nonce: string, now: number)
 
 /**
  * The office of this nonce stops by itself (its session ends): its beat is made stale, so the next office on the
- * folder need not wait 45 s. Another nonce's beat is left alone. Never rejects.
+ * folder need not wait 45 s. Another nonce's beat is left alone, and so is that of a newer load of the same process.
+ * Never rejects.
  */
-export async function unbeat(sys: Sys, office: string, nonce: string): Promise<void> {
+export async function unbeat(sys: Sys, office: string, nonce: string, load?: Load): Promise<void> {
   const name = `office:${key(office)}`
 
   try {
-    if (str((await stored(sys, name))?.nonce) === nonce) await sys.storeSet(name, { nonce, beat: 0 })
+    const row = await stored(sys, name)
+
+    if (str(row?.nonce) === nonce && !outlived(str(row?.load), load)) await sys.storeSet(name, { nonce, beat: 0, ...(load === undefined ? {} : { load: load.id }) })
   } catch (error) {
-    sys.log(`store write of ${name} failed: ${error instanceof Error ? error.message : String(error)}`)
+    sys.log(`registry write of ${name} failed: ${error instanceof Error ? error.message : String(error)}`)
   }
 }

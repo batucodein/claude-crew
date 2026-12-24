@@ -2,8 +2,8 @@
 // the line a command reads on its standard input, and what a command's end means. Nothing here starts a command or
 // reads a file; what a hook is, and how one is written and listed, is src/core/harness.ts.
 
-import { MANAGER_TOOLS, MEMBER_TOOLS } from './frames'
-import { EVERY_TOOL, OWN_TOOLS, isFor, safeLine, safeText, secondsOf } from './harness'
+import { DEV_TOOLS, MANAGER_TOOLS, MEMBER_TOOLS } from './frames'
+import { COMMAND_TOOL, EVERY_TOOL, OWN_TOOLS, isFor, safeLine, safeText, secondsOf } from './harness'
 import type { Hook, HookWhen } from './harness'
 import { clip, completeLines, parseJson } from './text'
 
@@ -11,13 +11,15 @@ import { clip, completeLines, parseJson } from './text'
 // Which hooks apply
 // ---------------------------------------------------------------------------------------------------------------
 
-// The tools Crew registers, as the engine names them: `mcp__crew__send`, `…card`, `…work`, `…status`, `…spend`.
-const OWN_NAMES: readonly string[] = [...MANAGER_TOOLS, ...MEMBER_TOOLS].map(tool => `${OWN_TOOLS}${tool.name}`)
+// The tools Crew registers that no hook applies to, as the engine names them: `mcp__crew__send`, `…card`, `…work`,
+// `…status`, `…spend`, `…change`, `…release`. Not `…command`: it changes the team for the boss, and his hooks hold for it as for any tool.
+const OWN_NAMES: readonly string[] = [...MANAGER_TOOLS, ...MEMBER_TOOLS, ...DEV_TOOLS].map(tool => `${OWN_TOOLS}${tool.name}`).filter(name => name !== COMMAND_TOOL)
 
 /**
- * Whether a tool is one of Crew's own (`mcp__crew__send`). No hook applies to one: a guard on `*` must not keep a
- * member from reporting to its office. By its whole name, never by how it begins: a tool of another server that is
- * also called `crew` (`mcp__crew__shell`) is not Crew's, and a guard on `*` holds for it.
+ * Whether a tool is one of Crew's own that no hook applies to (`mcp__crew__send`): a guard on `*` must not keep a
+ * member from reporting to its office. The manager's `mcp__crew__command` is not one: his hooks hold for it. By its
+ * whole name, never by how it begins: a tool of another server that is also called `crew` (`mcp__crew__shell`) is
+ * not Crew's, and a guard on `*` holds for it.
  */
 export function ownTool(tool: string): boolean {
   return OWN_NAMES.includes(tool)

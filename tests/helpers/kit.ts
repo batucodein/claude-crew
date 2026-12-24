@@ -13,10 +13,11 @@
 // test wants the engine to do differently is a field of the machine (`entering`, `diskFull`, `places`, `live`), never
 // a second hook. And a child's stream that the plugin closes reaches the hook below only as its `next.signal`.
 
-import type { On } from 'claude-code'
+import type { On, SessionContextBreakdown } from 'claude-code'
 import { mock } from 'claude-code/testing'
 import type { MockClock } from 'claude-code/testing'
 
+import { registryDir, rowFile } from '../../src/io/registry'
 import { fakeGit } from './fakegit'
 import type { FakeGit } from './fakegit'
 import { fakeSys } from './fakesys'
@@ -41,6 +42,12 @@ export type RegisteredTool = { name: string; description: string; inputSchema: R
 export type Machine = {
   /** The disk (`files`, `links`), the store (`store`), and how commands and children behave (`onExec`, `onSpawn`). */
   sys: FakeSys
+  /**
+   * The registry as the plugin and every other Crew on this machine find it: files below the home folder, and behind
+   * them the rows of `sys.store` (the engine's `$.store`), which only an older Crew wrote. `get` answers a JSON copy;
+   * `set` is another process that writes a row, at once.
+   */
+  registry: { get: (key: string) => unknown; has: (key: string) => boolean; set: (key: string, value: unknown) => void; keys: () => string[] }
   /** Git on that machine: the repos `init.repos` names, each with one commit, on `main`. */
   git: FakeGit
   /** Time moves only when a test moves it; `settle()` lets work that is under way finish. */
@@ -54,9 +61,10 @@ export type Machine = {
   /**
    * What `$.session.usage()` answers besides: the session's running cost (`usd`; undefined = the host keeps no cost
    * ledger and names none), the tokens of the live window (undefined until its first answer) and the model's window.
-   * `error`: the reason the call rejects with. `reads`: how often the plugin asked.
+   * `error`: the reason the call rejects with. `reads`: how often the plugin asked. `skills`: what a call for the
+   * breakdown lists as the session's skills; undefined: the engine gives no breakdown.
    */
-  usage: { usd: number | undefined; tokens: number | undefined; window: number; error: string | undefined; reads: number }
+  usage: { usd: number | undefined; tokens: number | undefined; window: number; error: string | undefined; reads: number; skills?: { name: string; source: string }[] }
   /**
    * What `$.session.compact()` does. `asked`: how often the plugin called it. `error`: the call rejects (the engine
    * refuses while a turn runs; the reason the plugin reads is the test engine's own). `skip`: a hook vetoed it, with
@@ -104,8 +112,11 @@ export type Machine = {
   openError: string | undefined
   /** Every question the engine's dialog showed (`$.ui.ask`), with its labels. */
   dialogs: { question: string; labels: string[] }[]
-  /** What the boss does with such a dialog: the label he picks, or undefined (he closes it). A throw: the dialog could not be shown. */
-  pick: (question: string) => string | undefined
+  /**
+   * What the boss does with such a dialog: the label he picks, or undefined (he closes it). A throw: the dialog could
+   * not be shown, and the call is refused with the thrown reason. A promise: the dialog stays open until it settles (he answers later, or a rejection).
+   */
+  pick: (question: string) => string | undefined | Promise<string | undefined>
   /**
    * The prompt box: its draft (a test writes it as the engine does when it puts a dropped prompt back; the plugin's
    * `$.prompt.fill` writes it too), how often the plugin read it, and `held`: a dialog holds the keys, a fill is refused.
@@ -128,6 +139,11 @@ export type Machine = {
   steps: { name: string; input: unknown }[][]
   /** How many steps reached the model: each is one request. */
   requests: number
+}
+
+/** The file of a row of the registry on this machine. */
+function rowPath(key: string): string {
+  return `${registryDir(HOME) ?? ''}/${rowFile(key)}`
 }
 
 // The machines made since the last `rest()`. The tests of a file run one after another.
@@ -157,6 +173,16 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
   const clock = mock.clock(on, { now: NOON })
   const m: Machine = {
     sys,
+    registry: {
+      get: key => {
+        const text = sys.files.get(rowPath(key))
+
+        return text === undefined ? sys.store.get(key) : (JSON.parse(text) as { value?: unknown }).value
+      },
+      has: key => sys.files.has(rowPath(key)) || sys.store.has(key),
+      set: (key, value) => void sys.files.set(rowPath(key), `${JSON.stringify({ key, value })}\n`),
+      keys: () => [...new Set([...[...sys.files].flatMap(([path, text]) => (path.startsWith(`${registryDir(HOME) ?? ''}/`) ? [(JSON.parse(text) as { key: string }).key] : [])), ...sys.store.keys()])],
+    },
     git,
     clock,
     env: new Map(Object.entries({ HOME, ...init.env }).filter(([, value]) => value !== '')),
@@ -235,6 +261,24 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
 
     return { value: undefined }
   })
+  on('fs.remove', async (_, e) => {
+    tick('fs.remove', e.path)
+
+    return (await sys.remove(e.path)) ? { value: undefined } : { deny: `ENOENT: no such file or directory, unlink '${e.path}'` }
+  })
+  on('fs.rename', async (_, e) => {
+    tick('fs.rename', e.to)
+
+    if (m.diskFull) return { deny: `ENOSPC: no space left on device, rename '${e.from}'` }
+
+    try {
+      await sys.rename(e.from, e.to)
+
+      return { value: undefined }
+    } catch (error) {
+      return { deny: error instanceof Error ? error.message : String(error) }
+    }
+  })
   on('fs.list', async (_, e) => {
     tick('fs.list', e.path)
 
@@ -254,7 +298,7 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
     return { value: { kind: found.kind, size, mtimeMs: 0, isLink: found.path !== e.path, ...(e.resolve ? { realPath: found.path } : {}) } }
   })
 
-  // ---- $.store, $.env
+  // ---- $.store (where an older Crew kept the registry), $.env
   on('store.get', async (_, e) => {
     tick('store.get', e.key)
 
@@ -333,7 +377,7 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
   // How many model turns this conversation has had: 0 means its system prompt is yet to be sent.
   on('session.turns', () => ({ value: m.session.turns }))
   on('session.cwd', () => (m.session.cwdError === undefined ? { value: m.session.cwd } : { deny: m.session.cwdError }))
-  on('session.usage', () => {
+  on('session.usage', (_, e) => {
     m.usage.reads += 1
 
     if (m.usage.error !== undefined) return { deny: m.usage.error }
@@ -343,7 +387,7 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
     return {
       value: {
         startedAt: m.session.startedAt,
-        context: { window: m.usage.window, ...(tokens === undefined ? {} : { tokens, percent: Math.round((tokens / m.usage.window) * 100) }) },
+        context: { ...(e.breakdown === undefined || m.usage.skills === undefined ? {} : { breakdown: { skills: { skillFrontmatter: m.usage.skills } } as unknown as SessionContextBreakdown }), window: m.usage.window, ...(tokens === undefined ? {} : { tokens, percent: Math.round((tokens / m.usage.window) * 100) }) },
         rateLimits: [],
         ...(m.usage.usd === undefined ? {} : { cost: { usd: m.usage.usd } }),
       },
@@ -459,7 +503,7 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
 
     return { turnId: e.turnId, index: e.index, answer: '', toolUses, stopReason: 'tool_use' as const, usage: null }
   })
-  on('tool.call', (_, e) => {
+  on('tool.call', async (_, e) => {
     m.calls.push({ ...e })
 
     // The engine's dialog (as the test engine runs `$.ui.ask`: one question, the answer keyed by its text; a result
@@ -470,7 +514,14 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
       if (asked !== undefined) {
         m.dialogs.push({ question: asked.question, labels: asked.options.map(one => one.label) })
 
-        const picked = m.pick(asked.question)
+        let picked: string | undefined
+
+        // A dialog that cannot be shown is refused beneath the plugin, with the test's reason.
+        try {
+          picked = await m.pick(asked.question)
+        } catch (error) {
+          return { deny: error instanceof Error ? error.message : String(error) }
+        }
 
         if (picked !== undefined) return { result: { answers: { [asked.question]: picked } } } as never
       }

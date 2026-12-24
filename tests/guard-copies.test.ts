@@ -5,6 +5,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { guardPath, guardTool } from '../src/core/guard'
 import type { GuardCtx } from '../src/core/guard'
+import { EVERYTHING } from './helpers/rights'
 
 const OFFICE = '/Users/b/crew/shop'
 const PLUGIN_ROOT = '/Users/b/tools/crew'
@@ -20,6 +21,7 @@ const tree = (name: string): string => `${dir(name)}/repo`
 const SESSIONS = ['shop-catalog', 'shop-payments', 'shop-web', 'shop-backlog', 'shop-orders']
 
 const OFFICE_DENY = "That is the team's office or the crew tool itself; use the crew tools."
+const BESIDE_DENY = "In your folder of the office you change repo/ and SERVICE.md, nothing else. A scratch file belongs in the system's temp folder."
 const SETTINGS_DENY = "Ask the boss to change this repo's Claude settings."
 const OWN_DENY = "That file is the office's own; the boss changes the team with /crew."
 const MAIL_DENY = 'This turn was started by team mail. In it only the crew tools work, and Read, Glob, Grep, Edit and Write inside the office (writes: work/ and ARCHITECTURE.md). Anything else only the boss can ask for: say so in your last line.'
@@ -77,6 +79,7 @@ function manager(over: Partial<GuardCtx> = {}): GuardCtx {
       `${OFFICE}/open-shop.cmd`,
       `${OFFICE}/open-shop.command`,
       `${OFFICE}/open-shop.sh`,
+      ...['cmd', 'command', 'sh'].map(ext => `${OFFICE}/crew-back.${ext}`),
       `${OFFICE}/manager/.mcp.json`,
       ...[OFFICE, `${OFFICE}/manager`, `${OFFICE}/members`].flatMap(folder => [`${folder}/CLAUDE.md`, `${folder}/CLAUDE.local.md`, `${folder}/.claude`]),
     ],
@@ -119,13 +122,13 @@ describe('a member in a copy: its own folder (design E25)', () => {
     expect(guardTool(ME, 'Edit', { file_path: '../../../SERVICE.md', old_string: 'a', new_string: 'b' })).toBeUndefined()
     expect(bash(ME, 'echo "port 4001" >> ../../../SERVICE.md')).toBeUndefined()
     // Beside the copy: a file there would be read by its next session as its own (CLAUDE.md), or by nobody.
-    expect(write(ME, `${dir('catalog')}/NOTES.md`)).toBe(OFFICE_DENY)
-    expect(write(ME, `${dir('catalog')}/CLAUDE.md`)).toBe(OFFICE_DENY)
-    expect(write(ME, `${dir('catalog')}/SERVICE.md.bak`)).toBe(OFFICE_DENY)
-    expect(write(ME, `${dir('catalog')}/repo2/x`)).toBe(OFFICE_DENY)
-    expect(bash(ME, 'mkdir ../../../scratch')).toBe(OFFICE_DENY)
-    expect(bash(ME, 'cd ../../.. && rm -rf repo-old')).toBe(OFFICE_DENY)
-    expect(guardPath(ME, `${dir('catalog')}/*.md`, { write: true, search: false })).toBe(OFFICE_DENY)
+    expect(write(ME, `${dir('catalog')}/NOTES.md`)).toBe(BESIDE_DENY)
+    expect(write(ME, `${dir('catalog')}/CLAUDE.md`)).toBe(BESIDE_DENY)
+    expect(write(ME, `${dir('catalog')}/SERVICE.md.bak`)).toBe(BESIDE_DENY)
+    expect(write(ME, `${dir('catalog')}/repo2/x`)).toBe(BESIDE_DENY)
+    expect(bash(ME, 'mkdir ../../../scratch')).toBe(BESIDE_DENY)
+    expect(bash(ME, 'cd ../../.. && rm -rf repo-old')).toBe(BESIDE_DENY)
+    expect(guardPath(ME, `${dir('catalog')}/*.md`, { write: true, search: false })).toBe(BESIDE_DENY)
   })
 
   test('PROTOCOL 9: Claude’s settings stay the boss’s, in the copy and beside it', () => {
@@ -208,7 +211,7 @@ describe('a member in a copy: colleagues (design E25)', () => {
     expect(glob(ME, '../*/ledger.go')).toBe(reaches(`${tree('catalog')}/services`))
     expect(glob(ME, '**/.env', tree('catalog'))).toBe(reaches(tree('catalog')))
     // A tool nobody knows, given the top of the copy: taken as a search, as everywhere for a member.
-    expect(guardTool(ME, 'mcp__files__index', { root: tree('catalog') })).toBe(reaches(tree('catalog')))
+    expect(guardTool({ ...ME, rights: EVERYTHING }, 'mcp__files__index', { root: tree('catalog') })).toBe(reaches(tree('catalog')))
   })
 
   // Known and written into the design: commands stay best effort. Every path word of a member's command counts as a
@@ -451,6 +454,8 @@ describe('what only the boss may change in the office (design E25)', () => {
     '/open-shop.cmd',
     '/open-shop.command',
     '/open-shop.sh',
+    '/crew-back.cmd',
+    '/crew-back.command',
     '/manager/.claude/settings.json',
     '/manager/.claude/hooks/guard.sh',
     '/manager/.mcp.json',
@@ -526,7 +531,7 @@ describe('the new deny texts, word for word (design E25: the model acts on them)
     expect(guardTool(catalog(), 'Read', { file_path: `${SHOP}/go.mod` })).toBe("That folder is the owner's own copy. Work in your worktree.")
     expect(guardTool(catalog(), 'Bash', { command: 'git stash' })).toBe('Commit to your branch instead.')
     expect(guardTool(catalog(), 'Read', { file_path: `${tree('catalog')}/services/payments/ledger.go` })).toBe(`${tree('catalog')}/services/payments/ledger.go belongs to payments. Ask payments with the crew send tool (kind=ask).`)
-    expect(guardTool(catalog(), 'Write', { file_path: `${dir('catalog')}/NOTES.md`, content: '' })).toBe("That is the team's office or the crew tool itself; use the crew tools.")
+    expect(guardTool(catalog(), 'Write', { file_path: `${dir('catalog')}/NOTES.md`, content: '' })).toBe(BESIDE_DENY)
   })
 
   test('the manager', () => {

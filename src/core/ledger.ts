@@ -4,7 +4,7 @@
 // The office folds every envelope it reads. A member folds its own unread envelopes before it validates a send
 // (`policy.ts`), so both sides count the same way with the same code.
 
-import { budgetOf, findMember, isOpenWork, isSeat, workOf } from './config'
+import { budgetOf, devOf, findMember, isOpenWork, isSeat, teamOf, workOf } from './config'
 import { isAbs, norm } from './paths'
 import { firstLine, utcDay } from './text'
 import { BOSS, MANAGER, OFFICE, ONBOARD } from './types'
@@ -91,9 +91,9 @@ function isMember(crew: CrewFile, seat: string): boolean {
 }
 
 // The members a sender can name, as the end of a refusal. The tools carry no roster (PROTOCOL 7), so this is where a
-// model learns the names.
+// model learns the names. The member that changes Crew itself is none of them.
 function team(crew: CrewFile, from: string): string {
-  const names = crew.members.map(member => member.name).filter(name => name !== from)
+  const names = teamOf(crew).map(member => member.name).filter(name => name !== from)
 
   return names.length > 0 ? ` The team: ${names.join(', ')}.` : ''
 }
@@ -108,6 +108,16 @@ function article(kind: string): string {
   return /^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`
 }
 
+// The product's team and the member that changes Crew itself do not write to each other, in neither direction: a wish
+// about Crew comes from the boss, and what it is worth to him is not a colleague's to say.
+function acrossError(crew: CrewFile, from: string, to: string): string | undefined {
+  const dev = devOf(crew)?.name
+
+  if (dev === undefined || (from !== dev && to !== dev) || !isMember(crew, from) || !isMember(crew, to)) return undefined
+
+  return from === dev ? `you work on Crew itself, not on the product: ${to} is not yours to write to. Escalate a question.` : `${dev} works on Crew itself, not on the product. A wish or a fault about Crew goes in your report.`
+}
+
 // Rule 1: the kind is one this sender may send to this recipient; the recipient exists and is not the sender.
 function seatsError(ledger: Ledger, env: Envelope, crew: CrewFile): string | undefined {
   const { from, to, kind } = env
@@ -120,6 +130,10 @@ function seatsError(ledger: Ledger, env: Envelope, crew: CrewFile): string | und
   if (to === '' && (kind === 'reply' || kind === 'bounce')) return answerError(ledger, env) ?? `name the recipient: to=<seat>.${team(crew, from)}`
   if (to === '') return `name the recipient: to=<seat>.${team(crew, from)}`
   if (to === from) return 'you cannot write to yourself.'
+
+  const apart = acrossError(crew, from, to)
+
+  if (apart !== undefined) return apart
 
   switch (kind) {
     case 'order':
@@ -137,6 +151,8 @@ function seatsError(ledger: Ledger, env: Envelope, crew: CrewFile): string | und
       if (to === BOSS) return role === 'member' ? 'only the manager talks to the boss: send a report or an escalate.' : 'the boss reads your own answer: say it there, send is for the team.'
 
       if (role === 'member' && to === MANAGER) {
+        if (from === devOf(crew)?.name) return kind === 'ask' ? 'a question goes to the manager as kind=escalate with a category.' : 'put it in your report.'
+
         return kind === 'ask'
           ? 'a member reaches the manager with report or escalate: use kind=escalate with a category, or ask the colleague who owns it.'
           : 'a member reaches the manager with report or escalate: put it in your report.'
@@ -281,7 +297,7 @@ function needsError(ledger: Ledger, env: Envelope, crew: CrewFile): string | und
       const attach = env.attach ?? []
       const names = env.with ?? []
       const stray = attach.find(path => !attachOk(path, work))
-      const stranger = names.find(name => !isMember(crew, name))
+      const stranger = names.find(name => !teamOf(crew).some(member => member.name === name))
 
       if (attach.length > 3) return 'at most 3 attach files: merge them or put the rest in the text.'
       if (stray !== undefined) {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { MANAGER_TOOLS, MEMBER_TOOLS } from '../src/core/frames'
+import { DEV_TOOLS, MANAGER_TOOLS, MEMBER_TOOLS } from '../src/core/frames'
 import type { Hook } from '../src/core/harness'
 import { HOOKS_CLOSED, MAX_GUARD_INPUT, MAX_INPUT_TEXT, MAX_SAID, guardInput, guardedTools, hookEnd, hookInput, hookLineOf, hookNames, hookSaid, hooksFor, isGuarded, matchTexts, matches, noGuards, ownTool, whenBroken } from '../src/core/hooks'
 import type { HookCall, HookEnd } from '../src/core/hooks'
@@ -96,11 +96,18 @@ describe('which hooks apply to one tool call (G8)', () => {
     }
   })
 
+  test('the manager’s `mcp__crew__command` is no tool of that kind: a guard on `*` holds for it, and a hook may name it', () => {
+    expect(ownTool('mcp__crew__command')).toBe(false)
+    expect(ids(hooksFor([hook({ id: 1, tool: '*' })], call({ tool: 'mcp__crew__command', input: { command: 'fire orders' } })))).toEqual([1])
+    expect(ids(hooksFor([hook({ id: 2, tool: 'mcp__crew__command' })], call({ tool: 'mcp__crew__command', input: {} })))).toEqual([2])
+    expect(ids(hooksFor([hook({ id: 3, tool: 'Bash' })], call({ tool: 'mcp__crew__command', input: {} })))).toEqual([])
+  })
+
   test('Crew’s own tools are the ones it registers, by their whole names and no other: nothing slips past a guard on `*` by being named like one', () => {
     const every = [hook({ id: 1, tool: '*' })]
 
-    // Every tool Crew registers, for the manager and for a member, and nothing besides.
-    expect([...new Set([...MANAGER_TOOLS, ...MEMBER_TOOLS].map(tool => `mcp__crew__${tool.name}`))].sort()).toEqual(['mcp__crew__card', 'mcp__crew__send', 'mcp__crew__spend', 'mcp__crew__status', 'mcp__crew__work'])
+    // Every tool Crew registers, for the manager, for a member and for the one that changes Crew, and nothing besides.
+    expect([...new Set([...MANAGER_TOOLS, ...MEMBER_TOOLS, ...DEV_TOOLS].map(tool => `mcp__crew__${tool.name}`))].sort()).toEqual(['mcp__crew__card', 'mcp__crew__change', 'mcp__crew__command', 'mcp__crew__release', 'mcp__crew__send', 'mcp__crew__spend', 'mcp__crew__status', 'mcp__crew__work'])
 
     // A tool of another server that is also called `crew`, a name that only starts like Crew's, another case.
     for (const tool of ['mcp__crew__shell', 'mcp__crew__anything_new', 'mcp__crew__send_all', 'mcp__crew__', 'mcp__crew', 'mcp__crewcut__send', 'mcp__Crew__send', 'MCP__CREW__SEND', 'mcp__crew__Send', 'crew__send', 'send']) {

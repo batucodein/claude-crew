@@ -4,11 +4,12 @@
 
 // What the pane draws is stored in `$.state`, whose contract (types/index.d.ts) must be self-contained: those shapes
 // live there and are passed on here.
-import type { Kind, MailLine } from '../../types'
+import type { Kind, MailLine, RefusedRow } from '../../types'
 import type { BehindFacts } from './behind'
 import type { CoreMarks, CoreSync } from './coresync'
+import type { PermissionId, RemoteHost } from './permissions'
 
-export type { HookRow, InstructionRow, Kind, MailLine, PaneUi, Phase, SeatRow, View, WorkRow } from '../../types'
+export type { GearRow, HookRow, InstructionRow, KeptName, Kind, MailLine, PaneUi, Phase, RefusedRow, RightsRow, SeatRow, TurnNote, TypedPrompt, View, WorkRow } from '../../types'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Seats and settings
@@ -32,16 +33,16 @@ export type MemberSettings = {
   model: string | null
   effort: Effort | null
   permissionMode: string
-  /** Comma list for `--tools`; null = the engine's default tool set (then the messaging/scheduling tools are disallowed). */
+  /** Comma list for `--tools`; null = the engine's default tool set (then the messaging/scheduling tools are disallowed). What it may do adds to it and takes from it (`toolsOf` in src/core/config.ts). */
   tools: string | null
-  /** Load user-scope settings and plugins. Off adds `--setting-sources project,local`. */
-  userSettings: boolean
-  /** Load MCP servers. Off adds `--strict-mcp-config`. */
-  mcp: boolean
+  /** What it may do, by the catalog's ids, as far as that differs from the start of its kind (src/core/permissions.ts, PROTOCOL 19). */
+  may: Partial<Record<PermissionId, boolean>>
+  /** The skills, MCP servers and plugins assigned to it by name; `*` = every one the boss has. Nothing else of the kind is usable. */
+  skills: readonly string[]
+  servers: readonly string[]
+  plugins: readonly string[]
   /** Value for `--autocompact`, e.g. "200k". */
   autocompact: string | null
-  /** May push and open pull requests. Off puts the no-push variables in the run's environment. */
-  push: boolean
   /** What the seat may spend in one calendar month of the boss's own clock, in US dollars; null = no limit. */
   limit: number | null
   /** How full its conversation may get before the office compacts it between two jobs: a whole percentage (10 to 95) of where the engine would compact it; null = the team's growth rule alone. */
@@ -89,6 +90,8 @@ export type Member = {
    * brought from there for as long as that folder exists.
    */
   tree?: string
+  /** The member that changes Crew itself, which the office adds to every crew (`addDev`). One at most; found by this mark (`devOf`), never by its name. */
+  dev?: true
 }
 
 export type Work = { id: string; title: string; openedAt: number; closedAt: number | null; extraBudget: number }
@@ -351,6 +354,12 @@ export type SeatStats = {
    * Absent for every conversation that is not new, so a compaction gives nothing.
    */
   arrival?: { sessionId: string; left?: SeatRecord }
+  /** What was refused to a member (PROTOCOL 19), newest first, one row for each permission or name, at most 8. A row goes when the thing is given, when the boss takes it away once more, or after 14 days. */
+  refused?: RefusedRow[]
+  /** How often each of them had been refused when the manager was last told of it, under a report of the member's; by need. Absent: it was told of none. */
+  refusedTold?: Record<string, number>
+  /** The time of the newest line of the seat's file of refusals that is in the books: a row goes long before its line leaves the file, and must not come back with the next line. */
+  refusedAt?: number
 }
 
 /** What a seat last did, as its open row and the head of its next conversation say it. */
@@ -446,8 +455,8 @@ export type HostFile = {
 
 /** What lives only in memory. */
 export type Runtime = {
-  /** Seats with a run in progress. */
-  running: Record<string, { startedAt: number; activity: string; compact: boolean; batch: string[]; asked?: boolean }>
+  /** Seats with a run in progress. `works`: what a run of the member that changes Crew works on. */
+  running: Record<string, { startedAt: number; activity: string; compact: boolean; batch: string[]; asked?: boolean; works?: string[] }>
   /** Seats whose session id is live in another process; undefined = the check failed (nobody is able). */
   elsewhere: string[] | undefined
   /** A main-loop turn of the manager is running. */
@@ -477,14 +486,23 @@ export type Runtime = {
    * that only looks needs to `.crew/sync.json`. Absent = nobody has looked.
    */
   behind?: Record<string, BehindFacts>
+  /** The server each member's repository lies on, read off the address of its remote; a seat that is not named: another server, no repository, or not looked at yet. Memory only. */
+  hosts?: Record<string, RemoteHost>
+  /** What each member with an open session has from its next start only, as it is typed (`push`, `skill:x`). Memory only. */
+  later?: Record<string, string[]>
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // A member's own window (direct talk)
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Store key `window:<key(office)>:<seat>`: the beat a member's own session keeps while the boss has it open. */
-export type WindowBeat = { sessionId: string; at: number; open: boolean }
+/**
+ * Registry row `window:<key(office)>:<seat>`: the beat a member's own session keeps while the boss has it open.
+ * `later`: what the member has that this session was not started with (`push`, `skill:x`), so it works from the
+ * window's next start only. Absent where there is nothing of the kind, and in the beat of an older Crew.
+ * `from`: the window was moved to another session, and this is the conversation it went on from (PROTOCOL 14).
+ */
+export type WindowBeat = { sessionId: string; at: number; open: boolean; later?: string[]; from?: string }
 
 /**
  * One line of `<office>/.crew/window/<seat>.jsonl`: a turn the boss had with a member in its own window. Written only
@@ -636,6 +654,10 @@ export type Sys = {
   write: (path: string, text: string) => Promise<void>
   /** Entries of a folder; empty when it is missing. */
   list: (path: string) => Promise<DirEntry[]>
+  /** Removes one file or one empty folder. False when it could not (nothing is there, a folder that holds something, a file another process has open). Never rejects. */
+  remove: (path: string) => Promise<boolean>
+  /** Moves one regular file in one step, over a file that is at `to` already: a reader finds the old file or the new one, never half of one. Rejects when it cannot. */
+  rename: (from: string, to: string) => Promise<void>
   /** What a path is, with links resolved: its real path and kind; undefined when nothing is there. */
   real: (path: string) => Promise<{ path: string; kind: 'file' | 'dir' | 'other' } | undefined>
   /**
@@ -645,10 +667,19 @@ export type Sys = {
    */
   exec: (argv: string[], opts?: ExecOpts) => Promise<ExecEnd>
   spawn: (req: { argv: string[]; cwd: string; env: Record<string, string>; input: string }) => Child
+  /**
+   * The registry of this computer (src/io/registry.ts): rows of JSON by key, shared by every Crew on it, however each
+   * was loaded. Undefined for a key it has no row of. Rejects when there is a row and it cannot be read.
+   */
   storeGet: (key: string) => Promise<unknown>
   storeSet: (key: string, value: unknown) => Promise<void>
-  /** Every key the store holds. */
-  storeKeys: () => Promise<string[]>
+  /**
+   * Writes the row unless the registry's own file for this key holds exactly this value already, and answers whether
+   * it wrote. A row that only an older Crew's store holds does not count: another Crew would not find it there.
+   */
+  storeEnsure: (key: string, value: unknown) => Promise<boolean>
+  /** Every key the registry holds; with `prefix`, those that start with it. */
+  storeKeys: (prefix?: string) => Promise<string[]>
   /** One small-model classification; undefined when it could not be made. */
   classify: (text: string, labels: string[]) => Promise<string | undefined>
   /** A line for the debug log. */
@@ -657,6 +688,8 @@ export type Sys = {
   sleep: (ms: number) => Promise<void>
   /** The user's home folder, when the environment names one. */
   home: string | undefined
+  /** Where Claude Code keeps what is the boss's own: its folder (skills, plugins) and the file with the MCP servers. `CLAUDE_CONFIG_DIR` moves both; undefined when neither that nor the home folder is known. */
+  claude: { folder: string; file: string } | undefined
   /**
    * What this process's environment says about the ssh program git starts: `GIT_SSH_COMMAND` as `command`, `GIT_SSH`
    * as `program`; one that is unset or empty is left out. Read at each call, with no process.

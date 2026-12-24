@@ -424,6 +424,8 @@ describe('buildView', () => {
     expect(row(w, 'orders')).toMatchObject({ phase: 'idle', costUsd: 0.32, monthUsd: 0.32 })
     expect(row(w, 'payments')).toMatchObject({ costUsd: 0, monthUsd: 0 })
     expect(statusText(view(w)).split('\n')[1]).toBe('orders · idle · sonnet·medium · $0.32')
+    // A change to Crew that waits is the last line.
+    expect(statusText({ ...view(w), change: { text: 'change · a star · waits for orders', until: ' · waits for orders', now: true } })).toBe(`${statusText(view(w))}\nchange · a star · waits for orders`)
   })
 
   test('how full a member is: its conversation against the smaller of its model’s window and where the engine compacts it', () => {
@@ -782,6 +784,19 @@ describe('buildView: warm or cold, the price of the next prompt, what the seat l
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('statusText', () => {
+  test('behind a seat what it may do beyond the start of its kind and what it was refused; nothing where there is nothing', () => {
+    const plain = statusText(view(newWorld())).split('\n')
+    const w = tweak(newWorld(), d => {
+      d.crew.members = d.crew.members.map(one => (one.name === 'orders' ? { ...one, settings: { may: { push: true, 'read-remote': true, pr: true, run: false }, skills: ['products-manual'], servers: ['claude.ai Gmail'], plugins: ['manual@market'] } } : one))
+      ;(d.host.seats.orders ??= { runs: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, contextTokens: 0, baseline: 0, lastRunAt: 0, attempts: 0, directorySeen: 0, lastRequestAt: 0, model: '', cacheShort: false, launchKey: '' }).refused = [{ need: 'merge', what: 'gh pr merge 12', n: 2, at: d.now }]
+    })
+    const lines = statusText(view(w)).split('\n')
+
+    expect(lines[1]).toBe(`${plain[1]} · may push, read-remote, pr, skill:products-manual, "mcp:claude.ai Gmail", plugin:manual · refused merge 2×`)
+    expect([lines[0], ...lines.slice(2)]).toEqual([plain[0], ...plain.slice(2)])
+    expect(plain.join('\n')).not.toMatch(/may|refused/)
+  })
+
   test('one line per seat and per open work, compact', () => {
     let w = newWorld({ works: ['W-1', 'W-2'] })
 

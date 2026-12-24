@@ -96,6 +96,14 @@
 // there, sorted, also a ref below a word (`refs/remotes/origin/release` answers `refs/remotes/origin/release/2.5`),
 // and nothing (exit 0) when none is.
 //
+// Which commands ask the program `core.fsmonitor` names what changed in a folder was recorded from the same git on
+// 2026-12-23, in a lab folder outside the project, with a script that wrote down each start. Once each: `status`,
+// `ls-files` (with `--others` and with a file's name) and `worktree add`, asked in a linked working tree while the
+// setting stood in the file the main one shares with it. Never: `log`, `rev-parse`, `symbolic-ref`, `cat-file`,
+// `rev-list`, `merge-base`, `for-each-ref`, `branch -D`, `worktree list`, `worktree remove`, `worktree repair`; and
+// none of the first three with `-c core.fsmonitor=false` in the command. The fake starts no program: it writes each
+// start into the repo's `started`.
+//
 // A working tree's tracked files are the files below its folder on the fake disk, less what the repo lists as
 // untracked there. `worktree add -B … HEAD` writes them below the new folder (a folder exists on the fake disk once a
 // file lies in it) and remembers them as what the new branch holds; `worktree add <path> <branch>` writes what that
@@ -153,7 +161,7 @@ export type FakeRepo = {
    * declares what git said. A question with no answer here ends as every command the fake does not know.
    */
   core: Map<string, GitAnswer>
-  /** Every program a fetch would have started because the repository names it, as a real git ran it: the command of `core.alternaterefscommand`, a blank, the folder it was handed; the hook `reference-transaction` by its path, a blank, the word it was handed (`prepared`, `committed`). */
+  /** Every program git would have started because the repository names it, as a real git ran it: the command of `core.alternaterefscommand`, a blank, the folder it was handed; the hook `reference-transaction` by its path, a blank, the word it was handed (`prepared`, `committed`); the program of `core.fsmonitor`, a blank, the working tree git asked it about. */
   started: string[]
 }
 
@@ -284,6 +292,10 @@ export function fakeGit(fake: FakeSys): FakeGit {
     const { repo, tree, name } = at
     const files = (): string[] => tracked(repo, tree, name)
     const declared = repo.core.get(words.join(' '))
+    // A command that looks through a working tree, or writes one, asks the program its settings name.
+    const watcher = settings.get('core.fsmonitor') ?? repo.config.get('core.fsmonitor') ?? ''
+
+    if (watcher !== '' && watcher !== 'false' && (verb === 'status' || verb === 'ls-files' || (verb === 'worktree' && rest[0] === 'add'))) repo.started.push(`${watcher} ${tree}`)
 
     if (declared !== undefined) return declared
 
@@ -503,6 +515,9 @@ export function fakeGit(fake: FakeSys): FakeGit {
     // `git remote`: the remotes' names, a line each, in the order of their names; nothing without a remote.
     if (verb === 'remote' && rest.length === 0) return { code: 0, stdout: [...repo.remotes.keys()].sort().map(one => `${one}\n`).join(''), stderr: '' }
 
+    // `git remote -v`: two lines for each, what it is fetched from and what it is pushed to.
+    if (verb === 'remote' && rest.join(' ') === '-v') return { code: 0, stdout: [...repo.remotes].sort().map(([name, address]) => `${name}\t${address} (fetch)\n${name}\t${address} (push)\n`).join(''), stderr: '' }
+
     // `for-each-ref --format=%(refname) <ref>…`: the name of each ref that is one of the words or lies below one, in
     // the order of their names. Exit 0 with nothing when none is there.
     if (verb === 'for-each-ref' && rest[0] === '--format=%(refname)') {
@@ -644,6 +659,12 @@ export function fakeGit(fake: FakeSys): FakeGit {
     return answer
   }
 
+  // A copied file, with the time of the one it was made from (`cp -p`, robocopy).
+  const put = (stored: string, to: string): void => {
+    fake.files.set(to, fake.files.get(stored) ?? '')
+    fake.written.set(key(to), fake.written.get(key(stored)) ?? 0)
+  }
+
   const self: FakeGit = {
     repo: (top, init = {}) => {
       const known = repos.find(one => key(one.top) === key(top))
@@ -729,23 +750,35 @@ export function fakeGit(fake: FakeSys): FakeGit {
       if (program === 'mkdir' && args[0] === '-p') return note(argv, OK)
 
       if (program === 'cp' && args[0] === '-p') {
-        const [from = '', to = ''] = args.slice(1)
-        const stored = [...fake.files.keys()].find(name => key(name) === key(from))
+        // One file to a name, or several into a folder. The copy keeps the time of what it was made from.
+        const froms = args.slice(1, -1)
+        const to = args[args.length - 1] ?? ''
 
-        if (stored === undefined) return note(argv, { code: 1, stdout: '', stderr: `cp: ${from}: No such file or directory\n` })
+        for (const from of froms) {
+          const stored = [...fake.files.keys()].find(name => key(name) === key(from))
 
-        fake.files.set(to, fake.files.get(stored) ?? '')
+          if (stored === undefined) return note(argv, { code: 1, stdout: '', stderr: `cp: ${from}: No such file or directory\n` })
+
+          put(stored, froms.length > 1 || to.endsWith('/') ? join(to, basename(from)) : to)
+        }
 
         return note(argv, OK)
       }
 
       if (program === 'robocopy') {
-        const [fromDir = '', toDir = '', file = ''] = args
-        const stored = [...fake.files.keys()].find(name => key(name) === key(join(fromDir, file)))
+        const [fromDir = '', toDir = '', ...rest] = args
+        let some = false
 
-        if (stored !== undefined) fake.files.set(join(toDir, file), fake.files.get(stored) ?? '')
+        for (const file of rest.filter(word => !word.startsWith('/'))) {
+          const stored = [...fake.files.keys()].find(name => key(name) === key(join(fromDir, file)))
 
-        return note(argv, { code: stored === undefined ? 0 : 1, stdout: '', stderr: '' })
+          if (stored === undefined) continue
+
+          put(stored, join(toDir, file))
+          some = true
+        }
+
+        return note(argv, { code: some ? 1 : 0, stdout: '', stderr: '' })
       }
 
       if (program !== 'git') return undefined

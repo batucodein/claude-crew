@@ -38,7 +38,7 @@ const ended = (code: number, stderr = '', stdout = ''): ExecEnd => ({ code, stdo
 type Stand = { sys: FakeSys; hooks: Hooks; lines: HookLine[]; started: () => string[][]; stdin: () => (string | undefined)[] }
 
 /** One seat's hooks on a machine whose office holds `list` as its copy. `ends`: how the commands end (absent: with 0). */
-async function stand(list: Hook[] | undefined, ends: Ends = {}, over: { seat?: string; closed?: boolean; sys?: (sys: FakeSys) => Sys } = {}): Promise<Stand> {
+async function stand(list: Hook[] | undefined, ends: Ends = {}, over: { seat?: string; closed?: boolean; apart?: boolean; sys?: (sys: FakeSys) => Sys } = {}): Promise<Stand> {
   const sys = fakeSys()
   const lines: HookLine[] = []
 
@@ -50,7 +50,7 @@ async function stand(list: Hook[] | undefined, ends: Ends = {}, over: { seat?: s
     return end === undefined ? ended(0) : typeof end === 'function' ? end() : end
   })
 
-  const hooks = createHooks({ sys: over.sys?.(sys) ?? sys, office: OFFICE, seat: over.seat ?? 'orders', closed: over.closed ?? true, line: line => void lines.push(line) })
+  const hooks = createHooks({ sys: over.sys?.(sys) ?? sys, office: OFFICE, seat: over.seat ?? 'orders', closed: over.closed ?? true, ...(over.apart === undefined ? {} : { apart: over.apart }), line: line => void lines.push(line) })
 
   return { sys, hooks, lines, started: () => sys.execs.map(one => one.argv), stdin: () => sys.execs.map(one => one.opts.stdin) }
 }
@@ -94,6 +94,15 @@ describe('off means off: with no harness, with no hooks, and for a seat no hook 
     expect(await s.hooks.after(bash(), false)).toEqual([])
     expect(s.hooks.guarded('Bash')).toBe(false)
     expect(s.started()).toEqual([])
+  })
+
+  test('the session of the member that changes Crew (`apart`): a guard for `all` refuses there too, an `after` hook for `all` is not started, one that names it is', async () => {
+    const list = [hook({ id: 1 }), hook({ id: 2, kind: 'help', when: 'after' }), hook({ id: 3, for: ['crew-dev'], kind: 'help', when: 'after' })]
+    const s = await stand(list, { 1: ended(2, 'not this') }, { seat: 'crew-dev', apart: true })
+
+    expect((await s.hooks.before(bash())).deny).toContain('not this')
+    await s.hooks.after(bash(), false)
+    expect(s.started()).toEqual([['check', '1'], ['check', '3']])
   })
 
   test('a hook for another tool, for the other side of the call, or with a `match` the call does not hold, starts nothing', async () => {
@@ -470,6 +479,9 @@ describe('which hooks run for a call, and in which order (G8)', () => {
     expect(s.started()).toEqual([])
     expect((await s.hooks.before({ tool: 'Read', input: { file_path: 'a.ts' }, cwd: CWD })).deny).toBe("Refused by the boss's hook 1: no")
     expect((await s.hooks.before({ tool: 'mcp__github__create_issue', input: { title: 'x' }, cwd: CWD })).deny).toBe("Refused by the boss's hook 1: no")
+    // The manager's tool that changes the team is not one of them: his guard on `*` holds for it.
+    expect((await s.hooks.before({ tool: 'mcp__crew__command', input: { command: 'limit all none' }, cwd: CWD })).deny).toBe("Refused by the boss's hook 1: no")
+    expect(s.hooks.guarded('mcp__crew__command')).toBe(true)
   })
 
   test('a hook on `Bash` stands for `PowerShell` too, and the command is told the tool’s real name', async () => {

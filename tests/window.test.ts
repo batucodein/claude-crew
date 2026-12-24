@@ -53,6 +53,21 @@ describe('the beat of a member’s window', () => {
     expect(beatOf(null)).toBeUndefined()
   })
 
+  test('what waits for the window’s next start is read where it is there; anything else in its place is left out, and the beat still counts', () => {
+    const beat = { sessionId: SID, at: NOON, open: true }
+
+    expect(beatOf({ ...beat, later: ['push', 'skill:ux'] })).toEqual({ ...beat, later: ['push', 'skill:ux'] })
+    expect(beatOf({ ...beat, later: ['push', 7, ''] })).toEqual({ ...beat, later: ['push'] })
+    for (const later of [[], 'push', { push: true }, null]) expect(beatOf({ ...beat, later })).toEqual(beat)
+  })
+
+  test('the conversation a moved window went on from is read where it is there', () => {
+    const beat = { sessionId: SID, at: NOON, open: true }
+
+    expect(beatOf({ ...beat, from: 'before' })).toEqual({ ...beat, from: 'before' })
+    for (const from of ['', 7, null]) expect(beatOf({ ...beat, from })).toEqual(beat)
+  })
+
   test('written and read through the store; a store that fails reads as no window', async () => {
     const sys = fakeSys()
 
@@ -181,7 +196,7 @@ describe('the window’s command', () => {
   const HEADLESS = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--permission-prompts', 'none']
 
   test('the two flag lists are held together: a window’s flags are a run’s, less the headless ones and the conversation', () => {
-    const crews = [hired.crew, settings(hired.crew, { model: 'opus', effort: 'high', autocompact: '120k' }), settings(hired.crew, { userSettings: true, mcp: true, tools: 'Read,Bash' })]
+    const crews = [hired.crew, settings(hired.crew, { model: 'opus', effort: 'high', autocompact: '120k' }), settings(hired.crew, { may: { settings: true }, servers: ['*'], tools: 'Read,Bash' })]
 
     for (const crew of crews) {
       const member = crew.members[0]
@@ -200,30 +215,30 @@ describe('the window’s command', () => {
     }
   })
 
-  test('always `--plugin-dir`; `--settings` only when the manager’s session is fullscreen', () => {
+  test('always `--plugin-dir`, and the settings file of the window that was laid ready', () => {
     const member = hired.member
     const plain = windowArgv({ claude: ['claude'], crew: hired.crew, member, pluginRoot: '/Users/b/.claude/plugins/crew', office: OFFICE_DIR }).argv
-    const full = windowArgv({ claude: ['claude'], crew: hired.crew, member, pluginRoot: '/Users/b/.claude/plugins/crew', office: OFFICE_DIR, settings: `${OFFICE_DIR}/.crew/open/window.json` }).argv
+    const full = windowArgv({ claude: ['claude'], crew: hired.crew, member, pluginRoot: '/Users/b/.claude/plugins/crew', office: OFFICE_DIR, kit: { file: '/kit/orders.json', settings: '/kit/orders.window.json', strict: true } }).argv
 
     expect(plain.slice(plain.indexOf('--plugin-dir'), plain.indexOf('--plugin-dir') + 2)).toEqual(['--plugin-dir', '/Users/b/.claude/plugins/crew'])
     expect(plain).not.toContain('--settings')
-    expect(full.slice(-2)).toEqual(['--settings', `${OFFICE_DIR}/.crew/open/window.json`])
-    expect(full.slice(0, -2)).toEqual(plain)
+    expect(full.slice(full.indexOf('--settings'), full.indexOf('--settings') + 2)).toEqual(['--settings', '/kit/orders.window.json'])
+    expect(full.filter(word => word !== '--settings' && word !== '/kit/orders.window.json')).toEqual(plain)
   })
 
   test('the no-push variables, unless push is on; never the mark of a run', () => {
     const off = windowArgv({ claude: ['claude'], crew: hired.crew, member: hired.member, pluginRoot: '/tools/crew', office: OFFICE_DIR }).env
-    const pushing = settings(hired.crew, { push: true })
+    const pushing = settings(hired.crew, { may: { push: true, 'push-any': true } })
     const on = windowArgv({ claude: ['claude'], crew: pushing, member: pushing.members[0] ?? hired.member, pluginRoot: '/tools/crew', office: OFFICE_DIR }).env
 
-    expect(off).toEqual(Object.fromEntries(Object.entries(launchArgv({ claude: ['claude'], crew: hired.crew, member: hired.member, pluginRoot: '/tools/crew', office: OFFICE_DIR, fresh: false }).env).filter(([name]) => name.startsWith('GIT_') || name === 'GH_TOKEN')))
+    expect(off).toEqual(Object.fromEntries(Object.entries(launchArgv({ claude: ['claude'], crew: hired.crew, member: hired.member, pluginRoot: '/tools/crew', office: OFFICE_DIR, fresh: false }).env).filter(([name]) => !name.startsWith('CREW_') && !name.startsWith('CLAUDE_'))))
     expect(Object.keys(off)).toContain('GIT_CONFIG_COUNT')
     expect(on).toEqual({})
   })
 
   test('an office on Windows: git is told of long paths in every member session, push on or off (the copy lies deeper than his clone)', () => {
     const WIN = 'C:\\Users\\b\\crew\\shop'
-    const pushing = settings(hired.crew, { push: true })
+    const pushing = settings(hired.crew, { may: { push: true, 'push-any': true } })
     const on = windowArgv({ claude: ['claude'], crew: pushing, member: pushing.members[0] ?? hired.member, pluginRoot: 'C:\\tools\\crew', office: WIN }).env
     const off = windowArgv({ claude: ['claude'], crew: hired.crew, member: hired.member, pluginRoot: 'C:\\tools\\crew', office: WIN }).env
 
@@ -244,7 +259,7 @@ describe('the window’s command', () => {
   })
 
   test('crew.json `terminal`: a list of words is kept, anything else is the platform’s own way', () => {
-    expect(normalizeCrew({ ...hired.crew, terminal: ['wt.exe', '-d', '{dir}', 'cmd.exe', '/k', '{name}.cmd'] })?.terminal).toEqual(['wt.exe', '-d', '{dir}', 'cmd.exe', '/k', '{name}.cmd'])
+    expect(normalizeCrew({ ...hired.crew, terminal: ['wt.exe', '-d', '{dir}', 'cmd.exe', '/k', '.\\{name}.cmd'] })?.terminal).toEqual(['wt.exe', '-d', '{dir}', 'cmd.exe', '/k', '.\\{name}.cmd'])
     expect(normalizeCrew({ ...hired.crew, terminal: null })?.terminal).toBeUndefined()
     expect(normalizeCrew({ ...hired.crew, terminal: 'wt.exe' })?.terminal).toBeUndefined()
     expect(normalizeCrew({ ...hired.crew, terminal: [3, ''] })?.terminal).toBeUndefined()
@@ -395,10 +410,12 @@ describe('the platform and the terminal', () => {
     expect(platformOfUname('')).toBeUndefined()
   })
 
-  test('the start table: the bare script name, never a path', () => {
+  test('the start table: the script named from its own folder, never a full path', () => {
     const at = { name: 'orders', dir: '/o/.crew/open', script: '/o/.crew/open/orders.sh' }
 
-    expect(terminalArgv({ ...at, platform: 'windows' })).toEqual(['cmd.exe', '/d', '/c', 'start', 'cmd.exe', '/k', 'orders.cmd'])
+    // `.\` on Windows: where `NoDefaultCurrentDirectoryInExePath` is set, cmd does not look in the current folder for
+    // a name alone, and `/k orders.cmd` answers `'orders.cmd' is not recognized` in the folder that holds the file.
+    expect(terminalArgv({ ...at, platform: 'windows' })).toEqual(['cmd.exe', '/d', '/c', 'start', 'cmd.exe', '/k', '.\\orders.cmd'])
     expect(terminalArgv({ ...at, platform: 'mac' })).toEqual(['open', 'orders.command'])
 
     const linux = terminalArgv({ ...at, platform: 'linux' }) ?? []
@@ -418,9 +435,9 @@ describe('the platform and the terminal', () => {
   test('crew.terminal takes the table’s place: {script}, {dir} and {name} are filled in', () => {
     const at = { name: 'orders', dir: 'C:\\o\\.crew\\open', script: 'C:\\o\\.crew\\open\\orders.cmd' }
 
-    expect(terminalArgv({ ...at, platform: 'windows', custom: ['wt.exe', '-d', '{dir}', 'cmd.exe', '/k', '{name}.cmd'] })).toEqual(['wt.exe', '-d', 'C:\\o\\.crew\\open', 'cmd.exe', '/k', 'orders.cmd'])
+    expect(terminalArgv({ ...at, platform: 'windows', custom: ['wt.exe', '-d', '{dir}', 'cmd.exe', '/k', '.\\{name}.cmd'] })).toEqual(['wt.exe', '-d', 'C:\\o\\.crew\\open', 'cmd.exe', '/k', '.\\orders.cmd'])
     expect(terminalArgv({ ...at, platform: 'wsl', custom: ['my-term', '{script}'] })).toEqual(['my-term', 'C:\\o\\.crew\\open\\orders.cmd'])
-    expect(terminalArgv({ ...at, platform: 'windows', custom: null })).toEqual(['cmd.exe', '/d', '/c', 'start', 'cmd.exe', '/k', 'orders.cmd'])
+    expect(terminalArgv({ ...at, platform: 'windows', custom: null })).toEqual(['cmd.exe', '/d', '/c', 'start', 'cmd.exe', '/k', '.\\orders.cmd'])
   })
 })
 

@@ -209,7 +209,10 @@ describe('crew.json and a copy (design E24 step 6)', () => {
     // A desk in the member's own folder follows the office like a copy: its root is not written either.
     expect(stored.members[2]).toEqual({ name: 'backlog', kind: 'custom', sessionId: 's-backlog', tag: 'ba', hiredAt: 2000, started: false, paused: false, job: 'Keep the backlog.', settings: {} })
     expect(JSON.stringify(stored)).not.toContain(OFFICE)
-    expect({ ...stored, members: [] }).toEqual({ ...full, members: [] })
+    // The three switches of an older Crew are written shut: it does not know the permissions, and would open what is not there.
+    const shut = { push: false, mcp: false, userSettings: false }
+
+    expect({ ...stored, members: [] }).toEqual({ ...full, members: [], defaults: { service: { ...full.defaults.service, ...shut }, custom: { ...full.defaults.custom, ...shut } } })
     // The crew itself is left alone.
     expect(findMember(full, 'catalog')?.root).toBe(`${OFFICE}/members/catalog/repo/services/catalog`)
   })

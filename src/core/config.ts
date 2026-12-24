@@ -2,6 +2,8 @@
 // Pure: plain data in, plain data out. An edit returns a new CrewFile and leaves the one it was given alone.
 
 import { basename, isAbs, isUnc, isUnder, join, key, norm, safeName } from './paths'
+import { EVERY, PERMISSION_IDS, REMOTE_IDS, TOOL_IDS, allowed, beyondStart, denied, everyItem, permissionOf, reachesRemote, startMay } from './permissions'
+import type { Grant, Item, PermissionId, Rights, Stuck } from './permissions'
 import { clean, parseJson } from './text'
 import { BOSS, MANAGER, OFFICE, ONBOARD } from './types'
 import type { CrewFile, Effort, Member, MemberSettings, Policy, Price, Work } from './types'
@@ -45,19 +47,29 @@ export const SERVICE_DEFAULTS: MemberSettings = Object.freeze({
   effort: 'medium',
   permissionMode: 'auto',
   tools: LEAN_TOOLS,
-  userSettings: false,
-  mcp: false,
+  // Nothing beyond the start of its kind (`startMay`), and no skill, MCP server or plugin: local commits only (D18).
+  may: Object.freeze({}),
+  skills: Object.freeze([]),
+  servers: Object.freeze([]),
+  plugins: Object.freeze([]),
   autocompact: '200k',
-  // D18: local commits only, until the boss says otherwise for a member.
-  push: false,
   // No spend limit until the boss sets one (`/crew limit`).
   limit: null,
   // Compacted by the team's growth rule alone until the boss names a percentage (`/crew set <name> compactat=`).
   compactAt: null,
 })
 
-/** A custom member starts full: it needs the boss's connectors (D15). */
-export const CUSTOM_DEFAULTS: MemberSettings = Object.freeze({ ...SERVICE_DEFAULTS, tools: null, userSettings: true, mcp: true })
+/** A custom member starts with the engine's own tools. The boss's skills, servers and plugins are assigned to it by name like to any other (PROTOCOL 19). */
+export const CUSTOM_DEFAULTS: MemberSettings = Object.freeze({ ...SERVICE_DEFAULTS, tools: null })
+
+/** The job of the member that changes Crew itself. Also what it is known by, with its name, after a Crew that does not know the mark has rewritten the file. */
+export const DEV_JOB = 'Crew itself'
+
+/** The name of that member; `crew-dev-2`, `crew-dev-3` … where somebody has it already. */
+export const DEV_NAME = 'crew-dev'
+
+/** What that member has of its own: a strong model, for code it has not seen before, and the lean tools of a service. */
+const DEV_SETTINGS = Object.freeze({ model: 'opus', effort: 'high', tools: LEAN_TOOLS } satisfies Partial<MemberSettings>)
 
 /** What Windows keeps for itself as a file name, whatever the folder (PROTOCOL 1 Names). The same list as `safeName`'s. */
 const DEVICE_NAMES: readonly string[] = Object.freeze([
@@ -233,20 +245,55 @@ function readCompactAt(value: unknown): Read<number | null> {
   return Number.isInteger(percent) && percent >= 10 && percent <= 95 ? { value: percent } : { error: COMPACT_AT_ERROR }
 }
 
+/** What the member may do: the catalog's ids with a yes or a no. An id or a value that is none is left out: the start of its kind holds. */
+function readMay(value: unknown): Read<Partial<Record<PermissionId, boolean>>> {
+  if (says(value, 'default')) return RESET
+
+  const source = rec(value)
+
+  if (source === undefined) return { error: 'may is a list of permissions with yes or no.' }
+
+  const may: Partial<Record<PermissionId, boolean>> = {}
+
+  for (const id of PERMISSION_IDS) {
+    const read = source[id] === undefined ? undefined : readSwitch(id)(source[id])
+
+    if (read !== undefined && 'value' in read) may[id] = read.value
+  }
+
+  return { value: may }
+}
+
+/** How long the name of a skill, a server or a plugin may be. */
+const MAX_NAME = 160
+
+/** A list of names: one line each, sorted, each once; `*` alone stands for every one. */
+function readNames(name: string): (value: unknown) => Read<readonly string[]> {
+  return value => {
+    if (says(value, 'default')) return RESET
+    if (!Array.isArray(value)) return { error: `${name} is a list of names.` }
+
+    const names = value.flatMap(one => (typeof one === 'string' && one.trim() !== '' && one.trim().length <= MAX_NAME && !/[\p{Cc}"]/u.test(one) ? [one.trim()] : []))
+
+    return { value: names.includes(EVERY) ? [EVERY] : [...new Set(names)].sort() }
+  }
+}
+
 const READERS: { [K in keyof MemberSettings]: (value: unknown) => Read<MemberSettings[K]> } = {
   model: readModel,
   effort: readEffort,
   permissionMode: readMode,
   tools: readTools,
-  userSettings: readSwitch('userSettings'),
-  mcp: readSwitch('mcp'),
+  may: readMay,
+  skills: readNames('skills'),
+  servers: readNames('servers'),
+  plugins: readNames('plugins'),
   autocompact: readAutocompact,
-  push: readSwitch('push'),
   limit: readLimit,
   compactAt: readCompactAt,
 }
 
-const SETTING_KEYS: readonly (keyof MemberSettings)[] = ['model', 'effort', 'permissionMode', 'tools', 'userSettings', 'mcp', 'autocompact', 'push', 'limit', 'compactAt']
+const SETTING_KEYS: readonly (keyof MemberSettings)[] = ['model', 'effort', 'permissionMode', 'tools', 'may', 'skills', 'servers', 'plugins', 'autocompact', 'limit', 'compactAt']
 
 /** The settings found in `raw`: those with a usable value, those sent back to the default, and what was wrong with the rest. */
 function readSettings(raw: unknown): { set: Partial<MemberSettings>; reset: (keyof MemberSettings)[]; errors: string[] } {
@@ -270,6 +317,47 @@ function readSettings(raw: unknown): { set: Partial<MemberSettings>; reset: (key
   for (const name of SETTING_KEYS) take(name)
 
   return { set, reset, errors }
+}
+
+/** Every permission of the remote side, on or off: what the one switch `push` was before there was a catalog. */
+function remoteMay(on: boolean): Partial<Record<PermissionId, boolean>> {
+  return Object.fromEntries(REMOTE_IDS.map(id => [id, on]))
+}
+
+/**
+ * The settings of a crew.json that an older Crew may have written: its three switches `push`, `mcp` and `userSettings`
+ * are read as what they gave, as long as the file does not hold the newer keys. `old`: the defaults of a kind as that
+ * Crew wrote them for every office, which are no choice of the boss's and are not read.
+ */
+function settingsFrom(raw: unknown, old: { mcp?: true; userSettings?: true } = {}): Partial<MemberSettings> {
+  const source = rec(raw) ?? {}
+  const { set } = readSettings(source)
+  const switched = (name: 'push' | 'mcp' | 'userSettings'): boolean | undefined => {
+    const read = source[name] === undefined ? undefined : readSwitch(name)(source[name])
+
+    return read !== undefined && 'value' in read ? read.value : undefined
+  }
+  // A switch that is off is carried over too: a member's own "no" stands before a "yes" of its kind.
+  const push = switched('push')
+  const user = switched('userSettings')
+  const mcp = switched('mcp')
+  const may: Partial<Record<PermissionId, boolean>> = {
+    ...(push === undefined ? {} : remoteMay(push)),
+    ...(user === undefined || (user && old.userSettings === true) ? {} : { settings: user }),
+  }
+
+  return {
+    ...set,
+    ...(source.may === undefined && Object.keys(may).length > 0 ? { may } : {}),
+    ...(source.servers === undefined && mcp !== undefined && !(mcp && old.mcp === true) ? { servers: mcp ? [EVERY] : [] } : {}),
+  }
+}
+
+/** The defaults of a kind without the older switches that are off: off is the start itself, and `storedCrew` writes them so for an older Crew. */
+function onOnly(raw: unknown): unknown {
+  const source = rec(raw)
+
+  return source === undefined ? raw : Object.fromEntries(Object.entries(source).filter(([name, value]) => !(['push', 'mcp', 'userSettings'].includes(name) && value === false)))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -475,11 +563,24 @@ function memberOf(raw: unknown, crew: CrewFile, office: string | undefined): Mem
     started: source.started === true,
     paused: source.paused === true,
     ...(job !== '' ? { job } : {}),
-    settings: readSettings(source.settings).set,
+    settings: settingsFrom(source.settings),
     ...(copy === undefined ? {} : copy),
     ...(worktree === undefined ? {} : { worktree }),
     ...(copy !== undefined && isAbs(hired) && !isUnc(hired) && key(hired) !== key(copy.source) ? { tree: norm(hired) } : {}),
+    ...(kind === 'custom' && source.dev === true ? { dev: true as const } : {}),
   }
+}
+
+// One member at most has the mark. A Crew from before the mark drops it when it writes the file; the member is then
+// known by its name and its job together.
+function markDev(members: Member[]): Member[] {
+  const dev = members.find(member => member.dev === true) ?? members.find(member => member.kind === 'custom' && /^crew-dev(?:-\d+)?$/.test(member.name) && member.job === DEV_JOB)
+
+  return members.map(member => {
+    const { dev: _mark, ...plain } = member
+
+    return member === dev ? { ...plain, dev: true as const } : plain
+  })
 }
 
 function workFrom(raw: unknown): Work | undefined {
@@ -545,7 +646,7 @@ export function normalizeCrew(raw: unknown, office?: string): CrewFile | undefin
 
   if (source === undefined || source.v !== 1 || written === '') return undefined
 
-  // A product name is part of every run's argv (`-n <product>-<seat>`) and of a store key: a hand-edited one that is
+  // A product name is part of every run's argv (`-n <product>-<seat>`) and of a registry key: a hand-edited one that is
   // no valid name is read as its nearest safe form instead of turning the file into "not a crew".
   const product = productNameError(written) === undefined ? written : safeName(written)
 
@@ -559,8 +660,8 @@ export function normalizeCrew(raw: unknown, office?: string): CrewFile | undefin
     createdAt: num(source.createdAt, 0) ?? 0,
     manager: { sessionId: text(manager.sessionId), readRepos: manager.readRepos === true, ...('value' in managerLimit && managerLimit.value !== null ? { limit: managerLimit.value } : {}), ...('value' in managerAt && managerAt.value !== null ? { compactAt: managerAt.value } : {}) },
     defaults: {
-      service: { ...SERVICE_DEFAULTS, ...readSettings(defaults.service).set },
-      custom: { ...CUSTOM_DEFAULTS, ...readSettings(defaults.custom).set },
+      service: { ...SERVICE_DEFAULTS, ...settingsFrom(onOnly(defaults.service)) },
+      custom: { ...CUSTOM_DEFAULTS, ...settingsFrom(onOnly(defaults.custom), { mcp: true, userSettings: true }) },
     },
     policy: policyOf(source.policy),
     serviceDoc: serviceDocOf(source.serviceDoc),
@@ -580,6 +681,8 @@ export function normalizeCrew(raw: unknown, office?: string): CrewFile | undefin
 
     members.push(members.some(earlier => earlier.tag === member.tag) ? { ...member, tag: '' } : member)
   }
+
+  members = markDev(members)
 
   const retired: { name: string; tag: string }[] = []
 
@@ -627,9 +730,211 @@ export function normalizeCrew(raw: unknown, office?: string): CrewFile | undefin
 // Seats
 // ---------------------------------------------------------------------------------------------------------------
 
+function toolNames(list: string): string[] {
+  return list.split(',').filter(name => name !== '')
+}
+
+/** The start of a kind, with the four permissions that are a choice of tools read from the tool list where the boss set one (null = the engine's whole set, undefined = none was set). */
+function toldByTools(start: Record<PermissionId, boolean>, tools: string | null | undefined): Record<PermissionId, boolean> {
+  if (tools === undefined) return start
+
+  const names = tools === null || tools.trim() === '' ? undefined : toolNames(tools)
+
+  return { ...start, ...Object.fromEntries(TOOL_IDS.map(id => [id, names === undefined || permissionOf(id).tools.some(tool => names.includes(tool))])) }
+}
+
+/**
+ * What a member may do, every permission with a yes or a no: the start of its kind, then the kind's default, then its
+ * own. The four that are a choice of tools (`edit`, `run`, `web`, `agents`) begin with the tool list where the boss set
+ * one: a member with `tools=Read,Glob,Grep` may not change files, and the catalog says so. Over a list of the member's
+ * own, what was given to everybody (`/crew allow all agents`) does not come back; what was taken from everybody stays
+ * off, whatever the list holds, until it is given to that member by name.
+ */
+function mayOf(member: Member, base: MemberSettings, own: Partial<MemberSettings>): Record<PermissionId, boolean> {
+  const kind = member.kind === 'custom' && member.dev !== true ? 'custom' : 'service'
+  const shipped = (kind === 'custom' ? CUSTOM_DEFAULTS : SERVICE_DEFAULTS).tools
+  const tools = own.tools !== undefined ? own.tools : base.tools === shipped ? undefined : base.tools
+
+  const kinds = own.tools === undefined ? base.may : Object.fromEntries(Object.entries(base.may).filter(([id, on]) => on === false || !(TOOL_IDS as readonly string[]).includes(id)))
+
+  return { ...toldByTools(startMay(kind), tools), ...kinds, ...own.may }
+}
+
+/** What a member's own tool list holds and the member may not all the same, since it was taken from everybody: only its name behind `/crew allow` gives it. */
+export function listedOff(crew: CrewFile, member: Member): PermissionId[] {
+  if (member.settings.tools === undefined) return []
+
+  const listed = toldByTools(startMay(rightsKind(member)), member.settings.tools)
+  const { may } = rightsOf(crew, member)
+
+  return TOOL_IDS.filter(id => listed[id] && !may[id])
+}
+
+/** What a member may do and what is assigned to it, as everything but the settings themselves reads it (PROTOCOL 19). */
+export function rightsOf(crew: CrewFile, member: Member): Rights {
+  const settings = effective(crew, member)
+
+  return { may: wholeMay(settings), skills: [...settings.skills], servers: [...settings.servers], plugins: [...settings.plugins] }
+}
+
+/** The kind whose start and defaults a member has: the member that changes Crew stands with those of a repository. */
+export function rightsKind(member: Pick<Member, 'kind' | 'dev'>): 'service' | 'custom' {
+  return member.kind === 'custom' && member.dev !== true ? 'custom' : 'service'
+}
+
+function sameNames(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((name, at) => name === b[at])
+}
+
+/** The crew with exactly these rights for one member: written as its own only where they differ from what its kind has. */
+function withRights(crew: CrewFile, member: Member, rights: Rights): CrewFile {
+  const { may: _may, skills: _skills, servers: _servers, plugins: _plugins, ...kept } = member.settings
+  const bare: Member = { ...member, settings: kept }
+  const base = rightsOf({ ...crew, members: crew.members.map(one => (one === member ? bare : one)) }, bare)
+  const may = Object.fromEntries(PERMISSION_IDS.filter(id => rights.may[id] !== base.may[id]).map(id => [id, rights.may[id]]))
+  const settings: Partial<MemberSettings> = {
+    ...kept,
+    ...(Object.keys(may).length === 0 ? {} : { may }),
+    ...(sameNames(rights.skills, base.skills) ? {} : { skills: rights.skills }),
+    ...(sameNames(rights.servers, base.servers) ? {} : { servers: rights.servers }),
+    ...(sameNames(rights.plugins, base.plugins) ? {} : { plugins: rights.plugins }),
+  }
+
+  return { ...crew, members: crew.members.map(one => (one === member ? { ...member, settings } : one)) }
+}
+
+/** What `/crew allow` or `/crew deny` changed for one member. */
+export type RightsStep = {
+  name: string
+  /** What it has now and had not, or had and has not any more; empty when nothing changed. */
+  items: Item[]
+  /** `deny`: what had come along with something that went and stays. */
+  still: PermissionId[]
+  /** `deny`: names it has with something wider. */
+  stuck: Stuck[]
+  /** Its next prompt reads nothing of what is cached: the tool list, a server or the settings changed (`launchKey`). */
+  cold: boolean
+}
+
+/**
+ * `/crew allow` and `/crew deny` (PROTOCOL 19), the pane's press too. The names in `grants` are found already
+ * (src/core/gear.ts). `all`: the defaults of both kinds, so that a member hired later has the same, and every member
+ * that is there; the member that changes Crew is given nothing by `all`, and loses with the others. Each step is told
+ * once, in the order of the team.
+ */
+export function changeRights(crew: CrewFile, verb: 'allow' | 'deny', grants: readonly Grant[]): { crew: CrewFile; steps: RightsStep[] } | { error: string } {
+  const steps = new Map<string, RightsStep>()
+  const change = (rights: Rights, kind: 'service' | 'custom', grant: Grant): Omit<RightsStep, 'name' | 'cold'> & { rights: Rights } => {
+    if (verb === 'allow') {
+      const { rights: next, added } = allowed(rights, grant.everything ? everyItem() : grant.items)
+
+      return { rights: next, items: added, still: [], stuck: [] }
+    }
+
+    const { rights: next, removed, still, stuck } = denied(rights, [...(grant.everything ? beyondStart(rights, kind) : []), ...grant.items])
+
+    return { rights: next, items: removed, still, stuck }
+  }
+  let out = crew
+
+  const one = (name: string, grant: Grant, from: CrewFile): { error: string } | undefined => {
+    if (name === MANAGER) return { error: "the manager is your own session: it has what you have" }
+
+    const member = findMember(out, name)
+    const was = findMember(from, name)
+
+    if (member === undefined || was === undefined) return { error: `No member named ${name}.` }
+
+    const { rights, ...step } = change(rightsOf(from, was), rightsKind(was), grant)
+    const before = launchKey(effective(from, was))
+
+    out = withRights(out, member, rights)
+
+    const now = findMember(out, name)
+    const seen = steps.get(name)
+    const cold = now !== undefined && launchKey(effective(out, now)) !== before
+
+    steps.set(name, seen === undefined ? { name, ...step, cold } : { name, items: [...seen.items, ...step.items], still: [...new Set([...seen.still, ...step.still])], stuck: [...seen.stuck, ...step.stuck], cold: seen.cold || cold })
+
+    return undefined
+  }
+
+  for (const grant of grants) {
+    if (!grant.who.includes('all')) {
+      for (const name of grant.who) {
+        const failed = one(name, grant, out)
+
+        if (failed !== undefined) return failed
+      }
+      continue
+    }
+
+    const from = out
+    const base = (kind: 'service' | 'custom'): MemberSettings => {
+      const settings = from.defaults[kind]
+      const start = toldByTools(startMay(kind), settings.tools === (kind === 'custom' ? CUSTOM_DEFAULTS : SERVICE_DEFAULTS).tools ? undefined : settings.tools)
+      const { rights } = change({ may: { ...start, ...settings.may }, skills: [...settings.skills], servers: [...settings.servers], plugins: [...settings.plugins] }, kind, grant)
+
+      return { ...settings, may: Object.fromEntries(PERMISSION_IDS.filter(id => rights.may[id] !== start[id]).map(id => [id, rights.may[id]])), skills: rights.skills, servers: rights.servers, plugins: rights.plugins }
+    }
+
+    out = { ...out, defaults: { service: base('service'), custom: base('custom') } }
+
+    for (const member of from.members) {
+      const failed = verb === 'allow' && member.dev === true ? undefined : one(member.name, grant, from)
+
+      if (failed !== undefined) return failed
+    }
+
+    // Given to everybody, not to the member that changes Crew: it keeps what it had, whatever its kind has now.
+    const dev = verb === 'allow' ? from.members.find(member => member.dev === true) : undefined
+    const now = dev === undefined ? undefined : findMember(out, dev.name)
+
+    if (dev !== undefined && now !== undefined) out = withRights(out, now, rightsOf(from, dev))
+  }
+
+  return { crew: out, steps: [...steps.values()] }
+}
+
+/**
+ * What members of a crew.json from before the catalog had and have no longer, for the one line that says so at the first
+ * start: a custom member the boss's servers and settings, which were on unless the boss had turned them off, and whoever
+ * had the settings the plugins and, with the tool for them, the skills that came with those. Undefined for a file that
+ * knows the catalog.
+ */
+export function lostRights(raw: unknown): { name: string; words: string[] }[] | undefined {
+  const source = rec(raw)
+  const kinds = rec(source?.defaults)
+
+  if (source === undefined || rec(kinds?.custom)?.may !== undefined) return undefined
+
+  const members = Array.isArray(source.members) ? source.members.map(rec) : []
+
+  return members.flatMap(member => {
+    if (member === undefined || member.dev === true || typeof member.name !== 'string') return []
+
+    const custom = member.kind === 'custom'
+    const settings = rec(member.settings)
+    const defaults = rec(custom ? kinds?.custom : kinds?.service)
+    const on = (name: 'mcp' | 'userSettings'): boolean => (settings?.[name] ?? defaults?.[name] ?? custom) === true
+    const tools = [settings?.tools, defaults?.tools, custom ? null : LEAN_TOOLS].find(value => value !== undefined)
+    const skilled = typeof tools !== 'string' || toolNames(tools).includes(SKILL_TOOL)
+    // Its own switch, where the boss set one, is kept, and so is the default of those with a repository (`settingsFrom`):
+    // of the switches only what a custom member had by default is gone.
+    const words = [
+      ...(custom && on('mcp') && settings?.mcp === undefined ? ['mcp:*'] : []),
+      ...(custom && on('userSettings') && settings?.userSettings === undefined ? ['settings'] : []),
+      ...(on('userSettings') ? [...(skilled ? ['skill:*'] : []), 'plugin:*'] : []),
+    ]
+
+    return words.length === 0 ? [] : [{ name: member.name, words }]
+  })
+}
+
 /** The settings a member's next run starts with: its own overrides over the defaults of its kind. */
 export function effective(crew: CrewFile, member: Member): MemberSettings {
-  const base = crew.defaults[member.kind]
+  // The defaults of a kind are the product team's; the member that changes Crew falls back to what it came with.
+  const base = member.dev === true ? { ...SERVICE_DEFAULTS, ...DEV_SETTINGS } : crew.defaults[member.kind]
   const own = member.settings
 
   // `null` is a value of its own ("leave the flag out"); only a missing override falls through to the default.
@@ -638,10 +943,11 @@ export function effective(crew: CrewFile, member: Member): MemberSettings {
     effort: own.effort !== undefined ? own.effort : base.effort,
     permissionMode: own.permissionMode ?? base.permissionMode,
     tools: own.tools !== undefined ? own.tools : base.tools,
-    userSettings: own.userSettings ?? base.userSettings,
-    mcp: own.mcp ?? base.mcp,
+    may: mayOf(member, base, own),
+    skills: own.skills ?? base.skills,
+    servers: own.servers ?? base.servers,
+    plugins: own.plugins ?? base.plugins,
     autocompact: own.autocompact !== undefined ? own.autocompact : base.autocompact,
-    push: own.push ?? base.push,
     limit: own.limit !== undefined ? own.limit : base.limit,
     compactAt: own.compactAt !== undefined ? own.compactAt : base.compactAt,
   }
@@ -663,6 +969,16 @@ export function limitOf(crew: CrewFile, seat: string): number | null {
 /** The member with exactly this name. */
 export function findMember(crew: CrewFile, name: string): Member | undefined {
   return crew.members.find(member => member.name === name)
+}
+
+/** The member that changes Crew itself, by its mark; undefined in a crew that has none yet. */
+export function devOf(crew: CrewFile): Member | undefined {
+  return crew.members.find(member => member.dev === true)
+}
+
+/** The product's team: every member but the one that changes Crew itself. It is what `all` means, and whom the members know of. */
+export function teamOf(crew: CrewFile): Member[] {
+  return crew.members.filter(member => member.dev !== true)
 }
 
 /** `manager` or a member. */
@@ -896,13 +1212,37 @@ export function addMember(
 }
 
 /**
+ * Adds the member that changes Crew itself, at the end of the roster: a custom member at a desk of its own in the
+ * office, with settings of its own. Named `crew-dev`, or with the first number from 2 that is free where a member has
+ * that name or had it.
+ */
+export function addDev(crew: CrewFile, input: { office: string; sessionId: string; now: number }): { crew: CrewFile; member: Member } | { error: string } {
+  let name = DEV_NAME
+
+  for (let n = 2; seatNameError(name, crew) !== undefined; n++) name = `${DEV_NAME}-${n}`
+
+  const added = addMember(crew, { name, kind: 'custom', root: memberDir(input.office, name), office: input.office, protect: [], job: DEV_JOB, sessionId: input.sessionId, now: input.now })
+
+  if ('error' in added) return added
+
+  const member: Member = { ...added.member, settings: { ...DEV_SETTINGS }, dev: true }
+
+  return { crew: { ...crew, members: [...crew.members, member] }, member }
+}
+
+/**
  * The crew as crew.json holds it in the office `office`. A member that works in a copy is written without `root` and
  * `worktree`, and a custom member whose desk is its own folder in the office without `root`: they follow from the
  * office the file lies in, and are worked out again whenever it is read (`normalizeCrew`).
  */
 export function storedCrew(crew: CrewFile, office: string): Record<string, unknown> {
+  // An older Crew that reads this file knows none of the permissions, and takes a switch that is missing for its own
+  // default, which is "on" for a custom member: with these it opens nothing.
+  const closed = { push: false, mcp: false, userSettings: false }
+
   return {
     ...crew,
+    defaults: { service: { ...crew.defaults.service, ...closed }, custom: { ...crew.defaults.custom, ...closed } },
     members: crew.members.map(member => {
       if (member.source === undefined && !(member.kind === 'custom' && key(member.root) === key(memberDir(office, member.name)))) return member
 
@@ -947,11 +1287,17 @@ export function removeMember(crew: CrewFile, name: string): CrewFile | { error: 
  * What `setMember` takes. Wider than `Partial<MemberSettings>`: every setting also takes `'default'`, which a typed
  * effort or switch could not say otherwise.
  */
-export type MemberPatch = { [K in keyof MemberSettings]?: MemberSettings[K] | 'default' } & { paused?: boolean }
+export type MemberPatch = { [K in keyof MemberSettings]?: MemberSettings[K] | 'default' } & {
+  paused?: boolean
+  /** Permissions that go back to the start of the member's kind. */
+  drop?: readonly PermissionId[]
+}
 
 /**
- * Sets overrides; a value of `'default'` removes the override (any setting, also the two switches). Refuses an effort
- * outside EFFORTS and an unknown member, and any value that could not be one argv word.
+ * Sets overrides; a value of `'default'` removes the override (any setting). Refuses an effort outside EFFORTS and an
+ * unknown member, and any value that could not be one argv word. `may` is joined with what the member has, id by id. A
+ * new tool list says anew which of the four permissions that are a choice of tools hold, so their own yes or no goes; a
+ * yes only where the list does not hold it, since that yes may stand against a "no" for everybody.
  */
 export function setMember(crew: CrewFile, name: string, patch: MemberPatch): CrewFile | { error: string } {
   const member = findMember(crew, name)
@@ -967,6 +1313,15 @@ export function setMember(crew: CrewFile, name: string, patch: MemberPatch): Cre
   const settings: Partial<MemberSettings> = { ...member.settings, ...set }
 
   for (const key of reset) delete settings[key]
+
+  if (!reset.includes('may')) {
+    const listed = patch.tools === undefined || reset.includes('tools') ? undefined : toldByTools(startMay(rightsKind(member)), settings.tools)
+    const gone: readonly PermissionId[] = [...(patch.drop ?? []), ...(patch.tools === undefined ? [] : TOOL_IDS.filter(id => listed?.[id] !== true || member.settings.may?.[id] !== true))]
+    const may = { ...Object.fromEntries(Object.entries(member.settings.may ?? {}).filter(([id]) => !(gone as readonly string[]).includes(id))), ...set.may }
+
+    if (Object.keys(may).length > 0) settings.may = may
+    else delete settings.may
+  }
 
   const next: Member = { ...member, settings, paused: paused.value }
 
@@ -991,7 +1346,8 @@ export function setBase(crew: CrewFile, name: string, base: string): CrewFile | 
 /**
  * `/crew limit <name|manager> <usd|none|default>` and `/crew limit all <usd|none>`. A member: its own value, or with
  * `default` none of its own. The manager: its limit (`default` is none: it has no default but that). `all`: the
- * default of both kinds of member, not the manager's; `kept` names the members whose own value stands before it.
+ * default of both kinds of member, not the manager's and not that of the member that changes Crew; `kept` names the
+ * members whose own value stands before it.
  */
 export function setLimit(crew: CrewFile, who: string, word: string): { crew: CrewFile; kept: string[] } | { error: string } {
   const read = readLimit(word)
@@ -1009,7 +1365,7 @@ export function setLimit(crew: CrewFile, who: string, word: string): { crew: Cre
 
     const defaults = { service: { ...crew.defaults.service, limit: read.value }, custom: { ...crew.defaults.custom, limit: read.value } }
 
-    return { crew: { ...crew, defaults }, kept: crew.members.filter(member => member.settings.limit !== undefined).map(member => member.name) }
+    return { crew: { ...crew, defaults }, kept: teamOf(crew).filter(member => member.settings.limit !== undefined).map(member => member.name) }
   }
 
   const changed = setMember(crew, who, { limit: 'value' in read ? read.value : 'default' })
@@ -1032,8 +1388,11 @@ export function setCompactAt(crew: CrewFile, who: string, word: string): CrewFil
   return { ...crew, manager: 'value' in read && read.value !== null ? { ...manager, compactAt: read.value } : manager }
 }
 
-/** What the boss may call a setting. Looked up lower-cased and without leading dashes, so `--model` works too. */
-const SET_KEYS = new Map<string, keyof MemberSettings | 'paused'>([
+/** The settings as the line about an unknown one names them. */
+const SET_NAMES: readonly string[] = ['model', 'effort', 'mode', 'tools', 'autocompact', 'limit', 'compactat', 'paused']
+
+/** The settings `/crew set` knows by the word typed, lower-cased and without leading dashes, so `--model` works too. The three switches from before there was a catalog are read as what they gave (`switched`). */
+const SET_KEYS = new Map<string, keyof MemberSettings | 'paused' | 'push' | 'mcp' | 'userSettings'>([
   ['model', 'model'],
   ['effort', 'effort'],
   ['tools', 'tools'],
@@ -1056,11 +1415,28 @@ const SET_KEYS = new Map<string, keyof MemberSettings | 'paused'>([
   ['pause', 'paused'],
 ])
 
+/** What one of the three older switches gives or takes, as a patch; undefined for another key. */
+function switched(key: string, value: unknown): { patch: MemberPatch } | { error: string } | undefined {
+  if (key !== 'push' && key !== 'mcp' && key !== 'userSettings') return undefined
+
+  const read = readSwitch(key)(value)
+
+  if ('error' in read) return read
+  if (key === 'mcp') return { patch: { servers: 'reset' in read ? 'default' : read.value ? [EVERY] : [] } }
+  if (key === 'userSettings') return { patch: 'reset' in read ? { drop: ['settings'] } : { may: { settings: read.value } } }
+
+  // On gives what `/crew allow <name> push` gives, the member's own branches. Off takes all of the remote side, as it
+  // always did: who shuts the old switch means that nothing goes out.
+  return { patch: 'reset' in read ? { drop: REMOTE_IDS } : { may: read.value ? { push: true } : remoteMay(false) } }
+}
+
 /**
- * `model=opus effort=high`, `model opus effort high`, `mode=acceptEdits`, `tools=default`, `mcp=on`, `push=off`,
- * `user=on` (userSettings), `autocompact=150k`, `paused=true` … → a patch.
+ * `model=opus effort=high`, `model opus effort high`, `mode=acceptEdits`, `tools=default`, `autocompact=150k`,
+ * `paused=true` … → a patch.
  * A value of `none` (model, effort, autocompact) is null: leave that flag out. `tools=lean` is the lean list,
- * `tools=full` the engine's own set. A setting named twice keeps its last value.
+ * `tools=full` the engine's own set. A setting named twice keeps its last value. `push`, `mcp` and `user` are the
+ * switches from before there was a catalog of permissions: on gives what `/crew allow` with that word gives, off shuts
+ * all that the switch had stood for.
  */
 export function parseSet(words: string[]): { patch: MemberPatch } | { error: string } {
   const raw: Raw = {}
@@ -1072,7 +1448,7 @@ export function parseSet(words: string[]): { patch: MemberPatch } | { error: str
     const value = eq < 0 ? words[++i] : item.slice(eq + 1)
     const key = SET_KEYS.get(typed.replace(/^-+/, '').toLowerCase())
 
-    if (key === undefined) return { error: `Unknown setting "${typed}". Settings: ${SETTING_KEYS.join(', ')}, paused.` }
+    if (key === undefined) return { error: `Unknown setting "${typed}". Settings: ${SET_NAMES.join(', ')}. What a member may do: /crew allow, /crew deny.` }
     if (value === undefined || value.trim() === '') return { error: `${key} needs a value.` }
 
     raw[key] = value
@@ -1090,6 +1466,19 @@ export function parseSet(words: string[]): { patch: MemberPatch } | { error: str
 
   for (const key of reset) patch[key] = 'default'
 
+  for (const [key, value] of Object.entries(raw)) {
+    const one = switched(key, value)
+
+    if (one === undefined) continue
+    if ('error' in one) return one
+
+    const { may, drop, ...rest } = one.patch
+
+    Object.assign(patch, rest)
+    if (may !== undefined && may !== 'default') patch.may = { ...(patch.may === 'default' ? {} : patch.may), ...may }
+    if (drop !== undefined) patch.drop = [...(patch.drop ?? []), ...drop]
+  }
+
   return { patch: paused === undefined ? patch : { ...patch, paused: paused.value } }
 }
 
@@ -1106,6 +1495,18 @@ export function openWork(crew: CrewFile, title: string, now: number): { crew: Cr
   const work: Work = { id: `W-${n}`, title: title.replace(/\s+/g, ' ').trim(), openedAt: now, closedAt: null, extraBudget: 0 }
 
   return { crew: { ...crew, works: [...crew.works, work], nextWork: n + 1 }, work }
+}
+
+/** How the title of a wish about Crew itself begins: it is an ordinary work item, and this is what tells it from one of the product's. */
+export const WISH_TITLE = 'Crew: '
+
+/**
+ * The name of a wish in the store of Crew's code, which the offices of one computer share: which crew's it is, and which
+ * work item. A crew is told by its name and the time it was made: two may bear one name, and one that was deleted and
+ * made again counts from W-1 once more.
+ */
+export function wishName(crew: Pick<CrewFile, 'product' | 'createdAt'>, work: string): string {
+  return `${crew.product}-${crew.createdAt.toString(36)}/${work}`
 }
 
 /** Marks a work item closed. Refuses an unknown id and one that is closed already. */
@@ -1170,17 +1571,65 @@ export function raiseBudget(crew: CrewFile, work: string, extra: number): CrewFi
 // Launch (PROTOCOL 8)
 // ---------------------------------------------------------------------------------------------------------------
 
+/** Every permission with a yes or a no. `effective` gives them all; settings built by hand may hold a few, and the rest is told from the tool list and the start of a member with a repository. */
+function wholeMay(settings: MemberSettings): Record<PermissionId, boolean> {
+  return { ...toldByTools(startMay('service'), settings.tools === LEAN_TOOLS ? undefined : settings.tools), ...settings.may }
+}
+
+/** The skill tool of the engine: offered only to a member that has a skill or a plugin assigned. */
+const SKILL_TOOL = 'Skill'
+
+/**
+ * The engine's tools a member is started with (PROTOCOL 19): its tool list, less the tools of what it may not do, plus
+ * those of what it may (`edit`, `run`, `web`, `agents`), plus `Skill` where a skill or a plugin is assigned. `without`:
+ * a member with the engine's whole set, less these. The order is fixed: the same rights give the same bytes.
+ */
+export function toolsOf(settings: MemberSettings): { only: string[] } | { without: string[] } {
+  const may = wholeMay(settings)
+  const skilled = settings.skills.length > 0 || settings.plugins.length > 0
+  const shut = TOOL_IDS.filter(id => !may[id]).flatMap(id => [...permissionOf(id).tools])
+
+  if (settings.tools === null || settings.tools.trim() === '') return { without: [...FULL_DISALLOWED.split(','), ...shut, ...(skilled ? [] : [SKILL_TOOL])] }
+
+  const kept = toolNames(settings.tools).filter(name => !shut.includes(name) && name !== SKILL_TOOL)
+  // Of a permission's tools the first two are given: the rest are older names, or tools a member without a list has anyway.
+  const more = TOOL_IDS.filter(id => may[id] && !permissionOf(id).tools.some(tool => kept.includes(tool))).flatMap(id => permissionOf(id).tools.slice(0, id === 'agents' ? 1 : 2))
+
+  return { only: [...kept, ...more, ...(skilled ? [SKILL_TOOL] : [])] }
+}
+
+/**
+ * What the office laid ready for a member's session (src/io/kit.ts), as the flags name it. Every start has one; absent
+ * in a call that only asks for the flags: no MCP server is started then.
+ */
+export type Kit = {
+  /** The file the member's own session reads its lists from before it has a role (`CREW_KIT`). */
+  file: string
+  /** The settings file of this start (`kitSettings` in src/core/kit.ts): the one of a run, or the one of a window. */
+  settings: string
+  /** The boss's own file with their MCP servers, for `--mcp-config`: nothing is copied out of it. Absent: none of those is assigned. */
+  servers?: string
+  /** Only the servers of `servers` are looked at. False where one of the repository, of a plugin or a connector is assigned. */
+  strict: boolean
+  /** The folder the boss's skills were copied below, for a member that is not given its own folder in the office anyway. */
+  dir?: string
+  /** Skills of the boss's lie below the member's folder in the office. */
+  copied?: boolean
+}
+
 /**
  * PROTOCOL 8. `claude` is the resolved executable as argv prefix (usually one element). No free text in argv.
  *
  * The order is fixed and every flag comes from the settings alone, so two runs with the same settings start with the
  * same flags: the system prompt and tool list they produce are the prefix the prompt cache is keyed on. `--tools` and
  * `--disallowedTools` take any number of values, so each is followed by another flag or by nothing; the prompt itself
- * goes in on stdin.
+ * goes in on stdin. `change`: the wish about Crew this run works on, which its session learns from the environment.
  */
-export function launchArgv(input: { claude: string[]; crew: CrewFile; member: Member; pluginRoot: string; office: string; fresh: boolean }): { argv: string[]; env: Record<string, string> } {
+export function launchArgv(input: { claude: string[]; crew: CrewFile; member: Member; pluginRoot: string; office: string; fresh: boolean; change?: string; kit?: Kit }): { argv: string[]; env: Record<string, string> } {
   const { crew, member } = input
   const settings = effective(crew, member)
+  const rights = rightsOf(crew, member)
+  const tools = toolsOf(settings)
   // A settings object built by hand may carry an empty string; an empty argv element is never sent.
   const flag = (name: string, value: string | null): string[] => (value === null || value.trim() === '' ? [] : [name, value])
 
@@ -1199,9 +1648,9 @@ export function launchArgv(input: { claude: string[]; crew: CrewFile; member: Me
     `${crew.product}-${member.name}`,
     ...flag('--model', settings.model),
     ...flag('--effort', settings.effort),
-    // A member in a copy starts inside it, and its service document lies one folder up. Nobody answers its prompts,
-    // so the engine is told that folder is the member's too. Any number of values: the next flag ends them.
-    ...(member.worktree === undefined ? [] : ['--add-dir', memberDir(input.office, member.name)]),
+    // Nobody answers its prompts, so the engine is told that this folder is the member's too. Any number of values: the
+    // next flag ends them.
+    ...flag(ADD_DIR, extraDir(input.office, member, input.kit) ?? null),
     '--permission-mode',
     settings.permissionMode.trim() === '' ? SERVICE_DEFAULTS.permissionMode : settings.permissionMode,
     // Nobody sees a member's prompt: anything that would ask is denied at once (D17).
@@ -1214,9 +1663,12 @@ export function launchArgv(input: { claude: string[]; crew: CrewFile; member: Me
     // wrote the member's whole conversation to the cache again and left about 12,000 tokens of browser tools in it
     // (design F11).
     '--no-chrome',
-    ...(settings.tools !== null && settings.tools.trim() !== '' ? ['--tools', settings.tools] : ['--disallowedTools', FULL_DISALLOWED]),
-    ...(settings.userSettings ? [] : ['--setting-sources', 'project,local']),
-    ...(settings.mcp ? [] : ['--strict-mcp-config']),
+    ...('only' in tools ? ['--tools', tools.only.join(',')] : ['--disallowedTools', tools.without.join(',')]),
+    ...(rights.may.settings ? [] : ['--setting-sources', 'project,local']),
+    // What is assigned by name (PROTOCOL 19). Crew's mod in the member's session holds back whatever else these bring.
+    ...(input.kit?.servers === undefined ? [] : ['--mcp-config', input.kit.servers]),
+    ...(input.kit === undefined || input.kit.strict ? ['--strict-mcp-config'] : []),
+    ...(input.kit === undefined ? [] : ['--settings', input.kit.settings]),
     ...flag('--autocompact', settings.autocompact),
   ]
 
@@ -1228,32 +1680,65 @@ export function launchArgv(input: { claude: string[]; crew: CrewFile; member: Me
       // The mark of this seat's runs: every process a run starts inherits it, so what a run leaves running can be
       // found and ended (src/io/procs.ts). Unlike the two above, the session does not take it out of its environment.
       CREW_RUN: member.sessionId,
+      ...(input.change === undefined ? {} : { CREW_CHANGE: input.change }),
       // How long a finished `-p` run waits for background work the model started (it can be minutes otherwise).
       CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '1000',
-      ...gitEnv(settings.push, input.office),
+      ...(input.kit === undefined ? {} : { CREW_KIT: input.kit.file }),
+      ...remoteEnv(rights, input.office, false),
     },
   }
 }
 
 /**
- * The settings that decide the start of every request of a seat (G1): the model, the effort, the tool list, whether
- * MCP servers and whether the user's settings are loaded. Two runs with the same key send the same system prompt and
- * tools to the same model, so the second reads what the first cached; after a change of one of them nothing of the
- * old cache is read, whatever the clock says. Written as the flags are (`launchArgv`): a value that is left out of
- * the argv is the same as none.
+ * What stands at the start of every request of a member and is Crew's own text (the rules every member is started with,
+ * the texts of its tools): counted up whenever one of them changes, so that the books know that no conversation from
+ * before reads what it had cached. tests/frames.test.ts holds it to those texts.
+ */
+export const START_STAMP = 2
+
+/**
+ * The settings that decide the start of every request of a seat (G1): the model, the effort, the tool list, the MCP
+ * servers and plugins assigned (a plugin may bring servers), whether the user's settings are loaded, and Crew's own
+ * texts. Two runs with the same key send the same system prompt and tools to the same model, so the second reads what
+ * the first cached; after a change of one of them nothing of the old cache is read, whatever the clock says. Written as
+ * the flags are (`launchArgv`): a value that is left out of the argv is the same as none.
  *
- * not run: that these five are all that the cached start depends on (an update of Claude Code between two runs
- * changes it too, and the key does not see that).
+ * A skill more or less is not in it: only the first one changes the tool list (`Skill`), and the names of the others are
+ * told in a message at the end of the conversation (seen with a scripted model: every byte before it stayed the same).
+ *
+ * not run: that these are all that the cached start depends on (an update of Claude Code between two runs changes it
+ * too, and the key does not see that).
  */
 export function launchKey(settings: MemberSettings): string {
   const said = (value: string | null): string => (value === null ? '' : value.trim())
+  const tools = toolsOf(settings)
+  const without = 'without' in tools ? tools.without.slice(FULL_DISALLOWED.split(',').length) : []
 
-  return [said(settings.model), said(settings.effort), said(settings.tools), settings.mcp ? 'mcp' : '', settings.userSettings ? 'user' : ''].join('|')
+  return [
+    said(settings.model),
+    said(settings.effort),
+    'only' in tools ? tools.only.join(',') : without.map(name => `-${name}`).join(','),
+    settings.servers.join(','),
+    wholeMay(settings).settings ? 'user' : '',
+    settings.plugins.join(','),
+    `s${START_STAMP}`,
+  ].join('|')
 }
 
 /** A URL rewrite for pushes only: `url.<base>.pushInsteadOf = <prefix>` sends a push to `<prefix>…` to `<base>…`. */
 /** The flags of a run that only a headless start takes; the number is how many values follow the flag. */
 const HEADLESS: Readonly<Record<string, number>> = { '-p': 0, '--input-format': 1, '--output-format': 1, '--verbose': 0, '--permission-prompts': 1 }
+/** The flag that names a folder beside the one a session starts in. */
+const ADD_DIR = '--add-dir'
+
+/**
+ * The folder a member is given beside the one it starts in: one in a copy starts inside it, and its service document lies
+ * one folder up; for any other the one its skills were copied below, where there is one.
+ */
+export function extraDir(office: string, member: Member, kit: Pick<Kit, 'dir'> | undefined): string | undefined {
+  return kit?.dir ?? (member.worktree === undefined ? undefined : memberDir(office, member.name))
+}
+
 /** The two ways a start names its conversation. A window's script tries one, then the other, so its flag list has neither. */
 const NAMES_SESSION: readonly string[] = ['--session-id', '--resume']
 
@@ -1262,23 +1747,27 @@ const NAMES_SESSION: readonly string[] = ['--session-id', '--resume']
  * less the conversation's id (the script adds `--resume <id>`, then `--session-id <id>`). Built from `launchArgv`
  * itself, so the two lists cannot drift apart: a window that started with other flags would not share the runs'
  * prompt cache. `--plugin-dir` is always there (a lean member reads no user settings, so an installed mod would not
- * load). `settings`: a settings file the window is started with (the boss's fullscreen layout). `env`: the no-push
- * variables, unless push is on; a window carries no mark of a run.
+ * load). Its settings file is the window's own (`Kit.settings`), which the boss's fullscreen layout stands in too, and
+ * the folder that a run names with `--add-dir` (`KitSettings`): the engine reads one such file. `env`: what keeps the remote side shut as far as it is, and the kit; a window carries no mark of a run.
  */
-export function windowArgv(input: { claude: string[]; crew: CrewFile; member: Member; pluginRoot: string; office: string; settings?: string }): { argv: string[]; env: Record<string, string> } {
+export function windowArgv(input: { claude: string[]; crew: CrewFile; member: Member; pluginRoot: string; office: string; kit?: Kit }): { argv: string[]; env: Record<string, string> } {
   const run = launchArgv({ ...input, fresh: false })
   const flags = run.argv.slice(input.claude.length)
   const argv: string[] = [...input.claude]
 
   for (let at = 0; at < flags.length; at++) {
     const flag = flags[at] ?? ''
-    const skip = NAMES_SESSION.includes(flag) ? 1 : Object.hasOwn(HEADLESS, flag) ? HEADLESS[flag] : undefined
+    // The settings file names the folder, unless skills lie below it (`KitSettings`).
+    const named = flag === ADD_DIR && input.kit !== undefined && input.kit.copied !== true
+    const skip = NAMES_SESSION.includes(flag) || named ? 1 : Object.hasOwn(HEADLESS, flag) ? HEADLESS[flag] : undefined
 
     if (skip === undefined) argv.push(flag)
     else at += skip
   }
 
-  return { argv: [...argv, ...(input.settings === undefined ? [] : ['--settings', input.settings])], env: gitEnv(effective(input.crew, input.member).push, input.office) }
+  const env = { ...(input.kit === undefined ? {} : { CREW_KIT: input.kit.file }), ...remoteEnv(rightsOf(input.crew, input.member), input.office, true) }
+
+  return { argv, env }
 }
 
 const NO_PUSH_KEY = 'url.crew-no-push://blocked/.pushInsteadOf'
@@ -1286,40 +1775,59 @@ const NO_PUSH_KEY = 'url.crew-no-push://blocked/.pushInsteadOf'
 const NO_PUSH_FORMS = ['https://', 'http://', 'ssh://', 'git://', 'git@']
 
 /**
- * What makes a push fail whatever the command looks like (the guard's text rule is only the readable message). It is a
+ * What makes a push fail whatever the command looks like (the guard's rule is only the readable message). It is a
  * seat belt, not a wall: a run that sets about removing these variables can (the guard refuses the plain ways), and the
  * wall is the credentials the run can reach. Git
  * reads `GIT_CONFIG_COUNT` pairs as config (git 2.31+): each rewrites the push URL of one remote form to a scheme no
- * transport handles, so `git push` exits 128 and fetch is untouched. An invalid `GH_TOKEN` goes before the stored gh
- * login, and no prompt can ask for another credential.
+ * transport handles, so `git push` exits 128 and fetch is untouched.
  */
-function noPushEnv(): Record<string, string> {
-  const env: Record<string, string> = { GIT_TERMINAL_PROMPT: '0', GH_TOKEN: 'crew-no-push', GIT_CONFIG_COUNT: String(NO_PUSH_FORMS.length) }
+function noPushPairs(): [string, string][] {
+  return NO_PUSH_FORMS.map(form => [NO_PUSH_KEY, form])
+}
 
-  NO_PUSH_FORMS.forEach((form, i) => {
-    env[`GIT_CONFIG_KEY_${i}`] = NO_PUSH_KEY
-    env[`GIT_CONFIG_VALUE_${i}`] = form
+/** What stands in the place of a login: `gh` and the Azure DevOps extension of `az` read it before the one that is stored. */
+export const NO_LOGIN = 'crew-no-push'
+
+/** The names of git's settings that stand first among the pairs a member's session is started with (`remoteEnv`). */
+export const MEMBER_PAIRS: readonly string[] = [NO_PUSH_KEY, 'push.default', 'core.longpaths']
+
+/**
+ * What git, `gh` and `az` read from the environment of a member's session (a run, and its own window), by what it may
+ * do on the remote side (PROTOCOL 19):
+ * - no push: the pairs that rewrite the push address. With `push` alone, `push.default=nothing`: a bare `git push`,
+ *   which the guard cannot see inside a script, names no branch and fails.
+ * - nothing of the remote side at all: a login that is none in place of the stored one. With one permission on, the
+ *   member's programs can reach the boss's login, and the guard alone keeps the others apart. (An `az` that is signed in
+ *   with `az login` does not read the variable first: there it is the guard alone in any case.)
+ * - a run has nobody to ask for a password: git's own prompt and the windows of Git Credential Manager are off. So they
+ *   are in a window that may not push; in one that may, the boss sits there.
+ * - for an office on Windows (its folder stands under a drive letter or on a share), one pair that turns
+ *   `core.longpaths` on. Git for Windows stops at 260 characters unless that is on for the very command, and a member's
+ *   copy lies deeper than the boss's clone (`<office>\members\<name>\repo\…`): the checkout of the hire has the switch
+ *   (src/io/git.ts), and without this pair the member's own `git switch`, `git add` and `git status` would answer
+ *   `Filename too long` for the files the hire could check out.
+ */
+export function remoteEnv(rights: Pick<Rights, 'may'>, office: string, window: boolean): Record<string, string> {
+  const { may } = rights
+  const pushes = may.push || may['push-any']
+  const windows = /^[A-Za-z]:/.test(office) || isUnc(office)
+  const pairs: [string, string][] = [
+    ...(pushes ? [] : noPushPairs()),
+    ...(pushes && !may['push-any'] ? [['push.default', 'nothing'] as [string, string]] : []),
+    ...(windows ? [['core.longpaths', 'true'] as [string, string]] : []),
+  ]
+  const env: Record<string, string> = {
+    ...(window && pushes ? {} : { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }),
+    ...(reachesRemote(rights) ? {} : { GH_TOKEN: NO_LOGIN, AZURE_DEVOPS_EXT_PAT: NO_LOGIN }),
+    ...(pairs.length === 0 ? {} : { GIT_CONFIG_COUNT: String(pairs.length) }),
+  }
+
+  pairs.forEach(([key, value], i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = key
+    env[`GIT_CONFIG_VALUE_${i}`] = value
   })
 
   return env
-}
-
-/**
- * What git reads from the environment of a member's session (a run, and its own window): the no-push pairs unless
- * push is on, and, for an office on Windows (its folder stands under a drive letter or on a share), one pair more
- * that turns `core.longpaths` on. Git for Windows stops at 260 characters unless that is on for the very command, and
- * a member's copy lies deeper than the boss's clone (`<office>\members\<name>\repo\…`): the checkout of the hire
- * has the switch (src/io/git.ts), and without this pair the member's own `git switch`, `git add` and `git status`
- * would answer `Filename too long` for the files the hire could check out.
- */
-function gitEnv(push: boolean, office: string): Record<string, string> {
-  const env = push ? {} : noPushEnv()
-
-  if (!/^[A-Za-z]:/.test(office) && !isUnc(office)) return env
-
-  const at = Number(env.GIT_CONFIG_COUNT ?? '0')
-
-  return { ...env, GIT_CONFIG_COUNT: String(at + 1), [`GIT_CONFIG_KEY_${at}`]: 'core.longpaths', [`GIT_CONFIG_VALUE_${at}`]: 'true' }
 }
 
 /**

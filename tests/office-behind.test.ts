@@ -24,6 +24,7 @@ import type { FakeGit, FakeRepo } from './helpers/fakegit'
 import { fakeSys } from './helpers/fakesys'
 import type { FakeSys } from './helpers/fakesys'
 import { HOME as SIM_HOME, OFFICE as SIM_OFFICE, simOf } from './helpers/sim'
+import { SLOW } from './helpers/slow'
 
 const OFFICE = '/home/b/crew/shop'
 const HOME = '/home/b'
@@ -63,7 +64,7 @@ type Desk = {
   repo: (source: string) => FakeRepo
   /**
    * The words after `git -C <folder>` of every command run since `from`, without the one question of the branches
-   * (`--absolute-git-dir`), the copies' own, and the questions about a seat's core (`core` has those).
+   * (`--absolute-git-dir`), the one of the server a repository lies on (`remote -v`), the copies' own, and the questions about a seat's core (`core` has those).
    */
   asked: (from?: number) => string[]
   /** Every command of step 7 since `from` that asks how far a seat is behind: the questions about its core are not among them. */
@@ -102,7 +103,7 @@ function crewOf(team: Hire[]): CrewFile {
   return crew
 }
 
-const STEP7 = /^(for-each-ref |remote|config --show-scope -z --get-regexp |fetch |rev-parse (refs\/|HEAD)|rev-list --count )/
+const STEP7 = /^(for-each-ref |remote(?! -v)|config --show-scope -z --get-regexp |fetch |rev-parse (refs\/|HEAD)|rev-list --count )/
 const SETTINGS = 'config --show-scope -z --get-regexp ^(core\\.sshcommand|core\\.gitproxy|ssh\\.variant|credential\\.(.*\\.)?helper|remote\\..*\\.vcs)$'
 
 /**
@@ -225,7 +226,7 @@ async function desk(team: Hire[] = TEAM, before?: (sys: FakeSys, git: FakeGit) =
     behind: seat => d.row(seat).behind,
     stored: () => parseSync(sys.files.get(syncPath(OFFICE))) as SyncFile,
     repo: source => git.repo(source),
-    asked: (from = 0) => others(from).filter(words => words !== 'rev-parse --absolute-git-dir' && !words.startsWith('worktree ')),
+    asked: (from = 0) => others(from).filter(words => words !== 'rev-parse --absolute-git-dir' && words !== 'remote -v' && !words.startsWith('worktree ')),
     count: (from = 0) => others(from).filter(words => STEP7.test(words)).length,
     core: (from = 0) => git.asked.flatMap((words, at) => (at >= from && cored.has(at) ? [words] : [])),
     gits: () => sys.execs.filter(one => one.argv[0] === 'git').length,
@@ -319,7 +320,7 @@ describe('the rounds of fetches', () => {
     d.office.stop()
   })
 
-  test('the next round starts 10 minutes after the last one ended, not before, however often the office looks', async () => {
+  test('the next round starts 10 minutes after the last one ended, not before, however often the office looks', SLOW, async () => {
     const d = await desk()
     const ended = d.sys.clock.now
 

@@ -10,6 +10,7 @@ import { fakeGit } from './helpers/fakegit'
 import type { FakeGit } from './helpers/fakegit'
 import { fakeSys } from './helpers/fakesys'
 import type { FakeSys } from './helpers/fakesys'
+import { SLOW } from './helpers/slow'
 
 // The branch a seat's folder stands on now (G11), in the office's cycle: the real office on the machine in memory,
 // git played from recorded answers (tests/helpers/fakegit.ts). The pure part is in tests/head.test.ts, the reading
@@ -171,7 +172,7 @@ describe('the office reads the branch of every seat’s folder at each look (G11
     d.office.stop()
   })
 
-  test('the cost over time: an hour of looks asks git about a folder outside every repository once a minute at most, and about a known one never again', async () => {
+  test('the cost over time: an hour of looks asks git about a folder outside every repository once a minute at most, and about a known one never again', SLOW, async () => {
     const d = await desk()
 
     for (let n = 0; n < 240; n++) await d.look(15 * SECOND)
@@ -513,7 +514,7 @@ describe('a member that works in a copy', () => {
     d.office.stop()
   })
 
-  test('a copy’s HEAD that could not be read at one look and reads again at the next: the row shows it at once, and git is asked about the folder once more when its minute has passed', async () => {
+  test('a copy’s HEAD that could not be read at one look and reads again at the next: the row shows it at once, and git is asked about the folder once more when its minute has passed', SLOW, async () => {
     const d = await desk()
 
     // Git was asked about every folder at the start; this look comes within that minute.

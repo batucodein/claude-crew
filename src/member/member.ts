@@ -5,30 +5,40 @@
 import { CONTEXT_DOC_CHARS, CONTEXT_SECTION_CHARS, arrivalContext, docSection, leftText } from '../core/arrival'
 import { leftOf, turnRecord } from '../core/books'
 import { cardLine, directoryText, normalizeCard, renderCard } from '../core/cards'
-import { effective, findMember, limitOf } from '../core/config'
-import { copyDoc } from '../core/copies'
+import { effective, findMember, limitOf, rightsKind, rightsOf, teamOf } from '../core/config'
+import { branchPrefix, copyDoc } from '../core/copies'
 import { draftOf } from '../core/draft'
-import { MEMBER_RULES, NOT_SENT, memberIdentity, receipt } from '../core/frames'
-import { guardTool } from '../core/guard'
-import { emptyHarness, harnessDelivery } from '../core/harness'
+import { DEV_TOOLS, MANAGER_TOOLS, MEMBER_RULES, MEMBER_TOOLS, NOT_SENT, devClone, memberIdentity, receipt } from '../core/frames'
+import { granted, judgeTool } from '../core/guard'
+import { byName, emptyHarness, harnessDelivery } from '../core/harness'
 import { headFolders } from '../core/head'
 import type { Head } from '../core/head'
-import type { GuardCtx } from '../core/guard'
+import type { GuardCtx, Refusal } from '../core/guard'
+import { SHUT, heldTo, laterItems, readKit, withSaid } from '../core/kit'
+import type { KitFile } from '../core/kit'
 import { openTo } from '../core/ledger'
 import { dirname, join, key } from '../core/paths'
+import { PERMISSION_IDS, itemWord, mayUseServer, needLabel, rightsText } from '../core/permissions'
+import type { Item, Rights } from '../core/permissions'
+import { hasNeed } from '../core/refused'
 import { NO_CARD_REFUSAL, TRIAGE_LABELS, TRIAGE_REFUSAL, needsTriage, validate } from '../core/policy'
 import { dayBefore, localMonth, utcDay } from '../core/text'
-import { ONBOARD } from '../core/types'
+import { ONBOARD, PLUGIN } from '../core/types'
 import type { CrewFile, Member, Sys, View, WindowLine } from '../core/types'
 import { waitingLine, windowView } from '../core/view'
 import { arrivedInWindow, isOpen, officeUse, toldInWindow, unbookedUsd } from '../core/window'
 import { lookOn } from '../io/behind'
+import { checksOf } from '../io/checks'
+import { codeOf, deliveredAt } from '../io/code'
 import { headsOf, wordsOf } from '../io/git'
-import { appendOutbox, loadCards, loadCrew, loadHarness, loadHost, loadLedger, newHost, officeAlive, officePaths, readOutbox, readServiceDoc, saveCard, serviceDocPath } from '../io/office'
+import { appendOutbox, loadCards, loadCrew, loadHarness, loadHost, loadLedger, newHost, officeAlive, officePaths, readOutbox, readServiceDoc, registerSeat, saveCard, serviceDocPath } from '../io/office'
+import { appendRefused } from '../io/refused'
 import { refsOf } from '../io/refs'
-import { realPaths } from '../io/real'
+import { claudePlaces, realPaths } from '../io/real'
 import { localOffset } from '../io/sys'
 import { appendWindow, readBeat, readWindow, writeBeat } from '../io/window'
+import { createReleaser } from './release'
+import type { Releaser, ReleaserDeps } from './release'
 
 export type MemberDeps = {
   sys: Sys
@@ -37,8 +47,25 @@ export type MemberDeps = {
   cwd: string
   pluginRoot: string
   sessionId: string
+  /**
+   * The conversations this session's window held the seat under before a `/clear` typed there started `sessionId`,
+   * as the registry's row of the new one has them (`cleared`): the mod was loaded anew before the office followed the
+   * clear, and crew.json still names one of these.
+   */
+  from?: string[]
+  /** The conversation this session's own was moved from (PROTOCOL 14): one of `from`, and the same conversation, so what it was told this one was told. */
+  moved?: string
   /** A run the office started (CREW_SEAT was set), not a session the boss opened by hand. */
   hosted: boolean
+  /**
+   * What the session was started with (PROTOCOL 19), as it holds itself to it. Absent: a session of the member's opened
+   * without Crew's own script. Nothing is held back in it, and what the boss gives works at once.
+   */
+  kit?: KitFile
+  /** The member that changes Crew itself: the wish this run works on (`CREW_CHANGE`). */
+  change?: string
+  /** What that member releases with. Left out, the store and the checks of this computer; a test names its own. */
+  crewCode?: Pick<ReleaserDeps, 'code' | 'checks'>
   /** Minutes east of UTC at a moment: the zone the month of a spend limit is counted in. Left out, the machine's own; a test names one. */
   offsetMin?: (ts: number) => number
 }
@@ -47,8 +74,20 @@ export type MemberSide = {
   start: () => Promise<boolean>
   send: (input: Record<string, unknown>) => Promise<string>
   card: (input: Record<string, unknown>) => Promise<string>
-  /** Deny reason for a tool call, or undefined. `cwd`: the session's working folder now, when the caller knows it. */
+  /** This session holds the seat of the member that changes Crew itself: it has the tool `release` in place of `card`. */
+  isDev: () => boolean
+  /** The tool `release` (src/member/release.ts). Never rejects. */
+  release: (input: Record<string, unknown>, agent: boolean) => Promise<string>
+  /** The boss typed a prompt in the member's own window: what the one that changes Crew has to know of its clone before it reads the first. Undefined for every other member. Never rejects. */
+  typed: () => Promise<string | undefined>
+  /**
+   * Deny reason for a tool call, or undefined. `cwd`: the session's working folder now, when the caller knows it. A
+   * refusal that a permission or a name would have lifted is written down for the office (PROTOCOL 19); that this could
+   * not be written is logged and changes nothing.
+   */
   guard: (tool: string, input: Record<string, unknown>, cwd?: string) => Promise<string | undefined>
+  /** The boss gave this member exactly this call (PROTOCOL 19), so Claude Code's own question about it is answered with yes. Asked only of a call that `guard` let pass. False whenever that cannot be told. */
+  granted: (tool: string, input: Record<string, unknown>, cwd?: string) => Promise<boolean>
   sections: () => { rules: string; identity: string }
   /**
    * A session the boss opened by hand: the office is using this seat right now (a run, or a compaction), by its books
@@ -82,7 +121,13 @@ export type MemberSide = {
    */
   adopt: (sessionId: string) => void
   /**
-   * A member's own window: its beat in the store (design E20), `open: false` when it leaves the seat or ends, and
+   * The same moment as `adopt`, for the registry: the new conversation gets a row for the seat, with the
+   * conversations before it, so that the mod finds the seat again when it is loaded anew before the office has
+   * followed the clear. No row for a seat that was let go. Never rejects.
+   */
+  cleared: (sessionId: string) => Promise<void>
+  /**
+   * A member's own window: its beat in the registry (design E20), `open: false` when it leaves the seat or ends, and
    * when the team file no longer names one of this session's conversations for the seat. After a beat that said
    * closed on leaving, none says open; a beat of a conversation this session never held is left as it is. Never rejects.
    */
@@ -104,7 +149,8 @@ export type MemberSide = {
   /**
    * A member's own window (G7): what the boss's next prompt carries of his instructions for this seat, as context
    * beside it. `text`: the seat's whole list as the office's copy of the harness holds it (never his own file), or
-   * the line that says he took it back. Undefined when the conversation this session holds now has read the list as
+   * the line that says they took it back; and the same way what the member may do beyond its own folder (PROTOCOL 19),
+   * as it is in this session: what works from its next start only is told as that. Each of the two only when it changed. Undefined when the conversation this session holds now has read the list as
    * it is, and when that cannot be told (the copy or the books cannot be read: the next prompt asks again).
    *
    * What the conversation has read: the digest a prompt of this session delivered and no line has carried yet; else
@@ -150,6 +196,9 @@ export type MemberSide = {
 /** What a member's own window knows of a turn that ended: its cost and the session's, the engine's figures, whether it changed files, the member's answer. */
 export type WindowTurn = Pick<WindowLine, 'usd' | 'total' | 'in' | 'out' | 'model' | 'context' | 'window' | 'changed' | 'text'>
 
+/** The tools Crew itself registers, in any session of its: its own hooks answer each of them before anything else can. */
+const CREW_NAMES: ReadonlySet<string> = new Set([...MANAGER_TOOLS, ...MEMBER_TOOLS, ...DEV_TOOLS].map(one => `mcp__${PLUGIN}__${one.name}`))
+
 const CANNOT = 'The crew guard could not read the team file; nothing was run.'
 
 // The team file is read again for the guard at most this often: a hire during a long run is rare, a file read on
@@ -160,10 +209,19 @@ export function createMember(deps: MemberDeps): MemberSide {
   const { sys, office, seat } = deps
   let crew: CrewFile | undefined
   let me: Member | undefined
+  // A session that was started without a kit: the one the office laid last says what the servers are, not what the
+  // session was started with.
+  let laid: KitFile | undefined
+  /** Where Claude Code keeps what is the boss's own: looked up once. */
+  let claudes: string[] | undefined
+  // What a kit that could not be read says is only what this session holds back: names. Its tools and its login came with
+  // the flags and the environment of the same start.
+  const startedWith = deps.kit === SHUT ? { ...SHUT, may: [...PERMISSION_IDS] } : deps.kit
+  let delivered: string | undefined
   let loadedAt = 0
   // The conversations this session has held the seat under: the one it took it with, and each one a `/clear` typed
   // in the member's own window started. The last is the one it holds now.
-  const held = [deps.sessionId]
+  const held = [...(deps.from ?? []), deps.sessionId]
   // A member's own window: when the last turn of the conversation it holds now ended, and which model answered it.
   let answered = { at: 0, model: '' }
   // A member's own window (G7): what a prompt gave a conversation of the boss's instructions, until a line carries it.
@@ -177,6 +235,8 @@ export function createMember(deps: MemberDeps): MemberSide {
   // A member's own window (step 7): what this session has read of each seat's two commits. It only looks: it never
   // asks git about them and counts nothing (`lookOn`).
   const refs = refsOf(sys)
+  // The member that changes Crew itself: made when the team file has said that this seat is its.
+  let releaser: Releaser | undefined
   // Kept from the first successful read: a later read of crew.json that fails must not change the system prompt (a
   // changed section re-bills the whole conversation).
   let identity: string | undefined
@@ -203,9 +263,19 @@ export function createMember(deps: MemberDeps): MemberSide {
 
     crew = got.crew
     me = found
+    // Read as often as the roster: the first wish on this computer writes it while other members are at work.
+    delivered = (await deliveredAt(sys))?.folder
+    claudes ??= await claudePlaces(sys, deps.cwd)
+    if (deps.kit === undefined) laid = readKit(await sys.read(officePaths(office).kit(seat)).catch(() => undefined))
     loadedAt = await sys.now()
     // Who this session is does not change while it lives; the text is part of every request's cached prefix.
     identity ??= memberIdentity(found, got.crew)
+
+    if (found.dev === true && releaser === undefined) {
+      releaser = createReleaser({ sys, office, seat, pluginRoot: deps.pluginRoot, hosted: deps.hosted, ...(deps.change === undefined ? {} : { change: deps.change }), ...(deps.crewCode ?? { code: codeOf(sys), checks: claude => checksOf(sys, claude) }) })
+
+      if (deps.hosted && deps.change !== undefined) releaser.begin()
+    }
 
     return 'ok'
   }
@@ -233,7 +303,9 @@ export function createMember(deps: MemberDeps): MemberSide {
       const today = utcDay(now)
       const ledger = await loadLedger(sys, office)
       const recent = await readOutbox(sys, office, seat, [dayBefore(today), today])
-      const draft = draftOf(seat, input)
+      const plain = draftOf(seat, input)
+      // A run of the member that changes Crew is about one wish. What it says is about that one, however many are open.
+      const draft = deps.change === undefined || plain.work !== undefined || plain.re !== undefined ? plain : { ...plain, work: deps.change }
       // PROTOCOL 3 Reports: the tool fills `re` with the order this run read, so it has to know the run's batch.
       const batch = draft.kind === 'report' ? await batchOf() : undefined
       const verdict = validate(draft, { from: seat, crew, ledger, recent, now, ...(batch === undefined ? {} : { batch }) })
@@ -250,7 +322,7 @@ export function createMember(deps: MemberDeps): MemberSide {
 
       const sent = await appendOutbox(sys, office, seat, me.tag, verdict.draft)
       // A report that leaves the member no other order to work on ends its turn: the receipt says so.
-      const last = sent.kind === 'report' && !openTo(ledger, seat).some(item => item.kind === 'order' && item.id !== sent.re && item.state === undefined)
+      const last = sent.kind === 'report' && !openTo(ledger, seat).some(item => item.kind === 'order' && item.id !== sent.re && item.state === undefined && (deps.change === undefined || item.work === deps.change))
 
       endNow = last && deps.hosted && batch !== undefined
 
@@ -267,7 +339,7 @@ export function createMember(deps: MemberDeps): MemberSide {
       if (loaded === 'unreadable') return 'The team file cannot be read right now; try again.'
       if (crew === undefined || me === undefined) return 'This session is not on the team any more.'
 
-      const names = crew.members.map(one => one.name)
+      const names = teamOf(crew).map(one => one.name)
       const of = typeof input.of === 'string' && input.of.trim() !== '' ? input.of.trim() : undefined
       const writes = ['purpose', 'stack', 'owns', 'provides', 'consumes', 'ask_me'].some(key => input[key] !== undefined)
 
@@ -301,54 +373,120 @@ export function createMember(deps: MemberDeps): MemberSide {
     }
   }
 
+  /** The conversation held now is the one of this id: by its own id, or by the one it had before it was moved here. */
+  const isHeld = (id: string | undefined): boolean => {
+    const now = held[held.length - 1]
+
+    return id !== undefined && (id === now || (now === deps.sessionId && id === deps.moved))
+  }
+
+  /** Of what the member may do now that which this session was started with. A session that was opened without a kit holds nothing back. */
+  const started = (rights: Rights): Rights => (deps.kit === undefined ? rights : heldTo(rights, deps.kit))
+
+  /** What the names of this member's own branches start with. */
+  const ownBranches = (mine: Member): string => (mine.kind === 'service' && mine.worktree === undefined ? 'crew/' : branchPrefix(seat))
+
+  /** What the guard judges a call by; undefined when there is no team file to judge by. */
+  async function judged(at: string): Promise<(GuardCtx & { rights: Rights }) | undefined> {
+    // Fails closed (PROTOCOL 9): when the team file cannot be read again, `load` leaves no roster to judge by.
+    if (crew === undefined || me === undefined || (await sys.now()) - loadedAt > ROSTER_MS) await load()
+    if (crew === undefined || me === undefined) return undefined
+
+    const team = crew
+    const mine = me
+    // The boss's own folders: every repo a copy is made of, and the working tree a hire was typed in when that is
+    // another one of his.
+    const sources = [...new Set(team.members.flatMap(one => (one.source === undefined ? [] : [one.source, ...(one.tree === undefined ? [] : [one.tree])])))]
+    // A colleague's own place: its repo or desk, or its whole folder in the office when it works in a copy. Where
+    // both work in copies of one repo, the colleague's path lies in this member's own copy too, and is the
+    // colleague's there. (The roster refuses two members of one repo whose paths overlap, so that path never covers
+    // this member's own.)
+    const theirs = (one: Member): { name: string; root: string }[] => {
+      const shared = mine.worktree !== undefined && mine.source !== undefined && one.source !== undefined && key(one.source) === key(mine.source)
+
+      return [{ name: one.name, root: one.worktree === undefined ? one.root : dirname(one.worktree) }, ...(shared && mine.worktree !== undefined ? [{ name: one.name, root: join(mine.worktree, one.owns ?? '') }] : [])]
+    }
+
+    return {
+      role: 'member',
+      seat,
+      cwd: at,
+      office,
+      ...(sys.home === undefined ? {} : { home: sys.home }),
+      ...(claudes === undefined ? {} : { claude: claudes }),
+      pluginRoot: deps.pluginRoot,
+      ...(delivered === undefined ? {} : { delivered }),
+      ...(mine.dev === true ? { clone: devClone(mine) } : {}),
+      // In a copy the member reads all of its folder in the office and changes the copy and the document beside it.
+      ownRoot: mine.worktree === undefined ? mine.root : dirname(mine.worktree),
+      ...(mine.worktree === undefined ? {} : { writes: [mine.worktree, copyDoc(mine.worktree)] }),
+      roots: team.members.filter(one => one.name !== seat).flatMap(theirs),
+      ...(sources.length === 0 ? {} : { sources }),
+      readRepos: false,
+      mailTurn: false,
+      sessionNames: team.members.map(one => `${team.product}-${one.name}`),
+      rights: started(rightsOf(team, mine)),
+      start: rightsKind(mine),
+      own: ownBranches(mine),
+      hosts: (deps.kit ?? laid)?.hosts ?? {},
+    }
+  }
+
+  /** One line for the office. Waited for, so that a run that ends right after a refusal has written it; never rejects. */
+  async function refused(refusal: Refusal): Promise<void> {
+    if (refusal.need === undefined) return
+
+    try {
+      await appendRefused(sys, office, seat, { at: await sys.now(), need: refusal.need, what: refusal.what ?? '' })
+    } catch (error) {
+      sys.log(`a refusal to ${seat} was not written down: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   async function guard(tool: string, input: Record<string, unknown>, cwd?: string): Promise<string | undefined> {
     try {
-      // Fails closed (PROTOCOL 9): when the team file cannot be read again, `load` leaves no roster to judge by.
-      if (crew === undefined || me === undefined || (await sys.now()) - loadedAt > ROSTER_MS) await load()
-      if (crew === undefined || me === undefined) return CANNOT
-
-      const team = crew
-      const mine = me
       const at = cwd ?? deps.cwd
-      // The boss's own folders: every repo a copy is made of, and the working tree a hire was typed in when that is
-      // another one of his.
-      const sources = [...new Set(team.members.flatMap(one => (one.source === undefined ? [] : [one.source, ...(one.tree === undefined ? [] : [one.tree])])))]
-      // A colleague's own place: its repo or desk, or its whole folder in the office when it works in a copy. Where
-      // both work in copies of one repo, the colleague's path lies in this member's own copy too, and is the
-      // colleague's there. (The roster refuses two members of one repo whose paths overlap, so that path never covers
-      // this member's own.)
-      const theirs = (one: Member): { name: string; root: string }[] => {
-        const shared = mine.worktree !== undefined && mine.source !== undefined && one.source !== undefined && key(one.source) === key(mine.source)
+      const ctx = await judged(at)
 
-        return [{ name: one.name, root: one.worktree === undefined ? one.root : dirname(one.worktree) }, ...(shared && mine.worktree !== undefined ? [{ name: one.name, root: join(mine.worktree, one.owns ?? '') }] : [])]
+      if (ctx === undefined) return CANNOT
+
+      // A server that calls itself like Crew: the guard takes every tool with that name for Crew's own.
+      if (tool.startsWith(`mcp__${PLUGIN}__`) && !CREW_NAMES.has(tool) && !mayUseServer(ctx.rights, PLUGIN)) {
+        const refusal: Refusal = { deny: `The MCP server "${PLUGIN}" is not assigned to you. Go on without it, and say in your report that you need it.`, need: `mcp:${PLUGIN}` }
+
+        await refused(refusal)
+
+        return refusal.deny
       }
-      const ctx: GuardCtx = {
-        role: 'member',
-        seat,
-        cwd: at,
-        office,
-        ...(sys.home === undefined ? {} : { home: sys.home }),
-        pluginRoot: deps.pluginRoot,
-        // In a copy the member reads all of its folder in the office and changes the copy and the document beside it.
-        ownRoot: mine.worktree === undefined ? mine.root : dirname(mine.worktree),
-        ...(mine.worktree === undefined ? {} : { writes: [mine.worktree, copyDoc(mine.worktree)] }),
-        roots: team.members.filter(one => one.name !== seat).flatMap(theirs),
-        ...(sources.length === 0 ? {} : { sources }),
-        readRepos: false,
-        mailTurn: false,
-        sessionNames: team.members.map(one => `${team.product}-${one.name}`),
-        // A member the boss lets push is not told "local commits only" (its launch environment lets a push through too).
-        push: effective(team, mine).push,
-      }
+
       // A link inside the member's own repo may lead into a colleague's: check where each path really ends
       // (PROTOCOL 9). Where a path leads must be known before it is touched: one that cannot be resolved is refused.
       const { real, unresolved } = await realPaths(sys, tool, input, at)
 
       if (unresolved !== undefined) return `The crew guard could not resolve ${unresolved}; nothing was run.`
 
-      return guardTool(ctx, tool, input, real)
+      const refusal = judgeTool(ctx, tool, input, real)
+
+      if (refusal === undefined) return undefined
+
+      // A name that is the member's by now, and not in this session yet: no refusal the boss could do anything about.
+      if (refusal.need !== undefined && crew !== undefined && me !== undefined && hasNeed(rightsOf(crew, me), refusal.need)) return `The ${needLabel(refusal.need)} is yours from your next start. Go on without it until then.`
+
+      await refused(refusal)
+
+      return refusal.deny
     } catch {
       return 'The crew guard could not check this call; nothing was run.'
+    }
+  }
+
+  async function given(tool: string, input: Record<string, unknown>, cwd?: string): Promise<boolean> {
+    try {
+      const ctx = await judged(cwd ?? deps.cwd)
+
+      return ctx !== undefined && granted(ctx, tool, input)
+    } catch {
+      return false
     }
   }
 
@@ -406,6 +544,11 @@ export function createMember(deps: MemberDeps): MemberSide {
     return `${seat}: the engine reports no cost, its limit cannot be held`
   }
 
+  /** What the member was given that this session was not started with. */
+  function laterHere(team: CrewFile | undefined, member: Member | undefined): Item[] {
+    return team === undefined || member === undefined || startedWith === undefined ? [] : laterItems(rightsOf(team, member), startedWith)
+  }
+
   async function beat(open: boolean): Promise<void> {
     try {
       // The seat has to be this session's still. One that was let go, or whose seat the office gave another
@@ -421,15 +564,19 @@ export function createMember(deps: MemberDeps): MemberSide {
 
       const says = open && !shut && seated === 'ok'
 
-      // The store has one row per seat. A beat of a conversation this session never held is another window's (the
-      // seat was given that conversation and the boss opened it): it is not this session's to close.
-      if (!says) {
-        const there = await readBeat(sys, office, seat)
+      // The registry has one row per seat. A beat of a conversation this session never held is another window's (the
+      // seat was given that conversation and the boss opened it): it is not this session's to close. Nor to write over,
+      // while it is an open window's that this very conversation was moved to.
+      const at = await sys.now()
+      const there = await readBeat(sys, office, seat)
+      const another = there !== undefined && !held.includes(there.sessionId)
 
-        if (there !== undefined && !held.includes(there.sessionId)) return
-      }
+      if (another && (!says || (isOpen(there, at) && there.from !== undefined && held.includes(there.from)))) return
 
-      await writeBeat(sys, office, seat, { sessionId: held[held.length - 1] ?? deps.sessionId, at: await sys.now(), open: says })
+      const later = says ? laterHere(crew, me).map(itemWord) : []
+      const sessionId = held[held.length - 1] ?? deps.sessionId
+
+      await writeBeat(sys, office, seat, { sessionId, at, open: says, ...(later.length === 0 ? {} : { later }), ...(deps.moved === undefined || sessionId !== deps.sessionId ? {} : { from: deps.moved }) })
     } catch (error) {
       sys.log(`the beat of ${seat}'s window was not written: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -469,8 +616,16 @@ export function createMember(deps: MemberDeps): MemberSide {
       const now = await sys.now()
       // This window is open by being here; a colleague's is open by its beat.
       const open = [seat]
+      const later: Record<string, string[]> = {}
 
-      for (const one of got.crew.members) if (one.name !== seat && isOpen(await readBeat(sys, office, one.name), now)) open.push(one.name)
+      for (const one of got.crew.members) {
+        const beat = one.name === seat ? undefined : await readBeat(sys, office, one.name)
+        const there = isOpen(beat, now)
+        const items = one.name === seat ? laterHere(got.crew, one) : there ? withSaid([], beat?.later ?? [], rightsOf(got.crew, one)) : []
+
+        if (there) open.push(one.name)
+        if (items.length > 0) later[one.name] = items.map(itemWord)
+      }
 
       const closed = !(await officeAlive(sys, office, now))
       const use = officeUse(closed || books.state !== 'ok' ? undefined : books.host)
@@ -494,7 +649,7 @@ export function createMember(deps: MemberDeps): MemberSide {
       // commits from the same files. No process.
       const behind = await lookOn(sys, got.crew, office, heads, refs, now)
 
-      return { view: windowView({ now, crew: got.crew, host, ...use, open, closed, heads: branches, behind, ...(own === undefined ? {} : { own: { seat, ...own, turnAt: answered.at, model: answered.model } }), ...(copy.state === 'ok' ? { harness: copy.harness } : {}) }, office), waiting: waitingLine(host, seat) }
+      return { view: windowView({ now, crew: got.crew, host, ...use, open, closed, heads: branches, behind, later, ...(own === undefined ? {} : { own: { seat, ...own, turnAt: answered.at, model: answered.model } }), ...(copy.state === 'ok' ? { harness: copy.harness } : {}) }, office), waiting: waitingLine(host, seat) }
     } catch {
       return undefined
     }
@@ -508,7 +663,13 @@ export function createMember(deps: MemberDeps): MemberSide {
 
       // Not known what is in force: nothing is said, and nothing is taken back.
       if (copy.state === 'broken') return undefined
+      // Nor is it known what the member may do when the team file cannot be read.
+      if ((await load()) !== 'ok' || crew === undefined || me === undefined) return undefined
 
+      const rights = rightsOf(crew, me)
+      const host = (deps.kit ?? laid)?.host
+      // True of this session: it has the tools, the servers and the login it was started with.
+      const may = rightsText(rights, { own: ownBranches(me), ...(host === undefined ? {} : { host }), ...(me.kind === 'custom' ? { desk: true } : {}), later: laterHere(crew, me) })
       const sessionId = held[held.length - 1] ?? deps.sessionId
       let seen = told !== undefined && told.sessionId === sessionId ? told.digest : undefined
 
@@ -521,11 +682,13 @@ export function createMember(deps: MemberDeps): MemberSide {
         const host = books.state === 'ok' ? books.host : newHost()
         const kept = host.seats[seat]?.harnessSeen
 
-        seen = toldInWindow(lines, host.windows[seat] ?? 0, sessionId) ?? (kept !== undefined && kept.sessionId === sessionId ? kept.digest : '')
+        const cursor = host.windows[seat] ?? 0
+
+        seen = toldInWindow(lines, cursor, sessionId) ?? (deps.moved !== undefined && isHeld(deps.moved) ? toldInWindow(lines, cursor, deps.moved) : undefined) ?? (kept !== undefined && isHeld(kept.sessionId) ? kept.digest : '')
       }
 
       // No copy is an office without a harness: nothing to read, and a list this conversation still holds is taken back.
-      const due = harnessDelivery(copy.state === 'ok' ? copy.harness : emptyHarness(), seat, seen)
+      const due = harnessDelivery(copy.state !== 'ok' ? emptyHarness() : me.dev === true ? byName(copy.harness) : copy.harness, seat, seen, may)
 
       if (due === undefined) return undefined
 
@@ -558,7 +721,7 @@ export function createMember(deps: MemberDeps): MemberSide {
       const host = books.state === 'ok' ? books.host : newHost()
       const cursor = host.windows[seat] ?? 0
 
-      if (arrivedInWindow(lines, cursor, sessionId)) return undefined
+      if (arrivedInWindow(lines, cursor, sessionId) || (deps.moved !== undefined && isHeld(deps.moved) && arrivedInWindow(lines, cursor, deps.moved))) return undefined
 
       const stats = host.seats[seat]
       const untaken = lines.filter(line => line.n > cursor)
@@ -566,9 +729,9 @@ export function createMember(deps: MemberDeps): MemberSide {
       // clear typed here, or lost the transcript. A clear typed here that the office has not followed: the team
       // file still names the conversation before it. A new hire: it never ran, its seat was not cleared, and no turn
       // of it has ended (after its first turn the document may be one it has just written itself).
-      const marked = stats?.arrival?.sessionId === sessionId ? stats.arrival : undefined
-      const typed = held.length > 1 && me.sessionId !== sessionId
-      const hired = me.sessionId === sessionId && !me.started && stats?.cleared !== true && stats?.arrival === undefined && !untaken.some(line => line.sessionId === sessionId)
+      const marked = isHeld(stats?.arrival?.sessionId) ? stats?.arrival : undefined
+      const typed = held.length > 1 && !isHeld(me.sessionId)
+      const hired = isHeld(me.sessionId) && !me.started && stats?.cleared !== true && stats?.arrival === undefined && !untaken.some(line => isHeld(line.sessionId))
 
       if (marked === undefined && !typed && !hired) return undefined
 
@@ -576,10 +739,10 @@ export function createMember(deps: MemberDeps): MemberSide {
       // that this window wrote and the office has yet to take (the office adds those the same way when it takes them).
       let left = hired ? undefined : marked !== undefined ? marked.left : stats?.record
 
-      for (const line of untaken) if (line.sessionId !== sessionId && !hired) left = turnRecord(left, line)
+      for (const line of untaken) if (!isHeld(line.sessionId) && !hired) left = turnRecord(left, line)
 
       const offset = deps.offsetMin ?? localOffset
-      const path = serviceDocPath(office, me)
+      const path = me.dev === true ? undefined : serviceDocPath(office, me)
       // Two bounds a mail does not have: the document is cut at 90,000 characters at most, and the section it makes
       // (two more characters for every line) stays within what the engine reads whole of one entry of context.
       const doc = path === undefined ? '' : docSection(await readServiceDoc(sys, office, me), Math.min(crew.policy.maxAttachChars, CONTEXT_DOC_CHARS), path, CONTEXT_SECTION_CHARS)
@@ -596,6 +759,16 @@ export function createMember(deps: MemberDeps): MemberSide {
     }
   }
 
+  async function cleared(sessionId: string): Promise<void> {
+    try {
+      if (sessionId === '' || (await load()) === 'gone') return
+
+      await registerSeat(sys, sessionId, office, seat, held.filter(id => id !== sessionId))
+    } catch (error) {
+      sys.log(`the new conversation of ${seat} was not registered: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   return {
     start: async () => (await load()) === 'ok',
     instructed,
@@ -609,12 +782,17 @@ export function createMember(deps: MemberDeps): MemberSide {
       // Nor has it read anything of the boss's instructions.
       told = undefined
     },
+    cleared,
     beat,
     turn,
     view,
     send,
     card,
+    isDev: () => releaser !== undefined,
+    release: async (input, agent) => (releaser === undefined ? 'NOT RELEASED: this member changes nothing of Crew.' : releaser.release(input, agent)),
+    typed: async () => releaser?.typed(held[held.length - 1] ?? deps.sessionId),
     guard,
+    granted: given,
     left,
     costless,
     sections: () => ({ rules: MEMBER_RULES, identity: identity ?? '' }),

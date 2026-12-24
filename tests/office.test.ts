@@ -18,6 +18,7 @@ import {
   lookupCrew,
   lookupSeat,
   newHost,
+  newLoad,
   officePaths,
   readAttachment,
   readJson,
@@ -25,6 +26,7 @@ import {
   readSpend,
   registerCrew,
   registerSeat,
+  replaced,
   saveCard,
   saveCrew,
   saveHost,
@@ -304,7 +306,9 @@ describe('crew.json (PROTOCOL 2: written twice, the file then its .bak)', () => 
     expect(text.startsWith('{\n  "v": 1,\n')).toBe(true)
     expect(text.endsWith('}\n')).toBe(true)
     expect(fake.files.get(CREW_BAK)).toBe(text)
-    expect(parseJson(text)).toEqual(crew)
+    const shut = { push: false, mcp: false, userSettings: false }
+
+    expect(parseJson(text)).toEqual({ ...crew, defaults: { service: { ...crew.defaults.service, ...shut }, custom: { ...crew.defaults.custom, ...shut } } })
   })
 
   test('a writer that dies after the first write leaves the old .bak whole', async () => {
@@ -2675,7 +2679,7 @@ describe('registry', () => {
 
     expect(await lookupSeat(down, SID)).toBeUndefined()
     expect(await lookupCrew(down, 'shop')).toBeUndefined()
-    expect(sys.logs).toEqual([`store read of seat:${SID} failed: store over 4 MiB`, 'store read of crew:shop failed: store over 4 MiB'])
+    expect(sys.logs).toEqual([`registry read of seat:${SID} failed: store over 4 MiB`, 'registry read of crew:shop failed: store over 4 MiB'])
   })
 
   test('a registration that cannot be stored says so', async () => {
@@ -2712,7 +2716,7 @@ describe('beat (PROTOCOL 1 One office per office folder)', () => {
 
     await beat(sys, OFFICE, MINE, NOON)
 
-    // A tick comes every 2 s while the team works: the store file is not written each time.
+    // A tick comes every 2 s while the team works: the row is not written each time.
     expect(await beat(sys, OFFICE, MINE, NOON + 2000)).toBe('mine')
     expect(await beat(sys, OFFICE, MINE, NOON + 9999)).toBe('mine')
     expect(sys.store.get(KEY)).toEqual({ nonce: MINE, beat: NOON })
@@ -2843,7 +2847,7 @@ describe('beat (PROTOCOL 1 One office per office folder)', () => {
     }
 
     expect(await beat(blind, OFFICE, MINE, NOON)).toBe('mine')
-    expect(sys.logs).toEqual([`store read of ${KEY} failed: store over 4 MiB`])
+    expect(sys.logs).toEqual([`registry read of ${KEY} failed: store over 4 MiB`])
     expect(sys.store.get(KEY)).toEqual({ nonce: MINE, beat: NOON })
 
     const full: Sys = {
@@ -2854,10 +2858,92 @@ describe('beat (PROTOCOL 1 One office per office folder)', () => {
     }
 
     expect(await beat(full, OFFICE, MINE, NOON + 12_000)).toBe('mine')
-    expect(sys.logs).toEqual([`store read of ${KEY} failed: store over 4 MiB`, `store write of ${KEY} failed: store is full`])
+    expect(sys.logs).toEqual([`registry read of ${KEY} failed: store over 4 MiB`, `registry write of ${KEY} failed: store is full`])
     // And another office is still seen through a store that cannot be written.
     sys.store.set(KEY, { nonce: THEIRS, beat: NOON + 2000 })
     expect(await beat(full, OFFICE, MINE, NOON + 3000)).toBe('other')
+  })
+
+  describe('the load id: which load of the mod’s code runs the office of one process', () => {
+    const OLD = newLoad(NOON)
+    const NEW = newLoad(NOON + 1000)
+
+    test('an office that begins writes its load at once, also when its nonce’s own beat is young; the old load then finds that it is replaced, and writes nothing', async () => {
+      const sys = fakeSys()
+
+      expect(await beat(sys, OFFICE, MINE, NOON, { id: OLD, state: 'new' })).toBe('mine')
+      expect(sys.store.get(KEY)).toEqual({ nonce: MINE, beat: NOON, load: OLD })
+      expect(await beat(sys, OFFICE, MINE, NOON + 1000, { id: NEW, state: 'new' })).toBe('mine')
+      expect(sys.store.get(KEY)).toEqual({ nonce: MINE, beat: NOON + 1000, load: NEW })
+      expect(await beat(sys, OFFICE, MINE, NOON + 20_000, { id: OLD, state: 'holds' })).toBe('replaced')
+      expect(await replaced(sys, OFFICE, MINE, { id: OLD, state: 'holds' })).toBe(true)
+      expect(await replaced(sys, OFFICE, MINE, { id: NEW, state: 'holds' })).toBe(false)
+
+      // Its end is not the folder's.
+      await unbeat(sys, OFFICE, MINE, { id: OLD, state: 'holds' })
+      expect(sys.store.get(KEY)).toEqual({ nonce: MINE, beat: NOON + 1000, load: NEW })
+
+      await unbeat(sys, OFFICE, MINE, { id: NEW, state: 'holds' })
+      expect(sys.store.get(KEY)).toEqual({ nonce: MINE, beat: 0, load: NEW })
+    })
+
+    test('a beat of the old load that was on its way lands after the new one began: the new office goes on, and names itself again', async () => {
+      const sys = fakeSys()
+
+      sys.store.set(KEY, { nonce: MINE, beat: NOON + 1100, load: OLD })
+      expect(await beat(sys, OFFICE, MINE, NOON + 3000, { id: NEW, state: 'holds' })).toBe('mine')
+      expect(sys.store.get(KEY)).toEqual({ nonce: MINE, beat: NOON + 3000, load: NEW })
+    })
+
+    test('a load is marked by how long the process has run, not by the time of day: a clock that is set back does not make the later load the earlier one', async () => {
+      const sys = fakeSys()
+      const first = newLoad()
+      let second = newLoad()
+
+      // Two real loads are milliseconds apart; the count is in microseconds.
+      while (Number.parseInt(second, 10) === Number.parseInt(first, 10)) second = newLoad()
+
+      expect(Number.parseInt(second, 10)).toBeGreaterThan(Number.parseInt(first, 10))
+      // A process that has run for a year is far from it.
+      expect(Number.parseInt(second, 10)).toBeLessThan(365 * 86_400_000_000)
+
+      sys.store.set(KEY, { nonce: MINE, beat: NOON, load: first })
+      expect(await beat(sys, OFFICE, MINE, NOON + 1000, { id: second, state: 'holds' })).toBe('mine')
+      expect(await beat(sys, OFFICE, MINE, NOON + 20_000, { id: first, state: 'holds' })).toBe('replaced')
+    })
+
+    test('an old load that only looked on does not take the folder from the new one', async () => {
+      const sys = fakeSys()
+
+      sys.store.set(KEY, { nonce: MINE, beat: NOON, load: NEW })
+      expect(await beat(sys, OFFICE, MINE, NOON + 60_000, { id: OLD, state: 'view' })).toBe('replaced')
+    })
+
+    test('ids that do not say when they were made: the one that held the folder ends', async () => {
+      const sys = fakeSys()
+
+      sys.store.set(KEY, { nonce: MINE, beat: NOON, load: 'b' })
+      expect(await beat(sys, OFFICE, MINE, NOON + 60_000, { id: 'a', state: 'holds' })).toBe('replaced')
+      expect(await beat(sys, OFFICE, MINE, NOON + 60_000, { id: 'a', state: 'new' })).toBe('mine')
+    })
+
+    test('a row without a load, as an older Crew wrote it, counts as the same load', async () => {
+      const sys = fakeSys()
+
+      await beat(sys, OFFICE, MINE, NOON)
+      expect(await beat(sys, OFFICE, MINE, NOON + 2000, { id: OLD, state: 'holds' })).toBe('mine')
+      expect(sys.store.get(KEY)).toEqual({ nonce: MINE, beat: NOON })
+      expect(await beat(sys, OFFICE, MINE, NOON + 12_000, { id: OLD, state: 'holds' })).toBe('mine')
+      expect(sys.store.get(KEY)).toEqual({ nonce: MINE, beat: NOON + 12_000, load: OLD })
+    })
+
+    test('another terminal is `other`, whatever load it runs', async () => {
+      const sys = fakeSys()
+
+      sys.store.set(KEY, { nonce: THEIRS, beat: NOON, load: NEW })
+      expect(await beat(sys, OFFICE, MINE, NOON + 1000, { id: OLD, state: 'holds' })).toBe('other')
+      expect(await replaced(sys, OFFICE, MINE, { id: OLD, state: 'holds' })).toBe(false)
+    })
   })
 
   test('the heartbeat shares nothing with the registry keys', async () => {

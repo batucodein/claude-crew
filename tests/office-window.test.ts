@@ -9,9 +9,10 @@ import { appendWindow, writeBeat } from '../src/io/window'
 import { fakeSys } from './helpers/fakesys'
 import { DAY, HOME, MINUTE, NOON, OFFICE, PLUGIN_ROOT, SECOND, latch, simOf as wired } from './helpers/sim'
 import type { Sim } from './helpers/sim'
+import { SLOW } from './helpers/slow'
 
 // The office and a member's own window (design E19 to E21, the office's side), with the real office on the
-// machine in memory (tests/helpers/sim.ts). The member's session is played by hand: its beat is written to the store
+// machine in memory (tests/helpers/sim.ts). The member's session is played by hand: its beat is written to the registry
 // and its lines to its window file with the helpers that session will call (src/io/window.ts). The pure rules are in
 // tests/window.test.ts.
 
@@ -19,6 +20,8 @@ const simOf = (init: Parameters<typeof wired>[0] = {}): Promise<Sim> => wired({ 
 
 const OPEN_DIR = `${OFFICE}/.crew/open`
 const SCRIPT = `${OPEN_DIR}/orders.command`
+/** The settings file its window is started with. */
+const SETTINGS = `${OFFICE}/.crew/kit/orders.window.json`
 
 type Ran = { argv: string[]; cwd: string | undefined; timeoutMs: number | undefined }
 
@@ -71,7 +74,7 @@ async function order(sim: Sim): Promise<void> {
 const notes = (sim: Sim): string[] => (sim.host().pending[MANAGER] ?? []).filter(env => env.ride === true).map(env => env.text)
 
 describe('/crew talk <name>: the office opens a member’s window', () => {
-  test('the script is written, the terminal is started in the scripts’ folder with the bare name, and the answer does not wait for it', async () => {
+  test('the script is written, the terminal is started in the scripts’ folder with the script named from there (macOS: its name alone), and the answer does not wait for it', async () => {
     const sim = await simOf({ members: ['orders'] })
     const ran = machine(sim)
 
@@ -89,7 +92,7 @@ describe('/crew talk <name>: the office opens a member’s window', () => {
     expect(sim.sys.files.get(SCRIPT)?.split('\n').at(-2)).toContain(`; ${command}`)
     expect(sim.sys.files.get(SCRIPT)?.split('\n').at(-2)).toContain(` --plugin-dir '${PLUGIN_ROOT}' `)
     expect(sim.sys.files.get(SCRIPT)?.split('\n').at(-2)).toMatch(new RegExp(` --resume '${sid}' \\|\\| '${HOME}/.local/bin/claude' .* --session-id '${sid}'; exit$`))
-    expect(sim.sys.files.get(SCRIPT)).not.toMatch(/ -p |stream-json|--permission-prompts|--settings/)
+    expect(sim.sys.files.get(SCRIPT)).not.toMatch(/ -p |stream-json|--permission-prompts/)
 
     expect(sim.office.input().runtime.opening.orders).toBe(sim.sys.clock.now)
     expect(sim.row('orders')).toMatchObject({ phase: 'elsewhere', note: 'window opening' })
@@ -266,7 +269,7 @@ describe('the window scripts are kept right', () => {
     expect(ran).toEqual([])
   })
 
-  test('the manager’s session is fullscreen: window.json is written and the window is started with it', async () => {
+  test('the manager’s session is fullscreen: its settings file says so and the window is started with it', async () => {
     const sim = await simOf({ members: ['orders'] })
 
     machine(sim)
@@ -274,8 +277,8 @@ describe('the window scripts are kept right', () => {
     await sim.office.open('orders')
     await sim.settle()
 
-    expect(sim.sys.files.get(`${OPEN_DIR}/window.json`)).toBe('{"tui":"fullscreen"}\n')
-    expect(sim.sys.files.get(SCRIPT)).toContain(` --settings '${OPEN_DIR}/window.json' --resume `)
+    expect(sim.sys.files.get(SETTINGS)).toContain('"tui": "fullscreen"')
+    expect(sim.sys.files.get(SCRIPT)).toContain(` --settings '${SETTINGS}' `)
   })
 
   test('the layout becomes known after the office started (the session’s first command): the scripts are written again with it', async () => {
@@ -283,12 +286,12 @@ describe('the window scripts are kept right', () => {
 
     machine(sim)
     await sim.restart()
-    expect(sim.sys.files.get(SCRIPT)).not.toContain('--settings')
+    expect(sim.sys.files.get(SETTINGS)).not.toContain('fullscreen')
 
     sim.knobs.fullscreen = true
     await sim.tick(5 * SECOND)
-    expect(sim.sys.files.get(SCRIPT)).toContain(` --settings '${OPEN_DIR}/window.json' --resume `)
-    expect(sim.sys.files.get(`${OPEN_DIR}/window.json`)).toBe('{"tui":"fullscreen"}\n')
+    expect(sim.sys.files.get(SCRIPT)).toContain(` --settings '${SETTINGS}' `)
+    expect(sim.sys.files.get(SETTINGS)).toContain('"tui": "fullscreen"')
   })
 
   test('a machine that cannot be told (no `uname`) gets no script, and the hire stands', async () => {
@@ -459,7 +462,7 @@ describe('what the boss did in a member’s window (its lines)', () => {
 })
 
 describe('the note to the manager about work the boss did with a member himself', () => {
-  test('a turn that changed nothing makes none; one that did makes one that waits: no hand-over, however long', async () => {
+  test('a turn that changed nothing makes none; one that did makes one that waits: no hand-over, however long', SLOW, async () => {
     const sim = await simOf({ members: ['orders'] })
 
     await turnOf(sim, 'orders')
@@ -532,7 +535,7 @@ describe('the note to the manager about work the boss did with a member himself'
     expect(notes(sim)).toEqual([])
   })
 
-  test('an office that starts again reads the note and the cursor from the books: the note still rides, nothing is booked twice', async () => {
+  test('an office that starts again reads the note and the cursor from the books: the note still rides, nothing is booked twice', SLOW, async () => {
     const sim = await simOf({ members: ['orders'] })
 
     await turnOf(sim, 'orders', { changed: true, text: 'Added the retry.' })

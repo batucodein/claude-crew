@@ -8,8 +8,10 @@ import {
   LEAN_TOOLS,
   RESERVED_NAMES,
   SERVICE_DEFAULTS,
+  START_STAMP,
   addMember,
   budgetOf,
+  changeRights,
   closeWork,
   effective,
   findMember,
@@ -17,6 +19,7 @@ import {
   isSeat,
   launchArgv,
   launchKey,
+  lostRights,
   nameFromPath,
   newCrew,
   normalizeCrew,
@@ -26,14 +29,19 @@ import {
   productNameError,
   raiseBudget,
   removeMember,
+  rightsOf,
   seatNameError,
   setMember,
+  storedCrew,
   tagFor,
   tagOf,
+  toolsOf,
+  windowArgv,
   workOf,
 } from '../src/core/config'
 import type { MemberPatch } from '../src/core/config'
 import { safeName } from '../src/core/paths'
+import { startMay } from '../src/core/permissions'
 import { parseJson } from '../src/core/text'
 import type { CrewFile, Effort, Member } from '../src/core/types'
 
@@ -45,6 +53,15 @@ const WIN_HOME = 'C:\\Users\\b'
 const WIN_PLUGIN = 'C:\\Users\\b\\.claude\\plugins\\crew'
 const SID_ORDERS = '11111111-1111-4111-8111-111111111111'
 const SID_BACKLOG = '22222222-2222-4222-8222-222222222222'
+
+/** What the settings hold of permissions and names before anything is given. */
+const NOTHING = { may: {}, skills: [], servers: [], plugins: [] }
+/** Every permission of the remote side: what `push: true` in a crew.json of an older Crew gave. */
+const REMOTE = { push: true, 'push-any': true, 'read-remote': true, pr: true, merge: true, issues: true, pipelines: true, publish: true, admin: true }
+const NO_REMOTE = Object.fromEntries(Object.keys(REMOTE).map(id => [id, false]))
+/** The settings with every permission named, as `effective` gives them. */
+const SERVICE = { ...SERVICE_DEFAULTS, may: startMay('service') }
+const CUSTOM = { ...CUSTOM_DEFAULTS, may: startMay('custom') }
 
 /** An edit that writes into what it was given throws on a frozen crew (module code is strict). */
 function frozen<T>(value: T): T {
@@ -141,8 +158,8 @@ test('the defaults are the numbers of the protocol', () => {
   })
   expect(LEAN_TOOLS).toBe('Bash,PowerShell,Read,Edit,Write,Glob,Grep')
   expect(FULL_DISALLOWED).toBe('SendMessage,ListAgents,CronCreate,CronDelete,CronList,ScheduleWakeup,RemoteTrigger,PushNotification')
-  expect(SERVICE_DEFAULTS).toEqual({ model: 'sonnet', effort: 'medium', permissionMode: 'auto', tools: LEAN_TOOLS, userSettings: false, mcp: false, autocompact: '200k', push: false, limit: null, compactAt: null })
-  expect(CUSTOM_DEFAULTS).toEqual({ model: 'sonnet', effort: 'medium', permissionMode: 'auto', tools: null, userSettings: true, mcp: true, autocompact: '200k', push: false, limit: null, compactAt: null })
+  expect(SERVICE_DEFAULTS).toEqual({ model: 'sonnet', effort: 'medium', permissionMode: 'auto', tools: LEAN_TOOLS, ...NOTHING, autocompact: '200k', limit: null, compactAt: null })
+  expect(CUSTOM_DEFAULTS).toEqual({ model: 'sonnet', effort: 'medium', permissionMode: 'auto', tools: null, ...NOTHING, autocompact: '200k', limit: null, compactAt: null })
   expect([...RESERVED_NAMES]).toEqual([
     ...['manager', 'boss', 'office', 'all', 'crew', 'me', 'onboard', 'constructor'],
     ...['con', 'prn', 'aux', 'nul'],
@@ -180,11 +197,11 @@ test('a new crew is empty and owns copies of the defaults', () => {
 
   crew.policy.maxParallel = 1
   crew.defaults.service.model = 'haiku'
-  crew.defaults.custom.mcp = false
+  crew.defaults.custom.servers = ['github']
 
   expect(DEFAULT_POLICY.maxParallel).toBe(4)
   expect(SERVICE_DEFAULTS.model).toBe('sonnet')
-  expect(CUSTOM_DEFAULTS.mcp).toBe(true)
+  expect(CUSTOM_DEFAULTS.servers).toEqual([])
   expect(newCrew('shop', 'manager-session', 1000).policy.maxParallel).toBe(4)
   expect(newCrew('  shop ', 's', 0).product).toBe('shop')
 })
@@ -192,7 +209,7 @@ test('a new crew is empty and owns copies of the defaults', () => {
 test('a crew file written by the office reads back unchanged', () => {
   const opened = openWork(shop(), 'Checkout', 3000)
   const closed = crewFrom(closeWork(openWork(opened.crew, 'Refunds', 3500).crew, 'W-1', 4000))
-  const edited = crewFrom(setMember(closed, 'orders', { model: null, effort: 'high', tools: 'Bash,Read', push: true, paused: true }))
+  const edited = crewFrom(setMember(closed, 'orders', { model: null, effort: 'high', tools: 'Bash,Read', may: { push: true, web: false }, skills: ['deploy'], servers: ['github'], plugins: ['manual@official'], paused: true }))
   const fired = crewFrom(removeMember(hire(edited, { root: '/Users/b/code/search' }).crew, 'search'))
   const raised = crewFrom(raiseBudget(crewFrom(raiseBudget(fired, 'W-2', 40)), 'day:2026-11-10', 20))
 
@@ -291,7 +308,7 @@ test('a hand-edited, partly broken crew file keeps what is usable', () => {
     createdAt: 0,
     manager: { sessionId: '', readRepos: false },
     defaults: {
-      service: { model: 'haiku', effort: 'medium', permissionMode: 'auto', tools: 'Bash,Read,Edit', userSettings: false, mcp: true, autocompact: '150000', push: true, limit: null, compactAt: null },
+      service: { model: 'haiku', effort: 'medium', permissionMode: 'auto', tools: 'Bash,Read,Edit', may: REMOTE, skills: [], servers: ['*'], plugins: [], autocompact: '150000', limit: null, compactAt: null },
       custom: CUSTOM_DEFAULTS,
     },
     policy: { ...DEFAULT_POLICY, maxChars: 900, askBudgetPerPair: 0, orderBudget: 9 },
@@ -376,18 +393,30 @@ test('settings in a crew file: usable values stay, the rest fall back', () => {
   expect(service({ model: 'default', effort: 'default', tools: 'default', autocompact: 'default', permissionMode: 'default' })).toEqual(SERVICE_DEFAULTS)
   expect(service({ model: 'two words', effort: 'HIGH', permissionMode: 'ACCEPTEDITS', autocompact: 'huge' })).toEqual({ ...SERVICE_DEFAULTS, effort: 'high', permissionMode: 'acceptEdits' })
   expect(service({ model: '--dangerously-skip-permissions', tools: '', permissionMode: '' })).toEqual(SERVICE_DEFAULTS)
-  expect(service({ model: ' opus[1m] ', userSettings: true, mcp: true, autocompact: 'auto' })).toEqual({ ...SERVICE_DEFAULTS, model: 'opus[1m]', userSettings: true, mcp: true, autocompact: 'auto' })
+  expect(service({ model: ' opus[1m] ', userSettings: true, mcp: true, autocompact: 'auto' })).toEqual({ ...SERVICE_DEFAULTS, model: 'opus[1m]', may: { settings: true }, servers: ['*'], autocompact: 'auto' })
   expect(service({ userSettings: 'sometimes', mcp: 3, tools: ['Bash'], effort: 4, push: 'later' })).toEqual(SERVICE_DEFAULTS)
-  expect(service({ push: true })).toEqual({ ...SERVICE_DEFAULTS, push: true })
-  expect(service({ push: 'on' })).toEqual({ ...SERVICE_DEFAULTS, push: true })
+  expect(service({ push: true })).toEqual({ ...SERVICE_DEFAULTS, may: REMOTE })
+  expect(service({ push: 'on' })).toEqual({ ...SERVICE_DEFAULTS, may: REMOTE })
+  expect(service({ push: false, mcp: false, userSettings: false })).toEqual(SERVICE_DEFAULTS)
+  // The newer keys count where a file has both: a Crew of now wrote it, and an older one's switch is nobody's word.
+  expect(service({ push: true, may: { pr: true } })).toEqual({ ...SERVICE_DEFAULTS, may: { pr: true } })
+  expect(service({ mcp: true, servers: [] })).toEqual(SERVICE_DEFAULTS)
+  // The catalog's ids and yes or no; whatever else stands there is left out, and so is a name that is none.
+  expect(service({ may: { push: 'yes', pr: 'off', merge: 'perhaps', fly: true } })).toEqual({ ...SERVICE_DEFAULTS, may: { push: true, pr: false } })
+  expect(service({ may: 'all', skills: 'deploy', servers: { github: true } })).toEqual(SERVICE_DEFAULTS)
+  expect(service({ skills: [' ux ', 'deploy', 'ux', '', 7, 'two\nlines', 'a"b', 'x'.repeat(161)] })).toEqual({ ...SERVICE_DEFAULTS, skills: ['deploy', 'ux'] })
+  expect(service({ plugins: ['manual@official', '*'] })).toEqual({ ...SERVICE_DEFAULTS, plugins: ['*'] })
   expect(service({ push: 'default' })).toEqual(SERVICE_DEFAULTS)
-  // A crew file written before `push` existed: nobody may push.
+  // A crew file written before any of this existed: nobody may do anything on the remote side.
   expect(service({ model: 'opus' })).toEqual({ ...SERVICE_DEFAULTS, model: 'opus' })
-  expect(normalizeCrew({ v: 1, product: 'shop', defaults: { custom: { model: 'opus' } } })?.defaults.custom.push).toBe(false)
 
-  const custom = normalizeCrew({ v: 1, product: 'shop', defaults: { custom: { tools: 'lean', mcp: false } } })?.defaults.custom
+  const custom = (settings: Record<string, unknown>): unknown => normalizeCrew({ v: 1, product: 'shop', defaults: { custom: settings } })?.defaults.custom
 
-  expect(custom).toEqual({ ...CUSTOM_DEFAULTS, tools: LEAN_TOOLS, mcp: false })
+  expect(custom({ tools: 'lean', mcp: false })).toEqual({ ...CUSTOM_DEFAULTS, tools: LEAN_TOOLS })
+  // An older Crew wrote `mcp` and `userSettings` on for every member without a repository. That was no choice of the
+  // boss's: such a member now has what is assigned to it by name, like any other.
+  expect(custom({ tools: null, userSettings: true, mcp: true, push: false })).toEqual(CUSTOM_DEFAULTS)
+  expect(custom({ push: true })).toEqual({ ...CUSTOM_DEFAULTS, may: REMOTE })
 })
 
 test('tags in a crew file: kept when usable, made again when not', () => {
@@ -473,17 +502,26 @@ test('effective settings: the kind defaults under the member overrides', () => {
   const orders = memberOf(crew, 'orders')
   const backlog = memberOf(crew, 'backlog')
 
-  expect(effective(crew, orders)).toEqual(SERVICE_DEFAULTS)
-  expect(effective(crew, backlog)).toEqual(CUSTOM_DEFAULTS)
-  expect(effective(crew, { ...orders, settings: { model: 'opus', effort: 'xhigh', mcp: true } })).toEqual({ ...SERVICE_DEFAULTS, model: 'opus', effort: 'xhigh', mcp: true })
+  expect(effective(crew, orders)).toEqual(SERVICE)
+  expect(effective(crew, backlog)).toEqual(CUSTOM)
+  expect(effective(crew, { ...orders, settings: { model: 'opus', effort: 'xhigh', servers: ['github'] } })).toEqual({ ...SERVICE, model: 'opus', effort: 'xhigh', servers: ['github'] })
   // null is a value ("leave the flag out"), not a missing override.
-  expect(effective(crew, { ...orders, settings: { model: null, effort: null, tools: null, autocompact: null } })).toEqual({ ...SERVICE_DEFAULTS, model: null, effort: null, tools: null, autocompact: null })
-  expect(effective(crew, { ...backlog, settings: { userSettings: false, mcp: false, tools: 'Read' } })).toEqual({ ...CUSTOM_DEFAULTS, userSettings: false, mcp: false, tools: 'Read' })
-  expect(effective(crew, { ...orders, settings: { model: undefined, mcp: undefined, push: undefined } })).toEqual(SERVICE_DEFAULTS)
-  expect(effective(crew, { ...orders, settings: { push: true } })).toEqual({ ...SERVICE_DEFAULTS, push: true })
-  expect(effective({ ...crew, defaults: { ...crew.defaults, custom: { ...crew.defaults.custom, push: true } } }, backlog).push).toBe(true)
-  expect(effective({ ...crew, defaults: { ...crew.defaults, custom: { ...crew.defaults.custom, push: true } } }, { ...backlog, settings: { push: false } }).push).toBe(false)
-  expect(effective({ ...crew, defaults: { ...crew.defaults, custom: { ...crew.defaults.custom, push: true } } }, orders).push).toBe(false)
+  // The engine's whole tool set, chosen by hand: the four permissions that are tools are on with it.
+  expect(effective(crew, { ...orders, settings: { model: null, effort: null, tools: null, autocompact: null } })).toEqual({ ...SERVICE, model: null, effort: null, tools: null, autocompact: null, may: { ...SERVICE.may, web: true, agents: true } })
+  expect(effective(crew, { ...backlog, settings: { skills: ['deploy'], tools: 'Read' } })).toEqual({ ...CUSTOM, skills: ['deploy'], tools: 'Read', may: { ...CUSTOM.may, edit: false, run: false, web: false, agents: false } })
+  expect(effective(crew, { ...orders, settings: { model: undefined, servers: undefined, may: undefined } })).toEqual(SERVICE)
+
+  // What it may do: the start of its kind, under the kind's default, under its own word, permission by permission.
+  const open: CrewFile = { ...crew, defaults: { ...crew.defaults, custom: { ...crew.defaults.custom, may: { push: true, pr: true } } } }
+
+  expect(effective(crew, { ...orders, settings: { may: { pr: true } } }).may).toEqual({ ...SERVICE.may, pr: true })
+  expect(effective(open, backlog).may).toEqual({ ...CUSTOM.may, push: true, pr: true })
+  expect(effective(open, { ...backlog, settings: { may: { push: false } } }).may).toEqual({ ...CUSTOM.may, pr: true })
+  expect(effective(open, orders).may).toEqual(SERVICE.may)
+  // A tool list by hand says whether it may change files; its own word goes before that.
+  expect(effective(crew, { ...orders, settings: { tools: 'Read,Glob,Grep' } }).may).toMatchObject({ edit: false, run: false, web: false })
+  expect(effective(crew, { ...orders, settings: { tools: 'Read,Glob,Grep,WebFetch', may: { run: true } } }).may).toMatchObject({ edit: false, run: true, web: true })
+  expect(rightsOf(crew, { ...orders, settings: { may: { web: true }, skills: ['deploy'], servers: ['github'], plugins: ['manual@official'] } })).toEqual({ may: { ...SERVICE.may, web: true }, skills: ['deploy'], servers: ['github'], plugins: ['manual@official'] })
 
   const cheaper: CrewFile = { ...crew, defaults: { ...crew.defaults, service: { ...crew.defaults.service, model: 'haiku', effort: 'low' } } }
 
@@ -939,23 +977,26 @@ test('setting overrides on a member', () => {
   const set = crewFrom(setMember(crew, 'orders', { model: 'opus', effort: 'high' }))
 
   expect(memberOf(set, 'orders').settings).toEqual({ model: 'opus', effort: 'high' })
-  expect(effective(set, memberOf(set, 'orders'))).toEqual({ ...SERVICE_DEFAULTS, model: 'opus', effort: 'high' })
+  expect(effective(set, memberOf(set, 'orders'))).toEqual({ ...SERVICE, model: 'opus', effort: 'high' })
   expect(memberOf(set, 'backlog')).toBe(memberOf(crew, 'backlog'))
   expect(memberOf(crew, 'orders').settings).toEqual({})
 
   // Later patches add to earlier ones; `default` removes an override; null is an override of its own.
-  const more = crewFrom(setMember(set, 'orders', { effort: 'default', tools: 'Bash, Read ,Edit', mcp: true, autocompact: null }))
+  const more = crewFrom(setMember(set, 'orders', { effort: 'default', tools: 'Bash, Read ,Edit', servers: ['github'], autocompact: null }))
 
-  expect(memberOf(more, 'orders').settings).toEqual({ model: 'opus', tools: 'Bash,Read,Edit', mcp: true, autocompact: null })
+  expect(memberOf(more, 'orders').settings).toEqual({ model: 'opus', tools: 'Bash,Read,Edit', servers: ['github'], autocompact: null })
 
-  const pushing = crewFrom(setMember(more, 'orders', { push: true }))
+  // What it may do is joined id by id, and a list of names is taken whole.
+  const pushing = crewFrom(setMember(crewFrom(setMember(more, 'orders', { may: { push: true } })), 'orders', { may: { pr: true, push: false }, servers: ['db', 'github'] }))
 
-  expect(memberOf(pushing, 'orders').settings).toEqual({ model: 'opus', tools: 'Bash,Read,Edit', mcp: true, autocompact: null, push: true })
-  expect(effective(pushing, memberOf(pushing, 'orders')).push).toBe(true)
-  expect(memberOf(crewFrom(setMember(pushing, 'orders', { push: false })), 'orders').settings.push).toBe(false)
-  expect('push' in memberOf(crewFrom(setMember(pushing, 'orders', { push: 'default' })), 'orders').settings).toBe(false)
+  expect(memberOf(pushing, 'orders').settings).toEqual({ model: 'opus', tools: 'Bash,Read,Edit', servers: ['db', 'github'], autocompact: null, may: { push: false, pr: true } })
+  // `drop`: back to the start of its kind, for these alone.
+  expect(memberOf(crewFrom(setMember(pushing, 'orders', { drop: ['push'] })), 'orders').settings.may).toEqual({ pr: true })
+  expect('may' in memberOf(crewFrom(setMember(pushing, 'orders', { drop: ['push', 'pr'] })), 'orders').settings).toBe(false)
+  // A new tool list says anew what the four permissions that are tools are; the others stay.
+  expect(memberOf(crewFrom(setMember(crewFrom(setMember(pushing, 'orders', { may: { edit: false, web: true } })), 'orders', { tools: 'lean' })), 'orders').settings.may).toEqual({ push: false, pr: true })
 
-  const back = crewFrom(setMember(pushing, 'orders', { model: 'default', tools: 'default', mcp: 'default', autocompact: 'default', permissionMode: 'default', userSettings: 'default', push: 'default' }))
+  const back = crewFrom(setMember(pushing, 'orders', { model: 'default', tools: 'default', servers: 'default', autocompact: 'default', permissionMode: 'default', may: 'default' }))
 
   expect(memberOf(back, 'orders').settings).toEqual({})
   expect(memberOf(back, 'orders')).toEqual(memberOf(crew, 'orders'))
@@ -963,7 +1004,7 @@ test('setting overrides on a member', () => {
   const nulls = crewFrom(setMember(crew, 'orders', { model: null, effort: null, tools: null }))
 
   expect(memberOf(nulls, 'orders').settings).toEqual({ model: null, effort: null, tools: null })
-  expect(memberOf(crewFrom(setMember(crew, 'backlog', { tools: 'lean', userSettings: false, permissionMode: 'acceptedits' })), 'backlog').settings).toEqual({ tools: LEAN_TOOLS, userSettings: false, permissionMode: 'acceptEdits' })
+  expect(memberOf(crewFrom(setMember(crew, 'backlog', { tools: 'lean', may: { settings: false }, permissionMode: 'acceptedits' })), 'backlog').settings).toEqual({ tools: LEAN_TOOLS, may: { settings: false }, permissionMode: 'acceptEdits' })
   expect(memberOf(crewFrom(setMember(crew, 'orders', { tools: 'full', autocompact: '1M' })), 'orders').settings).toEqual({ tools: null, autocompact: '1M' })
 
   // Pausing is not a setting: it leaves the overrides alone.
@@ -991,8 +1032,8 @@ test('setting refuses an unknown member and values no flag could carry', () => {
   expect(errorOf(setMember(crew, 'orders', { tools: '' }))).toMatch(/^tools is a comma list/)
   expect(errorOf(setMember(crew, 'orders', { tools: 'none' }))).toMatch(/^tools is a comma list/)
   expect(errorOf(setMember(crew, 'orders', { autocompact: 'big' }))).toMatch(/^autocompact is auto or a token count/)
-  expect(setMember(crew, 'orders', { mcp: 'perhaps' as unknown as boolean })).toEqual({ error: 'mcp is on or off.' })
-  expect(setMember(crew, 'orders', { push: 'force' as unknown as boolean })).toEqual({ error: 'push is on or off.' })
+  expect(setMember(crew, 'orders', { servers: 'github' as unknown as string[] })).toEqual({ error: 'servers is a list of names.' })
+  expect(setMember(crew, 'orders', { may: 'push' as unknown as Record<string, boolean> })).toEqual({ error: 'may is a list of permissions with yes or no.' })
   // A fired member has no settings.
   expect(setMember(crewFrom(removeMember(crew, 'orders')), 'orders', { model: 'opus' })).toEqual({ error: 'No member named orders.' })
   expect(setMember(crew, 'orders', { paused: 'default' as unknown as boolean })).toEqual({ error: 'paused is on or off.' })
@@ -1008,25 +1049,26 @@ test('setting refuses an unknown member and values no flag could carry', () => {
 test('commands: the words of /crew set become a patch', () => {
   expect(parseSet(['model=opus', 'effort=high'])).toEqual({ patch: { model: 'opus', effort: 'high' } })
   expect(parseSet(['model', 'opus', 'effort', 'high'])).toEqual({ patch: { model: 'opus', effort: 'high' } })
-  expect(parseSet(['model=opus', 'effort', 'high', 'mcp=on'])).toEqual({ patch: { model: 'opus', effort: 'high', mcp: true } })
+  expect(parseSet(['model=opus', 'effort', 'high', 'mcp=on'])).toEqual({ patch: { model: 'opus', effort: 'high', servers: ['*'] } })
   expect(parseSet(['paused=true'])).toEqual({ patch: { paused: true } })
   expect(parseSet(['pause', 'off'])).toEqual({ patch: { paused: false } })
   expect(parseSet(['tools=default'])).toEqual({ patch: { tools: 'default' } })
-  expect(parseSet(['mcp=on'])).toEqual({ patch: { mcp: true } })
-  expect(parseSet(['mcp=off', 'userSettings=default'])).toEqual({ patch: { mcp: false, userSettings: 'default' } })
-  expect(parseSet(['user-settings=yes', 'MCP=No'])).toEqual({ patch: { userSettings: true, mcp: false } })
-  // The keys of PROTOCOL 10 and MODULES: `push` and `user` (userSettings).
-  expect(parseSet(['push=off'])).toEqual({ patch: { push: false } })
-  expect(parseSet(['push=on'])).toEqual({ patch: { push: true } })
-  expect(parseSet(['push', 'yes'])).toEqual({ patch: { push: true } })
-  expect(parseSet(['--push=default'])).toEqual({ patch: { push: 'default' } })
-  expect(parseSet(['user=on'])).toEqual({ patch: { userSettings: true } })
-  expect(parseSet(['user=off'])).toEqual({ patch: { userSettings: false } })
-  expect(parseSet(['user', 'default'])).toEqual({ patch: { userSettings: 'default' } })
+  // The three switches from before there was a catalog: on gives what `/crew allow` with that word gives, off shuts all it had stood for.
+  expect(parseSet(['mcp=on'])).toEqual({ patch: { servers: ['*'] } })
+  expect(parseSet(['mcp=off', 'userSettings=default'])).toEqual({ patch: { servers: [], drop: ['settings'] } })
+  expect(parseSet(['user-settings=yes', 'MCP=No'])).toEqual({ patch: { may: { settings: true }, servers: [] } })
+  expect(parseSet(['push=off'])).toEqual({ patch: { may: NO_REMOTE } })
+  expect(parseSet(['push=on'])).toEqual({ patch: { may: { push: true } } })
+  expect(parseSet(['push', 'yes'])).toEqual({ patch: { may: { push: true } } })
+  expect(parseSet(['--push=default'])).toEqual({ patch: { drop: Object.keys(REMOTE) } })
+  expect(parseSet(['user=on'])).toEqual({ patch: { may: { settings: true } } })
+  expect(parseSet(['user=off'])).toEqual({ patch: { may: { settings: false } } })
+  expect(parseSet(['user', 'default'])).toEqual({ patch: { drop: ['settings'] } })
+  expect(parseSet(['push=on', 'user=on'])).toEqual({ patch: { may: { push: true, settings: true } } })
   expect(parseSet(['autocompact=150k'])).toEqual({ patch: { autocompact: '150k' } })
   expect(parseSet(['mode=acceptEdits'])).toEqual({ patch: { permissionMode: 'acceptEdits' } })
   expect(parseSet(['model=opus', 'effort=high', 'mode=acceptEdits', 'tools=default', 'mcp=on', 'push=off', 'user=on', 'autocompact=150k', 'paused=true'])).toEqual({
-    patch: { model: 'opus', effort: 'high', permissionMode: 'acceptEdits', tools: 'default', mcp: true, push: false, userSettings: true, autocompact: '150k', paused: true },
+    patch: { model: 'opus', effort: 'high', permissionMode: 'acceptEdits', tools: 'default', servers: ['*'], may: { ...NO_REMOTE, settings: true }, autocompact: '150k', paused: true },
   })
 
   // Keys in any case and with dashes; a model keeps its case, an effort does not.
@@ -1054,8 +1096,8 @@ test('commands: the words of /crew set become a patch', () => {
 
 test('commands: words of /crew set that make no patch', () => {
   expect(parseSet([])).toEqual({ error: 'Nothing to set. Example: model=opus effort=high' })
-  expect(parseSet(['speed=fast'])).toEqual({ error: 'Unknown setting "speed". Settings: model, effort, permissionMode, tools, userSettings, mcp, autocompact, push, limit, compactAt, paused.' })
-  expect(parseSet(['opus'])).toEqual({ error: 'Unknown setting "opus". Settings: model, effort, permissionMode, tools, userSettings, mcp, autocompact, push, limit, compactAt, paused.' })
+  expect(parseSet(['speed=fast'])).toEqual({ error: 'Unknown setting "speed". Settings: model, effort, mode, tools, autocompact, limit, compactat, paused. What a member may do: /crew allow, /crew deny.' })
+  expect(parseSet(['opus'])).toEqual({ error: 'Unknown setting "opus". Settings: model, effort, mode, tools, autocompact, limit, compactat, paused. What a member may do: /crew allow, /crew deny.' })
   expect(errorOf(parseSet(['constructor=x']))).toMatch(/^Unknown setting "constructor"/)
   expect(errorOf(parseSet(['=opus']))).toMatch(/^Unknown setting ""/)
   expect(parseSet(['model'])).toEqual({ error: 'model needs a value.' })
@@ -1083,7 +1125,7 @@ test('a typed patch goes straight into setMember', () => {
   const crew = shop()
   const set = crewFrom(setMember(crew, 'orders', patchOf(['model=opus', 'effort=xhigh', 'mcp=on', 'push=on', 'user=on', 'paused=on'])))
 
-  expect(memberOf(set, 'orders').settings).toEqual({ model: 'opus', effort: 'xhigh', mcp: true, push: true, userSettings: true })
+  expect(memberOf(set, 'orders').settings).toEqual({ model: 'opus', effort: 'xhigh', servers: ['*'], may: { push: true, settings: true } })
   expect(memberOf(set, 'orders').paused).toBe(true)
 
   const back = crewFrom(setMember(set, 'orders', patchOf(['model=default', 'effort=default', 'mcp=default', 'push=default', 'user=default', 'paused=off'])))
@@ -1232,10 +1274,12 @@ function launch(crew: CrewFile, name: string, fresh: boolean): { argv: string[];
   return { argv, env: rest }
 }
 
-/** The variables of PROTOCOL 8 that make a push fail, written out: they are what git and gh read. */
+/** Nobody sits at a run: git and its credential manager ask nobody. */
+const UNASKED = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
+/** The variables of PROTOCOL 8 that make a push fail, written out: they are what git, gh and az read. */
 const NO_PUSH = {
-  GIT_TERMINAL_PROMPT: '0',
   GH_TOKEN: 'crew-no-push',
+  AZURE_DEVOPS_EXT_PAT: 'crew-no-push',
   GIT_CONFIG_COUNT: '5',
   GIT_CONFIG_KEY_0: 'url.crew-no-push://blocked/.pushInsteadOf',
   GIT_CONFIG_VALUE_0: 'https://',
@@ -1286,6 +1330,7 @@ test('launch: a lean service member, first run', () => {
       CREW_SEAT: 'orders',
       CREW_OFFICE: '/Users/b/crew/shop',
       CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '1000',
+      ...UNASKED,
       ...NO_PUSH,
     },
   })
@@ -1357,21 +1402,23 @@ test('launch: a full custom member', () => {
     '--plugin-dir',
     '/Users/b/claude-crew',
     '--no-chrome',
+    // The engine's whole set, less the messaging and scheduling tools, and less `Skill`: none is assigned.
     '--disallowedTools',
-    'SendMessage,ListAgents,CronCreate,CronDelete,CronList,ScheduleWakeup,RemoteTrigger,PushNotification',
+    'SendMessage,ListAgents,CronCreate,CronDelete,CronList,ScheduleWakeup,RemoteTrigger,PushNotification,Skill',
+    '--setting-sources',
+    'project,local',
+    '--strict-mcp-config',
     '--autocompact',
     '200k',
   ]
 
   expect(launch(shop(), 'backlog', true)).toEqual({
     argv: expected,
-    env: { CREW_SEAT: 'backlog', CREW_OFFICE: '/Users/b/crew/shop', CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '1000', ...NO_PUSH },
+    env: { CREW_SEAT: 'backlog', CREW_OFFICE: '/Users/b/crew/shop', CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '1000', ...UNASKED, ...NO_PUSH },
   })
   expect(launch(shop(), 'backlog', false).argv).toEqual(expected.map(word => (word === '--session-id' ? '--resume' : word)))
 
-  for (const absent of ['--tools', '--setting-sources', '--strict-mcp-config']) {
-    expect(launch(shop(), 'backlog', true).argv).not.toContain(absent)
-  }
+  expect(launch(shop(), 'backlog', true).argv).not.toContain('--tools')
 })
 
 test('launch: model and effort overrides', () => {
@@ -1512,7 +1559,7 @@ test('launch: the same settings give the identical flag list, run after run', ()
 test('launch: every member session starts without the browser integration, whatever its settings', () => {
   // Measured 2026-11-11 (design F11): with it on, a window wrote the member's whole conversation to the cache again at
   // every open and left about 12,000 tokens of browser tools in it. A `-p` run has it off anyway; the flag is the same list.
-  const crews = [shop(), crewFrom(setMember(shop(), 'orders', { userSettings: true, mcp: true, tools: null }))]
+  const crews = [shop(), crewFrom(setMember(shop(), 'orders', { may: { settings: true }, servers: ['*'], tools: null }))]
 
   for (const crew of crews) {
     for (const name of ['orders', 'backlog']) {
@@ -1527,25 +1574,28 @@ test('launch: every member session starts without the browser integration, whate
   }
 })
 
+/** What a member with the engine's whole tool set does not get: what is the office's, and `Skill` while no skill is assigned. */
+const FULL_SHUT = `${FULL_DISALLOWED},Skill`
+
 test('launch: every other setting moves exactly its own flag', () => {
   const lean = launch(shop(), 'orders', false).argv
   const withPatch = (name: string, patch: MemberPatch): string[] => launch(crewFrom(setMember(shop(), name, patch)), name, false).argv
   const without = (argv: string[], ...words: string[]): string[] => argv.filter(word => !words.includes(word))
 
-  expect(withPatch('orders', { userSettings: true })).toEqual(without(lean, '--setting-sources', 'project,local'))
-  expect(withPatch('orders', { mcp: true })).toEqual(without(lean, '--strict-mcp-config'))
+  expect(withPatch('orders', { may: { settings: true } })).toEqual(without(lean, '--setting-sources', 'project,local'))
   expect(withPatch('orders', { autocompact: null })).toEqual(without(lean, '--autocompact', '200k'))
   expect(withPatch('orders', { autocompact: '500k' })).toEqual(lean.map(word => (word === '200k' ? '500k' : word)))
   expect(withPatch('orders', { permissionMode: 'acceptEdits' })).toEqual(lean.map(word => (word === 'auto' ? 'acceptEdits' : word)))
   expect(withPatch('orders', { tools: 'Read,Grep' })).toEqual(lean.map(word => (word === LEAN_TOOLS ? 'Read,Grep' : word)))
   // The full tool set swaps --tools for the list of what stays off.
-  expect(withPatch('orders', { tools: null })).toEqual(lean.flatMap(word => (word === '--tools' ? ['--disallowedTools'] : word === LEAN_TOOLS ? [FULL_DISALLOWED] : [word])))
+  expect(withPatch('orders', { tools: null })).toEqual(lean.flatMap(word => (word === '--tools' ? ['--disallowedTools'] : word === LEAN_TOOLS ? [FULL_SHUT] : [word])))
 
   const full = launch(shop(), 'backlog', false).argv
   const at = full.indexOf('--autocompact')
 
-  expect(withPatch('backlog', { tools: 'lean' })).toEqual(full.flatMap(word => (word === '--disallowedTools' ? ['--tools'] : word === FULL_DISALLOWED ? [LEAN_TOOLS] : [word])))
-  expect(withPatch('backlog', { userSettings: false, mcp: false })).toEqual([...full.slice(0, at), '--setting-sources', 'project,local', '--strict-mcp-config', ...full.slice(at)])
+  expect(withPatch('backlog', { tools: 'lean' })).toEqual(full.flatMap(word => (word === '--disallowedTools' ? ['--tools'] : word === FULL_SHUT ? [LEAN_TOOLS] : [word])))
+  expect(withPatch('backlog', { may: { settings: true } })).toEqual(without(full, '--setting-sources', 'project,local'))
+  expect(full.slice(at - 3, at)).toEqual(['--setting-sources', 'project,local', '--strict-mcp-config'])
 
   // A change of the kind's defaults reaches every member of the kind that has no override.
   const cheaper: CrewFile = { ...shop(), defaults: { ...shop().defaults, service: { ...SERVICE_DEFAULTS, model: 'haiku' } } }
@@ -1558,29 +1608,29 @@ test('launch: every other setting moves exactly its own flag', () => {
   const argv = launch(hollow, 'orders', false).argv
 
   expect(argv.filter(word => word.trim() === '')).toEqual([])
-  expect(argv).toEqual(without(lean, '--model', 'sonnet', '--autocompact', '200k').flatMap(word => (word === '--tools' ? ['--disallowedTools'] : word === LEAN_TOOLS ? [FULL_DISALLOWED] : [word])))
+  expect(argv).toEqual(without(lean, '--model', 'sonnet', '--autocompact', '200k').flatMap(word => (word === '--tools' ? ['--disallowedTools'] : word === LEAN_TOOLS ? [FULL_SHUT] : [word])))
 })
 
 test('launch: an office on Windows tells git of long paths in every member session; elsewhere nothing is added', () => {
   const WIN = 'C:\\Users\\b\\crew\\shop'
   const envOf = (crew: CrewFile, office: string): Record<string, string> => launchArgv({ claude: ['claude'], crew, member: memberOf(crew, 'orders'), pluginRoot: PLUGIN, office, fresh: false }).env
-  const pushing = crewFrom(setMember(shop(), 'orders', { push: true }))
+  const pushing = crewFrom(setMember(shop(), 'orders', { may: REMOTE }))
 
-  // Push on: the one pair. Push off: counted in after the five rewrites.
-  expect(Object.fromEntries(Object.entries(envOf(pushing, WIN)).filter(([name]) => name.startsWith('GIT_')))).toEqual({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.longpaths', GIT_CONFIG_VALUE_0: 'true' })
+  // Push to any branch: the one pair. Push off: counted in after the five rewrites.
+  expect(Object.fromEntries(Object.entries(envOf(pushing, WIN)).filter(([name]) => name.startsWith('GIT_')))).toEqual({ GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.longpaths', GIT_CONFIG_VALUE_0: 'true' })
   expect(envOf(shop(), WIN)).toMatchObject({ ...NO_PUSH, GIT_CONFIG_COUNT: '6', GIT_CONFIG_KEY_5: 'core.longpaths', GIT_CONFIG_VALUE_5: 'true' })
-  expect(Object.keys(envOf(pushing, OFFICE)).filter(name => name.startsWith('GIT_'))).toEqual([])
+  expect(Object.keys(envOf(pushing, OFFICE)).filter(name => name.startsWith('GIT_CONFIG'))).toEqual([])
   expect(envOf(shop(), OFFICE).GIT_CONFIG_COUNT).toBe('5')
 })
 
 test('launch: unless the member may push, the environment makes a push fail', () => {
-  const base = { CREW_SEAT: 'orders', CREW_OFFICE: OFFICE, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '1000' }
+  const base = { CREW_SEAT: 'orders', CREW_OFFICE: OFFICE, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '1000', ...UNASKED }
   const envOf = (patch: MemberPatch, name = 'orders'): Record<string, string> => launch(crewFrom(setMember(shop(), name, patch)), name, false).env
 
   // Off by default, for both kinds.
   expect(launch(shop(), 'orders', false).env).toEqual({ ...base, ...NO_PUSH })
   expect(launch(shop(), 'backlog', true).env).toEqual({ ...base, CREW_SEAT: 'backlog', ...NO_PUSH })
-  expect(envOf({ push: false })).toEqual({ ...base, ...NO_PUSH })
+  expect(envOf({ may: NO_REMOTE })).toEqual({ ...base, ...NO_PUSH })
 
   // One rewrite per remote form (https://, http://, ssh://, git:// and scp-like git@), each sent to a scheme no
   // transport handles.
@@ -1602,22 +1652,33 @@ test('launch: unless the member may push, the environment makes a push fail', ()
   expect(env.GIT_TERMINAL_PROMPT).toBe('0')
   expect(env.GH_TOKEN).toBe('crew-no-push')
 
-  // A member that may push gets none of them.
-  expect(envOf({ push: true })).toEqual(base)
-  expect(envOf({ push: true }, 'backlog')).toEqual({ ...base, CREW_SEAT: 'backlog' })
-  expect(envOf(patchOf(['push=on']))).toEqual(base)
-  expect(envOf(patchOf(['push=on', 'model=opus']))).toEqual(base)
-  expect(launch(crewFrom(setMember(crewFrom(setMember(shop(), 'orders', { push: true })), 'orders', { push: 'default' })), 'orders', false).env).toEqual({ ...base, ...NO_PUSH })
+  expect(env.AZURE_DEVOPS_EXT_PAT).toBe('crew-no-push')
+
+  // A member that may do all of the remote side gets none of them.
+  expect(envOf({ may: REMOTE })).toEqual(base)
+  expect(envOf({ may: REMOTE }, 'backlog')).toEqual({ ...base, CREW_SEAT: 'backlog' })
+  expect(launch(crewFrom(setMember(crewFrom(setMember(shop(), 'orders', { may: REMOTE })), 'orders', { may: 'default' })), 'orders', false).env).toEqual({ ...base, ...NO_PUSH })
+
+  // Its own branches only: pushes go through, and one that names no branch (inside a script, where the guard does not
+  // see it) fails. The login is open to it, as it is to a member that may do any one thing on the remote side.
+  expect(envOf({ may: { push: true } })).toEqual({ ...base, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'push.default', GIT_CONFIG_VALUE_0: 'nothing' })
+  expect(envOf(patchOf(['push=on']))).toEqual(envOf({ may: { push: true } }))
+  const { GH_TOKEN: _gh, AZURE_DEVOPS_EXT_PAT: _az, ...pairsOnly } = NO_PUSH
+
+  for (const id of ['read-remote', 'pr', 'merge', 'issues', 'pipelines', 'publish', 'admin'] as const) expect(envOf({ may: { [id]: true } })).toEqual({ ...base, ...pairsOnly })
+
+  // What has nothing to do with the remote side leaves it shut.
+  expect(envOf({ may: { web: true, agents: true, settings: true }, servers: ['github'] })).toEqual({ ...base, ...NO_PUSH })
 
   // The kind's default reaches every member of the kind without an override of its own.
-  const open: CrewFile = { ...shop(), defaults: { ...shop().defaults, service: { ...SERVICE_DEFAULTS, push: true } } }
+  const open: CrewFile = { ...shop(), defaults: { ...shop().defaults, service: { ...SERVICE_DEFAULTS, may: REMOTE } } }
 
   expect(launch(open, 'orders', false).env).toEqual(base)
   expect(launch(open, 'backlog', false).env).toEqual({ ...base, CREW_SEAT: 'backlog', ...NO_PUSH })
-  expect(launch(crewFrom(setMember(open, 'orders', { push: false })), 'orders', false).env).toEqual({ ...base, ...NO_PUSH })
+  expect(launch(crewFrom(setMember(open, 'orders', { may: NO_REMOTE })), 'orders', false).env).toEqual({ ...base, ...NO_PUSH })
 
-  // The switch is in the environment only: the flag list, the head of the prompt cache key, is the same either way.
-  expect(launch(crewFrom(setMember(shop(), 'orders', { push: true })), 'orders', false).argv).toEqual(launch(shop(), 'orders', false).argv)
+  // It is in the environment only: the flag list, the head of the prompt cache key, is the same either way.
+  expect(launch(crewFrom(setMember(shop(), 'orders', { may: REMOTE })), 'orders', false).argv).toEqual(launch(shop(), 'orders', false).argv)
   // Every value is a string a process environment can hold, and nothing in it is free text.
   for (const [name, value] of Object.entries(env)) {
     expect(typeof value).toBe('string')
@@ -1650,7 +1711,7 @@ test('launch: Windows paths and a two-word executable pass through as they are',
   expect(argv[argv.indexOf('-n') + 1]).toBe('Shop-pay')
   expect(argv[argv.indexOf('--session-id') + 1]).toBe(SID_ORDERS)
   // An office on Windows: one pair more, which tells git of long paths.
-  expect(env).toEqual({ CREW_SEAT: 'pay', CREW_OFFICE: 'C:\\Users\\b\\crew\\shop', CREW_RUN: SID_ORDERS, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '1000', ...NO_PUSH, GIT_CONFIG_COUNT: '6', GIT_CONFIG_KEY_5: 'core.longpaths', GIT_CONFIG_VALUE_5: 'true' })
+  expect(env).toEqual({ CREW_SEAT: 'pay', CREW_OFFICE: 'C:\\Users\\b\\crew\\shop', CREW_RUN: SID_ORDERS, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '1000', ...UNASKED, ...NO_PUSH, GIT_CONFIG_COUNT: '6', GIT_CONFIG_KEY_5: 'core.longpaths', GIT_CONFIG_VALUE_5: 'true' })
   // The member's root is the child's cwd, never an argument.
   expect(argv).not.toContain('C:\\code\\Payments')
   expect(launchArgv({ claude: [], crew, member: memberOf(crew, 'pay'), pluginRoot: PLUGIN, office: WIN_OFFICE, fresh: true }).argv[0]).toBe('-p')
@@ -1808,21 +1869,23 @@ test('names: the words no product can be named are still read: the file names a 
 test('launchKey: the same settings give the same key, and a change of the model, the effort, the tools, MCP or the user settings gives another', () => {
   const base = launchKey(SERVICE_DEFAULTS)
 
-  expect(base).toBe(`sonnet|medium|${LEAN_TOOLS}||`)
+  expect(base).toBe(`sonnet|medium|${LEAN_TOOLS}||||s${START_STAMP}`)
   expect(launchKey({ ...SERVICE_DEFAULTS })).toBe(base)
-  expect(launchKey(CUSTOM_DEFAULTS)).toBe('sonnet|medium||mcp|user')
+  // A member with the engine's whole set and no skill: `Skill` is not offered.
+  expect(launchKey(CUSTOM_DEFAULTS)).toBe(`sonnet|medium|-Skill||||s${START_STAMP}`)
 
-  const changed = [launchKey({ ...SERVICE_DEFAULTS, model: 'opus' }), launchKey({ ...SERVICE_DEFAULTS, effort: 'high' }), launchKey({ ...SERVICE_DEFAULTS, tools: 'Bash,Read' }), launchKey({ ...SERVICE_DEFAULTS, mcp: true }), launchKey({ ...SERVICE_DEFAULTS, userSettings: true })]
+  const changed = [launchKey({ ...SERVICE_DEFAULTS, model: 'opus' }), launchKey({ ...SERVICE_DEFAULTS, effort: 'high' }), launchKey({ ...SERVICE_DEFAULTS, tools: 'Bash,Read' }), launchKey({ ...SERVICE_DEFAULTS, servers: ['github'] }), launchKey({ ...SERVICE_DEFAULTS, may: { settings: true } }), launchKey({ ...SERVICE_DEFAULTS, may: { web: true } }), launchKey({ ...SERVICE_DEFAULTS, skills: ['deploy'] }), launchKey({ ...SERVICE_DEFAULTS, skills: ['deploy', 'ux'] }), launchKey({ ...SERVICE_DEFAULTS, plugins: ['deploy'] })]
 
-  expect(new Set([base, ...changed]).size).toBe(6)
+  // A second skill moves nothing: the tool list is the same, and its name is told at the end of the conversation.
+  expect(new Set([base, ...changed]).size).toBe(9)
   // A key is never the empty text the books keep for a seat that has not run.
-  expect(launchKey({ ...SERVICE_DEFAULTS, model: null, effort: null, tools: null })).toBe('||||')
+  expect(launchKey({ ...SERVICE_DEFAULTS, model: null, effort: null, tools: null })).toBe(`||-Skill||||s${START_STAMP}`)
 })
 
 test('launchKey: what does not reach the start of a request does not move the key (the limit, when it is compacted, push, the permission mode)', () => {
   const base = launchKey(SERVICE_DEFAULTS)
 
-  expect(launchKey({ ...SERVICE_DEFAULTS, limit: 5, compactAt: 40, push: true, autocompact: '100k', permissionMode: 'acceptEdits' })).toBe(base)
+  expect(launchKey({ ...SERVICE_DEFAULTS, limit: 5, compactAt: 40, may: REMOTE, autocompact: '100k', permissionMode: 'acceptEdits' })).toBe(base)
   // A value the argv leaves out is the same as none.
   expect(launchKey({ ...SERVICE_DEFAULTS, model: '  ' })).toBe(launchKey({ ...SERVICE_DEFAULTS, model: null }))
 })
@@ -1840,8 +1903,8 @@ test('launchKey: it follows the member’s effective settings, its own over the 
 
   if (orders === undefined) throw new Error('no member')
 
-  expect(launchKey(effective(made.crew, made.member))).toBe(`sonnet|medium|${LEAN_TOOLS}||`)
-  expect(launchKey(effective(set, orders))).toBe(`haiku|medium|${LEAN_TOOLS}||`)
+  expect(launchKey(effective(made.crew, made.member))).toBe(`sonnet|medium|${LEAN_TOOLS}||||s${START_STAMP}`)
+  expect(launchKey(effective(set, orders))).toBe(`haiku|medium|${LEAN_TOOLS}||||s${START_STAMP}`)
 })
 
 test('crew.json `prices`: a map of model id to four rates is kept through a read; a crew without one has none', () => {
@@ -1876,4 +1939,70 @@ test('crew.json `prices`: an entry counts only whole; one that lacks a rate, or 
   expect(Object.hasOwn(read?.prices ?? {}, 'constructor')).toBe(true)
 
   for (const prices of [undefined, null, 'none', 7, [], {}, { broken: {} }]) expect('prices' in (normalizeCrew({ v: 1, product: 'shop', prices }) ?? {}), JSON.stringify(prices)).toBe(false)
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// The tools a member is started with, and what the office laid ready for it (PROTOCOL 19)
+// ---------------------------------------------------------------------------------------------------------------
+
+test('tools: a member gets those of what it may do, and `Skill` only with a skill or a plugin', () => {
+  const lean = LEAN_TOOLS.split(',')
+
+  expect(toolsOf(SERVICE_DEFAULTS)).toEqual({ only: lean })
+  expect(toolsOf({ ...SERVICE_DEFAULTS, may: { web: true } })).toEqual({ only: [...lean, 'WebSearch', 'WebFetch'] })
+  expect(toolsOf({ ...SERVICE_DEFAULTS, may: { agents: true } })).toEqual({ only: [...lean, 'Agent'] })
+  expect(toolsOf({ ...SERVICE_DEFAULTS, may: { run: false } })).toEqual({ only: ['Read', 'Edit', 'Write', 'Glob', 'Grep'] })
+  expect(toolsOf({ ...SERVICE_DEFAULTS, may: { run: false, edit: false } })).toEqual({ only: ['Read', 'Glob', 'Grep'] })
+  expect(toolsOf({ ...SERVICE_DEFAULTS, skills: ['deploy'] })).toEqual({ only: [...lean, 'Skill'] })
+  expect(toolsOf({ ...SERVICE_DEFAULTS, plugins: ['manual@official'] })).toEqual({ only: [...lean, 'Skill'] })
+  // The remote side is no matter of tools, nor is a server.
+  expect(toolsOf({ ...SERVICE_DEFAULTS, may: REMOTE, servers: ['github'] })).toEqual({ only: lean })
+
+  // A list by hand stays as it is: what it does not hold is not given by it. One's own word adds to it.
+  expect(toolsOf({ ...SERVICE_DEFAULTS, tools: 'Read,Glob,Grep' })).toEqual({ only: ['Read', 'Glob', 'Grep'] })
+  expect(toolsOf({ ...SERVICE_DEFAULTS, tools: 'Read,Glob,Grep', may: { run: true } })).toEqual({ only: ['Read', 'Glob', 'Grep', 'Bash', 'PowerShell'] })
+  // `Skill` in a list by hand assigns no skill.
+  expect(toolsOf({ ...SERVICE_DEFAULTS, tools: 'Read,Skill' })).toEqual({ only: ['Read'] })
+
+  // The engine's whole set, less what it may not.
+  const shut = FULL_DISALLOWED.split(',')
+
+  expect(toolsOf(CUSTOM_DEFAULTS)).toEqual({ without: [...shut, 'Skill'] })
+  expect(toolsOf({ ...CUSTOM_DEFAULTS, skills: ['deploy'] })).toEqual({ without: shut })
+  expect(toolsOf({ ...CUSTOM_DEFAULTS, may: { web: false, agents: false } })).toEqual({ without: [...shut, 'WebSearch', 'WebFetch', 'Agent', 'Workflow', 'Task', 'Skill'] })
+})
+
+test('launch: what the office laid ready is named by its files, for a run and for a window alike', () => {
+  const crew = crewFrom(setMember(shop(), 'orders', { skills: ['deploy'], servers: ['github'], plugins: ['manual@official'] }))
+  const kit = { file: `${OFFICE}/.crew/kit/orders.json`, settings: `${OFFICE}/.crew/kit/orders.settings.json`, servers: `${HOME}/.claude.json`, strict: false }
+  const input = { claude: ['claude'], crew, member: memberOf(crew, 'orders'), pluginRoot: PLUGIN, office: OFFICE, fresh: false }
+  const run = launchArgv({ ...input, kit })
+  const at = run.argv.indexOf('--mcp-config')
+
+  expect(run.argv.slice(at, at + 4)).toEqual(['--mcp-config', kit.servers, '--settings', kit.settings])
+  expect(run.argv).not.toContain('--strict-mcp-config')
+  expect(run.env.CREW_KIT).toBe(kit.file)
+  // Only servers of the boss's own: nothing else is looked at.
+  expect(launchArgv({ ...input, kit: { ...kit, strict: true } }).argv).toContain('--strict-mcp-config')
+  // Nothing laid ready: no server is started, whatever is assigned.
+  expect(launchArgv(input).argv).toContain('--strict-mcp-config')
+  expect(launchArgv(input).env.CREW_KIT).toBeUndefined()
+
+  // `--mcp-config` takes every word up to the next flag, so one follows it.
+  expect(run.argv[at + 2]).toMatch(/^--/)
+
+  const window = windowArgv({ ...input, kit })
+
+  expect(window.argv).toContain(kit.servers)
+  expect(window.argv.filter(word => word === '--settings')).toEqual(['--settings'])
+  expect(window.env.CREW_KIT).toBe(kit.file)
+  expect(window.argv).toContain(kit.settings)
+})
+
+test('a window that may push lets git ask the boss, who sits there; one that may not asks nobody', () => {
+  const crew = crewFrom(setMember(shop(), 'orders', { may: { push: true } }))
+  const envOf = (team: CrewFile): Record<string, string> => windowArgv({ claude: ['claude'], crew: team, member: memberOf(team, 'orders'), pluginRoot: PLUGIN, office: OFFICE }).env
+
+  expect(envOf(crew)).toEqual({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'push.default', GIT_CONFIG_VALUE_0: 'nothing' })
+  expect(envOf(shop())).toEqual({ ...UNASKED, ...NO_PUSH })
 })

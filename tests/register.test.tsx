@@ -1,8 +1,8 @@
 import type { On } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
-import type { Engine, TestBody, TestRest } from 'claude-code/testing'
+import type { Engine, TestBody, TestOptions, TestRest } from 'claude-code/testing'
 
-import { addMember, newCrew, openWork, setLimit } from '../src/core/config'
+import { addMember, newCrew, openWork, setLimit, setMember, teamOf } from '../src/core/config'
 import { fetchEnv } from '../src/core/fetch'
 import { LIMIT_CUT, MANAGER_TOOLS, MEMBER_RULES, MEMBER_TOOLS, NOT_SENT, managerRules, memberIdentity, onboardText, receipt } from '../src/core/frames'
 import { fold } from '../src/core/ledger'
@@ -10,12 +10,14 @@ import { localMonth } from '../src/core/text'
 import type { CrewFile, Envelope, View, WindowLine } from '../src/core/types'
 import { beatKey } from '../src/core/window'
 import { loadCrew, loadHost, newHost, officePaths, readOutbox, saveCrew, saveHost } from '../src/io/office'
+import { rowFile } from '../src/io/registry'
 import { localOffset } from '../src/io/sys'
 import { readWindow } from '../src/io/window'
 import { createMember } from '../src/member/member'
 import type { MemberSide } from '../src/member/member'
 import { DAY, ENGINE_SECTIONS, HOME, NOON, machine, ranWell, rest } from './helpers/kit'
 import type { Machine } from './helpers/kit'
+import { SLOW } from './helpers/slow'
 import { wake } from './helpers/wake'
 
 // The wiring (hooks/register.tsx) as the engine runs it: the plugin is loaded from this folder, every test is one
@@ -60,8 +62,8 @@ const PANE = {
  * One test is one session. What its office still has under way when the body ends is let finish before the kit
  * unloads the plugin (tests/helpers/kit.ts `rest`).
  */
-function session(name: string, body: TestBody): void {
-  test(name, async ($, on) => {
+function session(name: string, body: TestBody, limit: TestOptions = {}): void {
+  test(name, limit, async ($, on) => {
     try {
       await body($, on)
     } finally {
@@ -141,7 +143,7 @@ async function folded($: Engine, text: string, origin = 'composer', agentId?: st
 }
 
 /** A crew tool called by the model: the text it answers. */
-async function tool($: Engine, name: 'send' | 'card' | 'work' | 'status' | 'spend', input: Record<string, unknown> = {}): Promise<string> {
+async function tool($: Engine, name: 'send' | 'card' | 'work' | 'status' | 'spend' | 'command', input: Record<string, unknown> = {}): Promise<string> {
   const answered = await $.tool.call({ ...input, tool: `mcp__crew__${name}` })
 
   return answered.deny === undefined ? String(answered.result) : `denied: ${answered.deny}`
@@ -209,6 +211,11 @@ async function roster(m: Machine, office: string = OFFICE): Promise<CrewFile> {
   return got.crew
 }
 
+/** The members of crew.json as it is on disk now, without the one that changes Crew itself: every office adds that one by itself. */
+async function hired(m: Machine): Promise<CrewFile['members']> {
+  return teamOf(await roster(m))
+}
+
 /** Today's envelopes of one outbox. */
 function mailOf(m: Machine, owner: string): Promise<Envelope[]> {
   return readOutbox(m.sys, OFFICE, owner, [DAY])
@@ -260,7 +267,7 @@ function names(status: string): string[] {
 async function colleague(m: Machine, seat: string, hosted: boolean): Promise<MemberSide> {
   m.sys.clock.now = m.clock.now()
 
-  const member = (await roster(m)).members.find(one => one.name === seat)
+  const member = (await hired(m)).find(one => one.name === seat)
 
   if (member === undefined) throw new Error(`no member ${seat}`)
 
@@ -334,25 +341,31 @@ async function withHeldReport($: Engine, m: Machine): Promise<void> {
 // 1. Inert
 // ---------------------------------------------------------------------------------------------------------------
 
-describe('an inert session (PROTOCOL 1 Role of a session: no seat in the environment, none in the store)', () => {
+/** The look into the registry for a session it does not know: no file for its row, and no row an older Crew left. */
+const ROW_OF_SID = `${HOME}/.crew/registry/${rowFile(`seat:${SID}`)}`
+const LOOKED_UP = [`fs.read ${ROW_OF_SID}`, `fs.stat ${ROW_OF_SID}`, `store.get seat:${SID}`]
+
+describe('an inert session (PROTOCOL 1 Role of a session: no seat in the environment, none in the registry)', () => {
   session('the only thing registered is the /crew command: no tool, no timer, no process, nothing written', async ($, on) => {
     const m = machine(on, { files: REPOS })
 
     await boot($, m)
     expect(m.commands).toEqual(['crew'])
     expect(m.tools).toEqual([])
-    // What it cost to find that out: the home folder and the two seat variables were looked up, and one store row.
+    // What it cost to find that out: the home folder and the two seat variables were looked up, and one row of the
+    // registry.
     // And the mark of a run (`CREW_RUN`): a session with no seat that carries it was started by a member's model and
     // must refuse to work. The engine takes one literal name per read, so it is a read of its own; it is the whole
-    // price of that rule for a session that is on no crew.
-    expect(m.asked).toEqual(['env.get USERPROFILE', 'env.get HOME', 'env.get CREW_SEAT', 'env.get CREW_OFFICE', 'env.get CREW_RUN', `store.get seat:${SID}`])
+    // price of that rule for a session that is on no crew. The same goes for `CLAUDE_JOB_DIR`, by which a background
+    // session is known.
+    expect(m.asked).toEqual(['env.get USERPROFILE', 'env.get HOME', 'env.get CLAUDE_CONFIG_DIR', 'env.get CREW_SEAT', 'env.get CREW_OFFICE', 'env.get CREW_RUN', 'env.get CREW_CHANGE', 'env.get CLAUDE_JOB_DIR', ...LOOKED_UP])
 
     // An hour later the session has still asked the machine for nothing more.
     await m.clock.advance(3_600_000)
-    expect(m.asked).toHaveLength(6)
+    expect(m.asked).toHaveLength(11)
     expect(m.sys.spawned).toEqual([])
     expect(m.envWrites).toEqual([])
-    expect([...m.sys.store.keys()]).toEqual([])
+    expect([...m.registry.keys()]).toEqual([])
     expect([...m.sys.files.keys()].sort()).toEqual(Object.keys(REPOS).sort())
     expect(m.status).toEqual([])
     expect(m.lines).toEqual([])
@@ -434,6 +447,7 @@ describe('an inert session (PROTOCOL 1 Role of a session: no seat in the environ
     expect(await tool($, 'work', { action: 'list' })).toMatch(/manager/)
     expect(await tool($, 'status')).toMatch(/manager/)
     expect(await tool($, 'spend', { period: 'all' })).toBe('Only the manager sees the spend.')
+    expect(await tool($, 'command', { command: 'limit all none' })).toBe('Only the manager runs crew commands.')
     // They were answered here: none reached the engine, and none wrote a file.
     expect(m.calls).toEqual([])
     expect([...m.sys.files.keys()].sort()).toEqual(Object.keys(REPOS).sort())
@@ -461,7 +475,7 @@ describe('a session started from inside a member’s run (it has no seat and car
 
     await saveCrew(m.sys, OFFICE, shop())
     await boot($, m, false)
-    expect(m.asked).toEqual(['env.get USERPROFILE', 'env.get HOME', 'env.get CREW_SEAT', 'env.get CREW_OFFICE', 'env.get CREW_RUN', `store.get seat:${SID}`])
+    expect(m.asked).toEqual(['env.get USERPROFILE', 'env.get HOME', 'env.get CLAUDE_CONFIG_DIR', 'env.get CREW_SEAT', 'env.get CREW_OFFICE', 'env.get CREW_RUN', 'env.get CREW_CHANGE', 'env.get CLAUDE_JOB_DIR', ...LOOKED_UP])
     await turnStart($, 'write the tests', 't1')
 
     for (const [index, agent] of [[0, undefined], [1, undefined], [0, 'a1']] as const) {
@@ -545,21 +559,23 @@ describe('/crew init typed in <office>/manager (PROTOCOL 1: an inert session bec
 
     expect(said).toContain('shop')
     expect(said).toContain(OFFICE)
-    expect(await roster(m)).toMatchObject({ v: 1, product: 'shop', manager: { sessionId: SID, readRepos: false }, members: [] })
+    await m.clock.settle()
+    // Nobody is hired: the one member is the one that changes Crew itself, which every office with a terminal has.
+    expect(await roster(m)).toMatchObject({ v: 1, product: 'shop', manager: { sessionId: SID, readRepos: false }, members: [{ name: 'crew-dev', dev: true }] })
     expect(m.sys.files.has(PATHS.crewBak)).toBe(true)
-    expect(m.sys.store.get('crew:shop')).toEqual({ office: OFFICE })
-    expect(m.sys.store.get(`seat:${SID}`)).toEqual({ office: OFFICE, seat: 'manager' })
+    expect(m.registry.get('crew:shop')).toEqual({ office: OFFICE })
+    expect(m.registry.get(`seat:${SID}`)).toEqual({ office: OFFICE, seat: 'manager' })
 
     // PROTOCOL 7: the tools as src/core/frames.ts spells them, none of them deferred.
     expect(m.tools).toEqual(MANAGER_TOOLS.map(spec => ({ ...spec, isDeferred: false })))
 
     // The office runs: its heartbeat carries this process's own nonce (not the conversation's id: the same
     // conversation open in two terminals must not run two offices), its books are on disk.
-    expect((m.sys.store.get(`office:${OFFICE}`) as { nonce: string }).nonce).toMatch(UUID)
+    expect((m.registry.get(`office:${OFFICE}`) as { nonce: string }).nonce).toMatch(UUID)
     expect(m.sys.files.has(PATHS.hostFile)).toBe(true)
 
-    expect(names(await crew($, 'status'))).toEqual(['manager'])
-    expect(names(await tool($, 'status'))).toEqual(['manager'])
+    expect(names(await crew($, 'status'))).toEqual(['manager', 'crew-dev'])
+    expect(names(await tool($, 'status'))).toEqual(['manager', 'crew-dev'])
     // Nobody works, so there is nothing to pin under the prompt.
     expect(m.status).toEqual([])
   })
@@ -570,7 +586,7 @@ describe('/crew init typed in <office>/manager (PROTOCOL 1: an inert session bec
     await boot($, m)
     expect(await crew($, 'init billing')).toContain(`${HOME}/crew/billing`)
     expect((await roster(m, `${HOME}/crew/billing`)).product).toBe('billing')
-    expect(m.sys.store.get('crew:billing')).toEqual({ office: `${HOME}/crew/billing` })
+    expect(m.registry.get('crew:billing')).toEqual({ office: `${HOME}/crew/billing` })
   })
 
   session('with no home folder a folder has to be given', async ($, on) => {
@@ -598,7 +614,7 @@ describe('/crew init typed in <office>/manager (PROTOCOL 1: an inert session bec
     expect(await crew($, `init other ${OFFICE}`)).toContain(OFFICE)
     expect(await crew($, `init other ${OFFICE}`)).not.toContain('office at')
     expect((await roster(m)).product).toBe('shop')
-    expect(m.sys.store.has('crew:other')).toBe(false)
+    expect(m.registry.has('crew:other')).toBe(false)
   })
 
   session('an office folder that cannot be written: /crew init says why and the session stays inert', async ($, on) => {
@@ -612,13 +628,13 @@ describe('/crew init typed in <office>/manager (PROTOCOL 1: an inert session bec
     expect(said).toContain('ENOSPC')
     expect(said).not.toContain('office at')
     expect(m.tools).toEqual([])
-    expect([...m.sys.store.keys()]).toEqual([])
+    expect([...m.registry.keys()]).toEqual([])
     expect((await composed($)).sections).toEqual(ENGINE_SECTIONS)
 
     m.diskFull = false
     expect(await crew($, 'status')).toStartWith('no crew here')
     expect(await crew($, `init shop ${OFFICE}`)).toContain('office at')
-    expect(names(await crew($, 'status'))).toEqual(['manager'])
+    expect(names(await crew($, 'status'))).toEqual(['manager', 'crew-dev'])
   })
 
   session('the manager rules are a section of the system prompt from then on, and never context of a prompt', async ($, on) => {
@@ -644,6 +660,7 @@ describe('/crew init typed in <office>/manager (PROTOCOL 1: an inert session bec
 
     expect(await typed($, 'Add discount codes.')).toMatchObject({ text: 'Add discount codes.' })
     expect(m.prompts.at(-1)?.context).toEqual([rules])
+    await m.clock.settle()
     // Once: the conversation has read them.
     expect(await typed($, 'And gift cards.')).toMatchObject({ text: 'And gift cards.' })
     expect(m.prompts.at(-1)?.context).toEqual([])
@@ -666,12 +683,12 @@ describe('/crew open and a session the registry knows (PROTOCOL 1)', () => {
 
     expect(await crew($, 'open shop')).toContain('shop')
     expect((await roster(m)).manager.sessionId).toBe(SID)
-    expect(m.sys.store.get(`seat:${SID}`)).toEqual({ office: OFFICE, seat: 'manager' })
+    expect(m.registry.get(`seat:${SID}`)).toEqual({ office: OFFICE, seat: 'manager' })
     // Two sessions never both claim the seat.
-    expect(m.sys.store.get(`seat:${OLD}`) ?? null).toBeNull()
-    expect(m.tools.map(one => one.name)).toEqual(['send', 'card', 'work', 'status', 'spend'])
-    expect((m.sys.store.get(`office:${OFFICE}`) as { nonce: string }).nonce).toMatch(UUID)
-    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments'])
+    expect(m.registry.get(`seat:${OLD}`) ?? null).toBeNull()
+    expect(m.tools.map(one => one.name)).toEqual(['send', 'card', 'work', 'status', 'spend', 'command', 'change'])
+    expect((m.registry.get(`office:${OFFICE}`) as { nonce: string }).nonce).toMatch(UUID)
+    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments', 'crew-dev'])
   })
 
   session('/crew open <folder> finds the office by its folder, also relative to where the session started; a folder with no crew is refused', async ($, on) => {
@@ -684,8 +701,8 @@ describe('/crew open and a session the registry knows (PROTOCOL 1)', () => {
 
     expect(await crew($, 'open ../crew/shop')).toContain('shop')
     expect((await roster(m)).manager.sessionId).toBe(SID)
-    expect(m.sys.store.get('crew:shop')).toEqual({ office: OFFICE })
-    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments'])
+    expect(m.registry.get('crew:shop')).toEqual({ office: OFFICE })
+    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments', 'crew-dev'])
   })
 
   session('while another terminal runs the office, this one only looks on (One office per office folder)', async ($, on) => {
@@ -703,7 +720,7 @@ describe('/crew open and a session the registry knows (PROTOCOL 1)', () => {
     expect(await mailOf(m, 'manager')).toEqual([])
     expect(m.status.at(-1)).toContain('the office is running in another terminal')
     // The heartbeat is still the other session's.
-    expect(m.sys.store.get(`office:${OFFICE}`)).toMatchObject({ nonce: `${OLD}:1` })
+    expect(m.registry.get(`office:${OFFICE}`)).toMatchObject({ nonce: `${OLD}:1` })
   })
 
   session('a session the registry knows as the manager starts its office when it starts (Role of a session, rule 2)', async ($, on) => {
@@ -712,9 +729,9 @@ describe('/crew open and a session the registry knows (PROTOCOL 1)', () => {
     await boot($, m)
     expect(m.commands).toEqual(['crew'])
     expect(m.tools).toEqual(MANAGER_TOOLS.map(spec => ({ ...spec, isDeferred: false })))
-    expect((m.sys.store.get(`office:${OFFICE}`) as { nonce: string }).nonce).toMatch(UUID)
+    expect((m.registry.get(`office:${OFFICE}`) as { nonce: string }).nonce).toMatch(UUID)
     expect(m.envWrites).toEqual([])
-    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments'])
+    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments', 'crew-dev'])
     expect((await composed($)).sections.at(-1)).toEqual({ id: 'crew:manager', text: managerRules(shop(), OFFICE), scope: 'session' })
   })
 })
@@ -755,11 +772,11 @@ describe('the office folder: the manager’s seat by its folder, and the launche
     await boot($, m)
 
     expect((await roster(m)).manager.sessionId).toBe(SID)
-    expect(m.sys.store.get(`seat:${SID}`)).toEqual({ office: OFFICE, seat: 'manager' })
-    expect(m.sys.store.get('crews')).toEqual({ shop: OFFICE })
+    expect(m.registry.get(`seat:${SID}`)).toEqual({ office: OFFICE, seat: 'manager' })
+    expect(m.registry.get('crews')).toEqual({ shop: OFFICE })
     expect(m.tools).toEqual(MANAGER_TOOLS.map(spec => ({ ...spec, isDeferred: false })))
-    expect((m.sys.store.get(`office:${OFFICE}`) as { nonce: string }).nonce).toMatch(UUID)
-    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments'])
+    expect((m.registry.get(`office:${OFFICE}`) as { nonce: string }).nonce).toMatch(UUID)
+    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments', 'crew-dev'])
   })
 
   session('the folder’s name is compared in lower case, and the seat is taken from the session that held it', async ($, on) => {
@@ -770,11 +787,11 @@ describe('the office folder: the manager’s seat by its folder, and the launche
     await boot($, m)
 
     expect((await roster(m)).manager.sessionId).toBe(SID)
-    expect(m.sys.store.get(`seat:${OLD}`) ?? null).toBeNull()
-    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments'])
+    expect(m.registry.get(`seat:${OLD}`) ?? null).toBeNull()
+    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments', 'crew-dev'])
   })
 
-  session('the rule comes after the registry: a session the store knows as a member stays that member, also in a manager’s folder', async ($, on) => {
+  session('the rule comes after the registry: a session the registry knows as a member stays that member, also in a manager’s folder', async ($, on) => {
     const m = machine(on, { files: REPOS, cwd: SEAT, sessionId: SID_ORDERS, store: { [`seat:${SID_ORDERS}`]: { office: OFFICE, seat: 'orders' } } })
 
     await office(m, OLD)
@@ -791,7 +808,7 @@ describe('the office folder: the manager’s seat by its folder, and the launche
     await boot($, m, false)
 
     expect(m.tools).toEqual([])
-    expect(m.asked).toEqual(['env.get USERPROFILE', 'env.get HOME', 'env.get CREW_SEAT', 'env.get CREW_OFFICE', 'env.get CREW_RUN', `store.get seat:${SID}`])
+    expect(m.asked).toEqual(['env.get USERPROFILE', 'env.get HOME', 'env.get CLAUDE_CONFIG_DIR', 'env.get CREW_SEAT', 'env.get CREW_OFFICE', 'env.get CREW_RUN', 'env.get CREW_CHANGE', 'env.get CLAUDE_JOB_DIR', ...LOOKED_UP])
     expect((await roster(m)).manager.sessionId).toBe('')
   })
 
@@ -801,8 +818,8 @@ describe('the office folder: the manager’s seat by its folder, and the launche
     await boot($, m)
 
     expect(m.tools).toEqual([])
-    expect(m.asked).toEqual(['env.get USERPROFILE', 'env.get HOME', 'env.get CREW_SEAT', 'env.get CREW_OFFICE', 'env.get CREW_RUN', `store.get seat:${SID}`, `fs.stat ${CODE}/crew.json`])
-    expect([...m.sys.store.keys()]).toEqual([])
+    expect(m.asked).toEqual(['env.get USERPROFILE', 'env.get HOME', 'env.get CLAUDE_CONFIG_DIR', 'env.get CREW_SEAT', 'env.get CREW_OFFICE', 'env.get CREW_RUN', 'env.get CREW_CHANGE', 'env.get CLAUDE_JOB_DIR', ...LOOKED_UP, `fs.stat ${CODE}/crew.json`])
+    expect([...m.registry.keys()]).toEqual([])
   })
 
   session('while an office beats for that folder the session is what a second terminal is: it looks on, its guard is on, and it takes over when the beat is gone', async ($, on) => {
@@ -813,16 +830,16 @@ describe('the office folder: the manager’s seat by its folder, and the launche
 
     // The seat is not taken from the session whose office runs.
     expect((await roster(m)).manager.sessionId).toBe(OLD)
-    expect(m.sys.store.get(`seat:${OLD}`)).toEqual({ office: OFFICE, seat: 'manager' })
-    expect(m.sys.store.has(`seat:${SID}`)).toBe(false)
-    expect(m.sys.store.get(`office:${OFFICE}`)).toMatchObject({ nonce: `${OLD}:1` })
+    expect(m.registry.get(`seat:${OLD}`)).toEqual({ office: OFFICE, seat: 'manager' })
+    expect(m.registry.has(`seat:${SID}`)).toBe(false)
+    expect(m.registry.get(`office:${OFFICE}`)).toMatchObject({ nonce: `${OLD}:1` })
     expect(await crew($, 'status')).toContain('the office is running in another terminal')
     expect(await tool($, 'send', { kind: 'tell', to: 'orders', text: 'hello' })).toContain('the office is running in another terminal')
     expect((await write($, PATHS.crew)).deny).toBe(OWN_DENY)
 
     // The other terminal is closed: its beat grows old, and this one holds the folder.
-    await until(m, 'this session’s office holds the folder', () => UUID.test((m.sys.store.get(`office:${OFFICE}`) as { nonce: string }).nonce))
-    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments'])
+    await until(m, 'this session’s office holds the folder', () => UUID.test((m.registry.get(`office:${OFFICE}`) as { nonce: string }).nonce))
+    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments', 'crew-dev'])
     // Its first turn makes the seat its own in crew.json.
     await turnStart($, 'hello', 't1')
     await m.clock.settle()
@@ -843,13 +860,13 @@ describe('the office folder: the manager’s seat by its folder, and the launche
     expect((await m.sys.real(SEAT))?.kind).toBe('dir')
     expect((await m.sys.real(`${OFFICE}/members`))?.kind).toBe('dir')
     // The mod was loaded from a folder (it is not installed under ~/.claude): the launcher names it again.
-    expect(m.sys.files.get(LAUNCHER)).toMatch(/^#!\/bin\/sh\ncd "\$\(dirname "\$0"\)\/manager" \|\| exit 1\n'\/home\/b\/\.local\/bin\/claude' --plugin-dir '[^'\n]+'; exit\n$/)
+    expect(m.sys.files.get(LAUNCHER)).toMatch(/^#!\/bin\/sh\ncd "\$\(dirname "\$0"\)\/manager" \|\| exit 1\nif \[ -f \.\.\/\.crew\/live\/hooks\/hooks\.json \]; then '\/home\/b\/\.local\/bin\/claude' --plugin-dir '\.\.\/\.crew\/live'; else '\/home\/b\/\.local\/bin\/claude' --plugin-dir '[^'\n]+'; fi; exit\n$/)
     expect(started.map(one => [one.argv[0], one.argv.at(-1), one.cwd])).toEqual([['sh', './open-shop.sh', OFFICE]])
-    expect(m.sys.store.get('crews')).toEqual({ shop: OFFICE })
+    expect(m.registry.get('crews')).toEqual({ shop: OFFICE })
 
     // This session: no seat, no office, no tool.
-    expect(m.sys.store.has(`seat:${SID}`)).toBe(false)
-    expect(m.sys.store.has(`office:${OFFICE}`)).toBe(false)
+    expect(m.registry.has(`seat:${SID}`)).toBe(false)
+    expect(m.registry.has(`office:${OFFICE}`)).toBe(false)
     expect(m.tools).toEqual([])
     expect(await crew($, 'status')).toStartWith('no crew here')
     expect((await composed($)).sections).toEqual(ENGINE_SECTIONS)
@@ -902,8 +919,8 @@ describe('the office folder: the manager’s seat by its folder, and the launche
     expect(m.sys.files.get(LAUNCHER)).toContain(` --resume ${OLD} --plugin-dir `)
     expect(started.map(one => [one.argv[0], one.argv.at(-1), one.cwd])).toEqual([['sh', './open-shop.sh', OFFICE]])
     expect((await roster(m)).manager.sessionId).toBe(OLD)
-    expect(m.sys.store.get(`seat:${OLD}`)).toEqual({ office: OFFICE, seat: 'manager' })
-    expect(m.sys.store.has(`seat:${SID}`)).toBe(false)
+    expect(m.registry.get(`seat:${OLD}`)).toEqual({ office: OFFICE, seat: 'manager' })
+    expect(m.registry.has(`seat:${SID}`)).toBe(false)
     expect(m.tools).toEqual([])
   })
 
@@ -929,7 +946,7 @@ describe('the office folder: the manager’s seat by its folder, and the launche
 
     expect(await crew($, `open ${OFFICE}`)).toBe("shop: this is the manager's terminal")
     expect((await roster(m)).manager.sessionId).toBe(SID)
-    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments'])
+    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments', 'crew-dev'])
   })
 
   session('/crew open with no name lists the crews this machine knows', async ($, on) => {
@@ -940,7 +957,7 @@ describe('the office folder: the manager’s seat by its folder, and the launche
 
     await office(m)
     await saveCrew(m.sys, '/srv/crew/billing', newCrew('billing', '', NOON))
-    m.sys.store.set('crews', { billing: '/srv/crew/billing' })
+    m.registry.set('crews', { billing: '/srv/crew/billing' })
     // One from the row, one found under the default place.
     expect(await crew($, 'open')).toBe(`crews: billing (/srv/crew/billing) · shop (${OFFICE})`)
     expect(m.tools).toEqual([])
@@ -990,16 +1007,16 @@ describe('/crew hire (PROTOCOL 10 Commands, PROTOCOL 6 Onboarding)', () => {
     expect(await crew($, 'hire ../../../code/orders')).toMatch(/hired orders/)
 
     const made = await roster(m)
-    const [member] = made.members
+    const [member] = teamOf(made)
 
     if (member === undefined) throw new Error('nobody was hired')
 
-    expect(made.members).toHaveLength(1)
+    expect(teamOf(made)).toHaveLength(1)
     // Design E24: it works in a copy of the repo inside the office; the boss's own folder is only named.
     expect(member).toMatchObject({ name: 'orders', kind: 'service', root: `${OFFICE}/members/orders/repo`, worktree: `${OFFICE}/members/orders/repo`, source: `${CODE}/orders`, owns: '', base: 'main', bring: [], started: false, paused: false })
     expect(m.sys.files.get(`${OFFICE}/members/orders/repo/go.mod`)).toBe('module orders\n')
     expect(m.sys.files.get(`${CODE}/orders/go.mod`)).toBe('module orders\n')
-    expect(m.sys.store.get(`seat:${member.sessionId}`)).toEqual({ office: OFFICE, seat: 'orders' })
+    expect(m.registry.get(`seat:${member.sessionId}`)).toEqual({ office: OFFICE, seat: 'orders' })
     expect((await mailOf(m, 'office'))[0]).toMatchObject({ id: 'o1', from: 'office', to: 'orders', kind: 'order', work: 'onboard', text: onboardText(member, made) })
   })
 
@@ -1011,7 +1028,7 @@ describe('/crew hire (PROTOCOL 10 Commands, PROTOCOL 6 Onboarding)', () => {
     await crew($, `hire ${CODE}/orders`)
     await m.clock.settle()
 
-    const [member] = (await roster(m)).members
+    const [member] = await hired(m)
     const [run] = m.sys.spawned
 
     expect(m.sys.spawned).toHaveLength(1)
@@ -1020,7 +1037,7 @@ describe('/crew hire (PROTOCOL 10 Commands, PROTOCOL 6 Onboarding)', () => {
     expect(run?.argv).toContain(member?.sessionId)
     expect((JSON.parse(run?.input ?? '{}') as { message: { content: string } }).message.content).toContain('onboard')
     expect(m.status.at(-1)).toMatch(/1 working/)
-    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders'])
+    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'crew-dev'])
   })
 
   session('when the member has reported, the status line is cleared and the office tells the manager to update ARCHITECTURE.md', async ($, on) => {
@@ -1039,7 +1056,7 @@ describe('/crew hire (PROTOCOL 10 Commands, PROTOCOL 6 Onboarding)', () => {
     // The report on `onboard` is the office's own business: it is not what the manager reads.
     expect(frame).not.toContain('Read the repo')
     expect(await mailOf(m, 'orders')).toMatchObject([{ kind: 'report', work: 'onboard', status: 'done', re: 'o1' }])
-    expect((await roster(m)).members[0]?.started).toBe(true)
+    expect((await hired(m))[0]?.started).toBe(true)
 
     // It worked, and now nobody does.
     expect(m.status.some(line => /1 working/.test(line ?? ''))).toBe(true)
@@ -1052,14 +1069,14 @@ describe('/crew hire (PROTOCOL 10 Commands, PROTOCOL 6 Onboarding)', () => {
     await boot($, m)
     await crew($, `init shop ${OFFICE}`)
     expect(await crew($, `hire ${CODE}/orders checkout`)).toMatch(/hired checkout/)
-    expect((await roster(m)).members.map(one => [one.name, one.root, one.source])).toEqual([['checkout', `${OFFICE}/members/checkout/repo`, `${CODE}/orders`]])
+    expect((await hired(m)).map(one => [one.name, one.root, one.source])).toEqual([['checkout', `${OFFICE}/members/checkout/repo`, `${CODE}/orders`]])
 
     const refused = await crew($, `hire ${CODE}/orders`)
 
     expect(refused).toBe(`${CODE}/orders overlaps what checkout owns (${CODE}/orders).`)
-    expect((await roster(m)).members).toHaveLength(1)
+    expect(await hired(m)).toHaveLength(1)
     // Nothing was made for the hire that was refused: the folder holds what the office itself put there, and the one copy.
-    expect([...m.sys.files.keys()].filter(path => path.startsWith(`${OFFICE}/members/`) && !path.startsWith(`${OFFICE}/members/checkout/`))).toEqual([`${OFFICE}/members/.keep`])
+    expect([...m.sys.files.keys()].filter(path => path.startsWith(`${OFFICE}/members/`) && !path.startsWith(`${OFFICE}/members/checkout/`))).toEqual([`${OFFICE}/members/.keep`, `${OFFICE}/members/crew-dev/JOB.md`])
   })
 
   session('a folder that is no git repo is not hired: git\u2019s own line is the answer', async ($, on) => {
@@ -1068,7 +1085,7 @@ describe('/crew hire (PROTOCOL 10 Commands, PROTOCOL 6 Onboarding)', () => {
     await boot($, m)
     await crew($, `init shop ${OFFICE}`)
     expect(await crew($, `hire ${CODE}/orders`)).toBe('fatal: not a git repository (or any of the parent directories): .git')
-    expect((await roster(m)).members).toEqual([])
+    expect(await hired(m)).toEqual([])
     expect(await mailOf(m, 'office')).toEqual([])
   })
 
@@ -1089,7 +1106,7 @@ describe('/crew hire (PROTOCOL 10 Commands, PROTOCOL 6 Onboarding)', () => {
     expect(m.sys.files.get(`${OFFICE}/members/orders/repo/.env`)).toBe('KEY=1\n')
     expect(m.sys.files.get(`${OFFICE}/members/orders/repo/local config/app settings.json`)).toBe('{}\n')
     expect(m.ran).toContainEqual(['cp', '-p', `${CODE}/orders/local config/app settings.json`, `${OFFICE}/members/orders/repo/local config/app settings.json`])
-    expect((await roster(m)).members[0]?.bring).toEqual(['.env', 'local config/app settings.json'])
+    expect((await hired(m))[0]?.bring).toEqual(['.env', 'local config/app settings.json'])
     expect(await crew($, 'bring orders')).toBe('orders · not in its copy: local config/')
     expect(await crew($, 'bring')).toBe('usage: /crew bring <member> [file]')
     expect(await crew($, 'dance')).toContain(' · bring · ')
@@ -1104,7 +1121,7 @@ describe('/crew hire (PROTOCOL 10 Commands, PROTOCOL 6 Onboarding)', () => {
     expect(await crew($, 'hire nowhere')).toContain(`${OFFICE}/manager/nowhere`)
     expect(await crew($, 'hire --custom')).toMatch(/^usage: \/crew hire --custom <name> <job>/)
     expect(await crew($, 'hire --custom notes')).toMatch(/^usage: \/crew hire --custom <name> <job>/)
-    expect((await roster(m)).members).toEqual([])
+    expect(await hired(m)).toEqual([])
     expect(await mailOf(m, 'office')).toEqual([])
   })
 
@@ -1118,7 +1135,7 @@ describe('/crew hire (PROTOCOL 10 Commands, PROTOCOL 6 Onboarding)', () => {
     expect(m.sys.files.get(`${PATHS.member('notes')}/JOB.md`)).toBe(`${job}\n`)
 
     const made = await roster(m)
-    const [member] = made.members
+    const [member] = teamOf(made)
 
     if (member === undefined) throw new Error('nobody was hired')
 
@@ -1139,16 +1156,16 @@ describe('the boss’s commands reach the office and print its answer (PROTOCOL 
 
     expect(said).toContain('orders')
     expect(said).toContain('opus')
-    expect((await roster(m)).members.map(one => one.settings)).toEqual([{ model: 'opus', effort: 'high' }, {}])
+    expect((await hired(m)).map(one => one.settings)).toEqual([{ model: 'opus', effort: 'high' }, {}])
 
     expect(await crew($, 'set orders effort=furious')).not.toBe('')
     expect(await crew($, 'set nobody model=opus')).toContain('nobody')
-    expect((await roster(m)).members.map(one => one.settings)).toEqual([{ model: 'opus', effort: 'high' }, {}])
+    expect((await hired(m)).map(one => one.settings)).toEqual([{ model: 'opus', effort: 'high' }, {}])
   })
 
   session('/crew pause <name|all> and /crew resume <name|all>', async ($, on) => {
     const m = await managed(on)
-    const paused = async (): Promise<boolean[]> => (await roster(m)).members.map(one => one.paused)
+    const paused = async (): Promise<boolean[]> => (await hired(m)).map(one => one.paused)
 
     await boot($, m)
     expect(await crew($, 'pause orders')).toMatch(/paused/)
@@ -1180,14 +1197,14 @@ describe('the boss’s commands reach the office and print its answer (PROTOCOL 
     expect(await crew($, 'stop orders')).toContain('orders')
     await m.clock.settle()
     expect(ended).toEqual(['orders'])
-    expect((await roster(m)).members.map(one => one.paused)).toEqual([true, false])
+    expect((await hired(m)).map(one => one.paused)).toEqual([true, false])
     // Paused with its mail still waiting: nothing starts by itself.
     await m.clock.advance(20_000)
     expect(m.sys.spawned).toHaveLength(1)
 
     expect(await crew($, 'run orders')).toContain('orders')
     await m.clock.settle()
-    expect((await roster(m)).members.map(one => one.paused)).toEqual([false, false])
+    expect((await hired(m)).map(one => one.paused)).toEqual([false, false])
     expect(m.sys.spawned.map(run => run.env.CREW_SEAT)).toEqual(['orders', 'orders'])
   })
 
@@ -1214,11 +1231,36 @@ describe('the boss’s commands reach the office and print its answer (PROTOCOL 
     expect(m.lines.slice(-2)).toEqual(['no member billing', 'orders: opening its window'])
     expect(started.map(one => [one.argv[0], one.argv.at(-1), one.cwd])).toEqual([['sh', './orders.sh', PATHS.openDir]])
     // The command ran in a fullscreen terminal (`presentation.isFullscreen`): the window is started fullscreen too.
-    expect(m.sys.files.get(PATHS.openSettings)).toBe('{"tui":"fullscreen"}\n')
+    expect(JSON.parse(m.sys.files.get(PATHS.kitSettings('orders', 'window')) ?? '')).toMatchObject({ tui: 'fullscreen', env: { CREW_KIT: PATHS.kit('orders') } })
     expect(m.sys.files.get(`${PATHS.openDir}/orders.sh`)).toContain(' --plugin-dir ')
-    expect(m.sys.files.get(`${PATHS.openDir}/orders.sh`)).toContain(` --settings '${PATHS.openSettings}' --resume '${SID_ORDERS}' || `)
+    expect(m.sys.files.get(`${PATHS.openDir}/orders.sh`)).toContain(` --settings '${PATHS.kitSettings('orders', 'window')}' `)
     expect(await crew($, 'talk orders')).toBe('orders: its window is opening')
     expect(await crew($, 'nonsense')).toContain(' · talk · ')
+  })
+
+  session('what only this session knows of what can be assigned is asked of the engine: the built-in skills, and claude.ai’s connectors', async ($, on) => {
+    const m = await managed(on)
+    const given = setMember(shop(), 'orders', { skills: ['code-review', 'gone'], servers: ['Mail box'] })
+
+    if ('error' in given) throw new Error(given.error)
+
+    m.usage.skills = [{ name: 'code-review', source: 'built-in' }, { name: 'gone', source: 'userSettings' }]
+    on('state.get', { plugin: 'engine', key: 'servers' }, () => ({ value: { value: [{ name: 'Mail box', scope: 'claudeai', state: 'connected' as const }, { name: 'linear', scope: 'user', state: 'connected' as const }], version: 1 } }))
+    await saveCrew(m.sys, OFFICE, given)
+    m.sys.onExec(argv => {
+      if (argv.includes('--version')) return { code: 0, stdout: '2.1.319 (Claude Code)\n', stderr: '' }
+      if (argv.includes('plugin') || argv.includes('agents')) return { code: 0, stdout: '[]', stderr: '' }
+
+      return argv[0] === 'uname' ? { code: 0, stdout: 'Linux 6.8.0-45-generic\n', stderr: '' } : { code: argv[0] === 'git' ? 128 : 0, stdout: '', stderr: '' }
+    })
+    await boot($, m)
+    await m.clock.settle()
+
+    expect(m.lines).toContain('orders starts without skill gone: not found any more')
+    expect(m.lines.filter(line => line.includes('starts without'))).toHaveLength(1)
+    expect(JSON.parse(m.sys.files.get(PATHS.kit('orders')) ?? '')).toMatchObject({ skills: ['code-review'], servers: ['Mail box'] })
+    // One of claude.ai's is assigned: they are not switched off for the session.
+    expect(m.sys.files.get(PATHS.kitSettings('orders', 'window'))).not.toContain('disableClaudeAiConnectors')
   })
 
   session('/crew fire <name>: off the roster, its name retired, its registry row gone', async ($, on) => {
@@ -1229,12 +1271,12 @@ describe('the boss’s commands reach the office and print its answer (PROTOCOL 
 
     const left = await roster(m)
 
-    expect(left.members.map(one => one.name)).toEqual(['payments'])
+    expect(teamOf(left).map(one => one.name)).toEqual(['payments'])
     expect(left.retired.map(one => one.name)).toEqual(['orders'])
-    expect(m.sys.store.get(`seat:${SID_ORDERS}`) ?? null).toBeNull()
-    expect(names(await crew($, 'status'))).toEqual(['manager', 'payments'])
+    expect(m.registry.get(`seat:${SID_ORDERS}`) ?? null).toBeNull()
+    expect(names(await crew($, 'status'))).toEqual(['manager', 'payments', 'crew-dev'])
     expect(await crew($, 'fire orders')).toContain('orders')
-    expect((await roster(m)).members.map(one => one.name)).toEqual(['payments'])
+    expect((await hired(m)).map(one => one.name)).toEqual(['payments'])
   })
 
   session('/crew budget <work|today> +<n> and /crew close <work>', async ($, on) => {
@@ -1289,7 +1331,7 @@ describe('a run the office started (PROTOCOL 1 Role of a session, rule 1)', () =
     expect(m.env.has('CREW_SEAT')).toBe(false)
     expect(m.env.has('CREW_OFFICE')).toBe(false)
     // A member runs no office: no heartbeat, no process, no status line.
-    expect(m.sys.store.has(`office:${OFFICE}`)).toBe(false)
+    expect(m.registry.has(`office:${OFFICE}`)).toBe(false)
     expect(m.ran).toEqual([])
     expect(m.status).toEqual([])
   })
@@ -1312,7 +1354,7 @@ describe('a run the office started (PROTOCOL 1 Role of a session, rule 1)', () =
     expect(sections.at(-1)?.text).toContain(`${CODE}/orders`)
   })
 
-  session('with a session id that is not the seat’s the session stays inert, and the variables are still taken', async ($, on) => {
+  session('with a session id that is not the seat’s it gets no seat and does no work: its calls are refused, and the variables are still taken', async ($, on) => {
     const m = await memberOf(on, 'hosted', 'cccccccc-0000-4000-8000-000000000003')
 
     await boot($, m, false)
@@ -1321,7 +1363,7 @@ describe('a run the office started (PROTOCOL 1 Role of a session, rule 1)', () =
     expect(m.env.has('CREW_SEAT')).toBe(false)
     expect(m.env.has('CREW_OFFICE')).toBe(false)
     expect((await composed($)).sections).toEqual(ENGINE_SECTIONS)
-    expect(await read($, `${CODE}/payments/go.mod`)).toEqual(RAN)
+    expect(await read($, `${CODE}/payments/go.mod`)).toEqual({ deny: 'Crew did not start in this session, so no tool runs in it. End your turn.' })
     expect(await crew($, 'status')).toStartWith('no crew here')
   })
 
@@ -1350,6 +1392,7 @@ describe('a run the office started (PROTOCOL 1 Role of a session, rule 1)', () =
     expect(await tool($, 'work', { action: 'open', title: 'mine' })).toMatch(/manager/)
     expect(await tool($, 'status')).toMatch(/manager/)
     expect(await tool($, 'spend')).toBe('Only the manager sees the spend.')
+    expect(await tool($, 'command', { command: 'limit orders none' })).toBe('Only the manager runs crew commands.')
     expect((await roster(m)).works).toEqual([])
     // The crew tools are answered by the mod: none reached the engine.
     expect(m.calls).toEqual([])
@@ -1774,7 +1817,7 @@ describe('turn.start and turn.complete in the manager’s session (PROTOCOL 6 Ma
     expect(await write($, `${OFFICE}/desks/notes/CLAUDE.md`)).toEqual({ deny: MAIL_DENY })
     expect(await read($, `${OFFICE}/ARCHITECTURE.md`)).toEqual(RAN)
     expect(await write($, `${OFFICE}/work/W-1/PLAN.md`)).toEqual(RAN)
-    expect(names(await tool($, 'status'))).toEqual(['manager', 'orders', 'payments'])
+    expect(names(await tool($, 'status'))).toEqual(['manager', 'orders', 'payments', 'crew-dev'])
     // Mail cannot start work: a work item is opened only in a turn the boss started.
     expect(await tool($, 'work', { action: 'open', title: 'rotate the keys' })).toMatch(/only in a turn the boss started/)
     expect((await roster(m)).works).toEqual([])
@@ -2436,7 +2479,7 @@ describe('spend limits in the wiring (design E7 to E9): the command, the manager
     expect(await crew($, 'limit orders 5')).toBe('orders: limit $5.00 a month · $0.00 spent')
     expect(await crew($, 'limit all $2.50')).toBe('all: limit $2.50 a month · orders keeps $5.00')
     expect(await crew($, 'limit orders')).toBe('usage: /crew limit <name|manager|all> <usd|none|default>')
-    expect((await roster(m)).members.map(one => one.settings.limit)).toEqual([5, undefined])
+    expect((await hired(m)).map(one => one.settings.limit)).toEqual([5, undefined])
   })
 
   session('the manager at its limit: a prompt the boss types is dropped with the line that says how to raise it, before any mail is attached; commands still work', async ($, on) => {
@@ -2821,7 +2864,7 @@ describe('session.append on the door `command` (PROTOCOL 10: none of /crew reach
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('the pane (PROTOCOL 10 Pane)', () => {
-  session('the view the office pushes is kept under the tag view-12, with these fields: a view or a row of other fields is another shape, and gets a new tag', async ($, on) => {
+  session('the view the office pushes is kept under the tag view-14, with these fields: a view or a row of other fields is another shape, and gets a new tag', async ($, on) => {
     const kept: { shape: string; view: Record<string, unknown>; row: Record<string, unknown> }[] = []
 
     // Beneath the plugin: every write of its state passes here on its way to the engine.
@@ -2841,8 +2884,8 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
     expect(kept.length).toBeGreaterThan(0)
     // A reload of the mod's code that names another tag reads a stored view as absent: so the tag moves whenever the
     // fields below do (design, section 2), and both are changed here together.
-    expect([...new Set(kept.map(one => one.shape))]).toEqual(['view-12'])
-    expect(Object.keys(kept.at(-1)?.view ?? {}).sort()).toEqual(['halted', 'hooks', 'instructions', 'mail', 'office', 'product', 'rows', 'script', 'works'])
+    expect([...new Set(kept.map(one => one.shape))]).toEqual(['view-14'])
+    expect(Object.keys(kept.at(-1)?.view ?? {}).sort()).toEqual(['halted', 'hooks', 'instructions', 'mail', 'office', 'product', 'rights', 'rows', 'script', 'works'])
     expect(Object.keys(kept.at(-1)?.row ?? {}).sort()).toEqual(['action', 'behind', 'branch', 'canOpen', 'commit', 'compactAt', 'contextBase', 'contextPercent', 'contextTokens', 'core', 'coreBase', 'costUsd', 'effort', 'files', 'head', 'kind', 'last', 'limitUsd', 'model', 'monthUsd', 'name', 'names', 'nextUsd', 'note', 'owes', 'paused', 'pending', 'phase', 'root', 'sessionId', 'task', 'waits', 'warmMin', 'warmth', 'work'])
   })
 
@@ -2937,7 +2980,7 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
       expect((await drawn.find({ key: 'branch:orders' }))?.text).toBe('  …/W-3 · 3 behind')
       await drawn.press({ key: 'branch:orders' })
       expect(await drawn.find({ type: 'Text', text: /^branch   crew\/orders\/W-3 · 3 behind origin\/main · fetched \d\d:\d\d$/ })).toBeDefined()
-      await drawn.press({ key: 'seat:orders' })
+      await drawn.press({ key: 'seat:orders:open' })
       await drawn.unmount()
     }
 
@@ -2965,7 +3008,7 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
     expect(m.opened[1]?.title).toContain('shop')
 
     m.places = false
-    expect(names(await crew($, ''))).toEqual(['manager', 'orders', 'payments'])
+    expect(names(await crew($, ''))).toEqual(['manager', 'orders', 'payments', 'crew-dev'])
     expect(await crew($, '')).toBe(await crew($, 'status'))
   })
 
@@ -2982,7 +3025,7 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
     // The hire box takes a path, read from where the session started: the manager's folder.
     await first.input({ key: 'hire', text: '../../../code/orders' })
     await m.clock.settle()
-    expect((await roster(m)).members.map(one => [one.name, one.root])).toEqual([['orders', `${OFFICE}/members/orders/repo`]])
+    expect((await hired(m)).map(one => [one.name, one.root])).toEqual([['orders', `${OFFICE}/members/orders/repo`]])
     expect(m.toasts.some(line => /hired orders/.test(line))).toBe(true)
     await first.unmount()
 
@@ -2999,7 +3042,7 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
   session('the state button: `pause` holds the seat and the row changes, `resume` runs it; the pickers set model and effort', async ($, on) => {
     const m = await managed(on)
     const orders = async (): Promise<{ paused: boolean; settings: unknown }> => {
-      const member = (await roster(m)).members[0]
+      const member = (await hired(m))[0]
 
       return { paused: member?.paused ?? false, settings: member?.settings }
     }
@@ -3008,7 +3051,7 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
 
     for (const surface of SURFACES) {
       const drawn = await pane($, surface)
-      const row = async (): Promise<string> => (await drawn.find({ key: 'seat:orders' }))?.text ?? ''
+      const row = async (): Promise<string> => ((await drawn.find({ key: 'seat:orders' })) ?? (await drawn.find({ key: 'seat:orders:open' })))?.text ?? ''
       const label = async (): Promise<unknown> => (await drawn.find({ key: 'state:orders' }))?.props.label
 
       // Its controls are in the row's detail.
@@ -3036,7 +3079,7 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
       await drawn.select({ key: 'effort:orders', value: 'default' })
       expect((await orders()).settings).toEqual({})
 
-      await drawn.press({ key: 'seat:orders' })
+      await drawn.press({ key: 'seat:orders:open' })
       expect(await drawn.find({ key: 'state:orders' })).toBeUndefined()
       await drawn.unmount()
     }
@@ -3062,16 +3105,16 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
       // Paused: the mail waits.
       await until(m, 'the notice is taken in', async () => (await heldFor(m, 'orders')).length === 1)
       expect(m.sys.spawned).toHaveLength(runs)
-      expect((await drawn.find({ key: 'seat:orders' }))?.text).toContain('paused')
+      expect((await drawn.find({ key: 'seat:orders:open' }))?.text).toContain('paused')
 
       expect((await drawn.find({ key: 'state:orders' }))?.props.label).toBe('resume')
       await drawn.press({ key: 'state:orders' })
       await m.clock.settle()
       expect(m.sys.spawned).toHaveLength(runs + 1)
       expect((JSON.parse(m.sys.spawned.at(-1)?.input ?? '{}') as { message: { content: string } }).message.content).toContain(`ping on ${surface}`)
-      expect((await roster(m)).members[0]?.paused).toBe(false)
+      expect((await hired(m))[0]?.paused).toBe(false)
 
-      await drawn.press({ key: 'seat:orders' })
+      await drawn.press({ key: 'seat:orders:open' })
       await drawn.unmount()
     }
 
@@ -3111,8 +3154,8 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
     await drawn.press({ key: 'stop:orders' })
     await m.clock.settle()
     expect(ended).toEqual(['orders'])
-    expect((await roster(m)).members[0]?.paused).toBe(true)
-    expect((await drawn.find({ key: 'seat:orders' }))?.text).toContain('paused')
+    expect((await hired(m))[0]?.paused).toBe(true)
+    expect((await drawn.find({ key: 'seat:orders:open' }))?.text).toContain('paused')
     await drawn.unmount()
   })
 })
@@ -3130,14 +3173,14 @@ describe('session.end (PROTOCOL 1 Lifecycle)', () => {
     expect(await $.session.end({ reason: 'clear', sessionId: SID, resume: { id: SID } })).toEqual({ sessionId: SID })
     await escalated(m, 'orders', 'The payments API key is missing.')
     expect(await handOver(m)).toContain('The payments API key is missing.')
-    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments'])
+    expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments', 'crew-dev'])
 
     // /clear gave the conversation a new id, and no session.start follows it.
     m.session.id = NEXT
     await turnStart($, 'hello again', 't1')
     await m.clock.settle()
     expect((await roster(m)).manager.sessionId).toBe(NEXT)
-    expect(m.sys.store.get(`seat:${NEXT}`)).toEqual({ office: OFFICE, seat: 'manager' })
+    expect(m.registry.get(`seat:${NEXT}`)).toEqual({ office: OFFICE, seat: 'manager' })
   })
 
   for (const reason of ['prompt_input_exit', 'other'] as const) {
@@ -3180,7 +3223,7 @@ describe('session.end (PROTOCOL 1 Lifecycle)', () => {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('a member session the boss opened by hand (PROTOCOL 1)', () => {
-  session('found through the store, not the environment: the member mod runs (rules, guards, send, card)', async ($, on) => {
+  session('found through the registry, not the environment: the member mod runs (rules, guards, send, card)', async ($, on) => {
     const m = await memberOf(on, 'by hand')
 
     await boot($, m)
@@ -3198,7 +3241,7 @@ describe('a member session the boss opened by hand (PROTOCOL 1)', () => {
     const books = newHost()
 
     // An office is alive on the folder (its beat), and its books name no run of this seat.
-    m.sys.store.set(`office:${OFFICE}`, { nonce: 'n1', beat: NOON })
+    m.registry.set(`office:${OFFICE}`, { nonce: 'n1', beat: NOON })
     await saveHost(m.sys, OFFICE, books)
     await boot($, m)
     expect(await typed($, 'what are you working on?')).toEqual({ text: 'what are you working on?' })
@@ -3221,7 +3264,7 @@ describe('a member session the boss opened by hand (PROTOCOL 1)', () => {
   session('a slash command and a prompt nobody typed are not held up', async ($, on) => {
     const m = await memberOf(on, 'by hand')
 
-    m.sys.store.set(`office:${OFFICE}`, { nonce: 'n1', beat: NOON })
+    m.registry.set(`office:${OFFICE}`, { nonce: 'n1', beat: NOON })
     await saveHost(m.sys, OFFICE, { ...newHost(), inflight: { orders: ['m1'] } })
     await boot($, m)
     expect(await $.prompt.submit({ text: '/cost', command: { name: 'cost', args: '' }, origin: { kind: 'composer' }, wait: false })).toEqual({ text: '/cost' })
@@ -3238,8 +3281,8 @@ describe('a member’s own window (design E20, E21): the session the boss opened
   const BEAT = beatKey(OFFICE, 'orders')
   const NEXT = 'dddddddd-0000-4000-8000-000000000004'
   const TEAM_LINE = "the team is run from the manager's terminal"
-  /** An office is alive on the folder: its beat in the store. */
-  const officeUp = (m: Machine): void => void m.sys.store.set(`office:${OFFICE}`, { nonce: 'n1', beat: m.clock.now() })
+  /** An office is alive on the folder: its beat in the registry. */
+  const officeUp = (m: Machine): void => void m.registry.set(`office:${OFFICE}`, { nonce: 'n1', beat: m.clock.now() })
   const linesOf = async (m: Machine): Promise<WindowLine[]> => (await readWindow(m.sys, OFFICE, 'orders')) ?? []
   /** A cost to the millionth of a dollar: a difference of two totals is a hair off the figure it stands for. */
   const micro = (usd: number | undefined): number => Math.round((usd ?? 0) * 1e6) / 1e6
@@ -3257,21 +3300,21 @@ describe('a member’s own window (design E20, E21): the session the boss opened
     const m = await memberOf(on, 'by hand')
 
     await boot($, m)
-    expect(m.sys.store.get(BEAT)).toEqual({ sessionId: SID_ORDERS, at: NOON, open: true })
+    expect(m.registry.get(BEAT)).toEqual({ sessionId: SID_ORDERS, at: NOON, open: true })
 
     await m.clock.advance(30_000)
-    expect(m.sys.store.get(BEAT)).toEqual({ sessionId: SID_ORDERS, at: NOON + 30_000, open: true })
+    expect(m.registry.get(BEAT)).toEqual({ sessionId: SID_ORDERS, at: NOON + 30_000, open: true })
     await m.clock.advance(60_000)
-    expect(m.sys.store.get(BEAT)).toEqual({ sessionId: SID_ORDERS, at: NOON + 90_000, open: true })
+    expect(m.registry.get(BEAT)).toEqual({ sessionId: SID_ORDERS, at: NOON + 90_000, open: true })
 
     await $.session.end({ reason: 'prompt_input_exit', sessionId: SID_ORDERS, resume: { id: SID_ORDERS } })
-    expect(m.sys.store.get(BEAT)).toMatchObject({ sessionId: SID_ORDERS, open: false })
+    expect(m.registry.get(BEAT)).toMatchObject({ sessionId: SID_ORDERS, open: false })
 
     const asked = m.asked.length
 
     await m.clock.advance(3_600_000)
     expect(m.asked).toHaveLength(asked)
-    expect(m.sys.store.get(BEAT)).toMatchObject({ open: false })
+    expect(m.registry.get(BEAT)).toMatchObject({ open: false })
   })
 
   for (const how of ['hosted', 'by hand'] as const) {
@@ -3288,7 +3331,7 @@ describe('a member’s own window (design E20, E21): the session the boss opened
 
       await m.clock.advance(3_600_000)
       expect(m.asked).toHaveLength(asked)
-      expect(m.sys.store.has(BEAT)).toBe(false)
+      expect(m.registry.has(BEAT)).toBe(false)
       expect(m.opened).toEqual([])
       expect(m.status).toEqual([])
       expect(m.sys.files.has(PATHS.windowFile('orders'))).toBe(false)
@@ -3301,13 +3344,13 @@ describe('a member’s own window (design E20, E21): the session the boss opened
 
     await boot($, m)
     await $.session.end({ reason: 'clear', sessionId: SID_ORDERS, resume: { id: SID_ORDERS } })
-    expect(m.sys.store.get(BEAT)).toMatchObject({ sessionId: SID_ORDERS, open: true })
+    expect(m.registry.get(BEAT)).toMatchObject({ sessionId: SID_ORDERS, open: true })
 
     // The engine starts the next conversation in the same process.
     m.session.id = NEXT
     await boot($, m)
     await m.clock.advance(30_000)
-    expect(m.sys.store.get(BEAT)).toEqual({ sessionId: NEXT, at: NOON + 30_000, open: true })
+    expect(m.registry.get(BEAT)).toEqual({ sessionId: NEXT, at: NOON + 30_000, open: true })
 
     // It is the member still: its guard, its rules, its line.
     expect(await read($, `${CODE}/payments/go.mod`)).toEqual({ deny: belongsTo(`${CODE}/payments/go.mod`, 'payments') })
@@ -3323,7 +3366,7 @@ describe('a member’s own window (design E20, E21): the session the boss opened
     await $.session.end({ reason: 'clear', sessionId: SID_ORDERS, resume: { id: SID_ORDERS } })
     m.session.id = NEXT
     await m.clock.advance(30_000)
-    expect(m.sys.store.get(BEAT)).toMatchObject({ sessionId: NEXT, open: true })
+    expect(m.registry.get(BEAT)).toMatchObject({ sessionId: NEXT, open: true })
     expect(await read($, `${CODE}/payments/go.mod`)).toEqual({ deny: belongsTo(`${CODE}/payments/go.mod`, 'payments') })
   })
 
@@ -3339,7 +3382,7 @@ describe('a member’s own window (design E20, E21): the session the boss opened
     await $.session.end({ reason: 'resume', sessionId: SID_ORDERS, resume: { id: SID_ORDERS } })
     m.session.id = NEXT
     expect(await typed($, 'hello')).toEqual({ text: 'hello' })
-    expect(m.sys.store.get(BEAT)).toMatchObject({ sessionId: SID_ORDERS, open: false })
+    expect(m.registry.get(BEAT)).toMatchObject({ sessionId: SID_ORDERS, open: false })
     // Nothing of the crew acts in the other conversation, and the status line is taken away.
     expect(await read($, `${CODE}/payments/go.mod`)).toEqual(RAN)
     expect(m.status.at(-1)).toBeUndefined()
@@ -3388,7 +3431,7 @@ describe('a member’s own window (design E20, E21): the session the boss opened
       await drawn.press({ key: 'seat:payments' })
       expect(await drawn.find({ key: 'stop:payments' })).toBeUndefined()
       expect(await drawn.find({ key: 'model:payments' })).toBeUndefined()
-      await drawn.press({ key: 'seat:payments' })
+      await drawn.press({ key: 'seat:payments:open' })
       await drawn.unmount()
     }
 
@@ -3444,7 +3487,7 @@ describe('a member’s own window (design E20, E21): the session the boss opened
     await m.clock.advance(43 * 60_000)
     expect(mine()).toEqual({ warmth: 'cold', warmMin: null })
     expect(await linesOf(m)).toHaveLength(1)
-  })
+  }, SLOW)
 
   session('while the pane is placed the view is read again every 3 s; the office’s beat older than 45 s reads `office closed` and nobody works', async ($, on) => {
     const m = await memberOf(on, 'by hand')

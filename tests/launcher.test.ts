@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import { guardTool } from '../src/core/guard'
-import { launcherFile, launcherText } from '../src/core/window'
+import { rescueFile, rescueText } from '../src/core/live'
+import { launcherFile, launcherPlugin, launcherText } from '../src/core/window'
 import { initOffice, knownCrews, officeLauncher, openOffice } from '../src/host/setup'
 import { held, loadCrew, registerCrew } from '../src/io/office'
-import { syncLauncher } from '../src/io/window'
+import { pluginFlag, syncLauncher } from '../src/io/window'
 import { fakeSys } from './helpers/fakesys'
 import type { FakeSys } from './helpers/fakesys'
 
@@ -18,6 +19,11 @@ const OFFICE = '/Users/b/crew/shop'
 const PLUGIN = '/Users/b/tools/crew'
 const SID = 'aaaaaaaa-0000-4000-8000-000000000001'
 const OTHER = 'bbbbbbbb-0000-4000-8000-000000000002'
+// The live folder as a launcher names it: from the `manager` folder, so it moves with the office.
+const LIVE = "--plugin-dir '../.crew/live'"
+const WIN_LIVE = '--plugin-dir "..\\.crew\\live"'
+const WIN_IF = 'if exist "..\\.crew\\live\\hooks\\hooks.json" ('
+const SH_IF = 'if [ -f ../.crew/live/hooks/hooks.json ]; then'
 
 /** A machine on which `claude --version` answers like the CLI and `uname -sr` names `kind`; every command it ran is in `ran`. */
 function machine(kind: 'Darwin 25.2.0' | 'Linux 6.8.0' | 'Linux 5.15.167.4-microsoft-standard-WSL2' | null = 'Darwin 25.2.0', home: string = HOME): FakeSys & { ran: { argv: string[]; cwd: string | undefined }[] } {
@@ -49,7 +55,7 @@ describe('the launcher’s text (E23)', () => {
     expect([launcherFile('shop', 'windows'), launcherFile('shop', 'mac'), launcherFile('shop', 'linux'), launcherFile('shop', 'wsl')]).toEqual(['open-shop.cmd', 'open-shop.command', 'open-shop.sh', 'open-shop.sh'])
   })
 
-  test('Windows: the exact bytes, CRLF and no BOM; it enters the manager folder beside itself, tries --resume, then --session-id', () => {
+  test('Windows: the exact bytes, CRLF and no BOM; it enters the manager folder beside itself, takes the live folder when it is there, tries --resume, then --session-id', () => {
     const got = launcherText('windows', { claude: ['C:\\Users\\Ada K\\.local\\bin\\claude.exe'], plugin: 'D:\\Araçlar ı\\crew', sessionId: SID })
     const claude = '"C:\\Users\\Ada K\\.local\\bin\\claude.exe"'
     const flag = '--plugin-dir "D:\\Araçlar ı\\crew"'
@@ -59,6 +65,12 @@ describe('the launcher’s text (E23)', () => {
         '@echo off',
         'chcp 65001 >nul',
         'cd /d "%~dp0manager" || (echo Crew: no manager folder beside this file & pause & exit /b 1)',
+        WIN_IF,
+        `call ${claude} --resume ${SID} ${WIN_LIVE}`,
+        `if errorlevel 1 call ${claude} --session-id ${SID} ${WIN_LIVE}`,
+        'if errorlevel 1 pause',
+        'exit /b',
+        ')',
         '(',
         `call ${claude} --resume ${SID} ${flag}`,
         `if errorlevel 1 call ${claude} --session-id ${SID} ${flag}`,
@@ -73,20 +85,20 @@ describe('the launcher’s text (E23)', () => {
   test('Windows: before the manager has a conversation the two tries are one line without an id', () => {
     const got = launcherText('windows', { claude: ['claude.exe'], plugin: 'C:\\tools\\crew', sessionId: '' })
 
-    expect('text' in got ? got.text.split('\r\n') : []).toEqual(['@echo off', 'chcp 65001 >nul', 'cd /d "%~dp0manager" || (echo Crew: no manager folder beside this file & pause & exit /b 1)', '(', 'call "claude.exe" --plugin-dir "C:\\tools\\crew"', 'if errorlevel 1 pause', 'exit /b', ')', ''])
+    expect('text' in got ? got.text.split('\r\n') : []).toEqual(['@echo off', 'chcp 65001 >nul', 'cd /d "%~dp0manager" || (echo Crew: no manager folder beside this file & pause & exit /b 1)', WIN_IF, `call "claude.exe" ${WIN_LIVE}`, 'if errorlevel 1 pause', 'exit /b', ')', '(', 'call "claude.exe" --plugin-dir "C:\\tools\\crew"', 'if errorlevel 1 pause', 'exit /b', ')', ''])
   })
 
-  test('an installed mod is not named: the manager reads the user’s settings', () => {
+  test('an installed mod is not named: the manager reads the user’s settings; the live folder is, since nothing else would load it', () => {
     expect(launcherText('windows', { claude: ['claude.exe'], sessionId: SID })).toEqual({
-      text: ['@echo off', 'chcp 65001 >nul', 'cd /d "%~dp0manager" || (echo Crew: no manager folder beside this file & pause & exit /b 1)', '(', `call "claude.exe" --resume ${SID}`, `if errorlevel 1 call "claude.exe" --session-id ${SID}`, 'if errorlevel 1 pause', 'exit /b', ')', ''].join('\r\n'),
+      text: ['@echo off', 'chcp 65001 >nul', 'cd /d "%~dp0manager" || (echo Crew: no manager folder beside this file & pause & exit /b 1)', WIN_IF, `call "claude.exe" --resume ${SID} ${WIN_LIVE}`, `if errorlevel 1 call "claude.exe" --session-id ${SID} ${WIN_LIVE}`, 'if errorlevel 1 pause', 'exit /b', ')', '(', `call "claude.exe" --resume ${SID}`, `if errorlevel 1 call "claude.exe" --session-id ${SID}`, 'if errorlevel 1 pause', 'exit /b', ')', ''].join('\r\n'),
     })
-    expect(launcherText('linux', { claude: ['claude'], sessionId: '' })).toEqual({ text: '#!/bin/sh\ncd "$(dirname "$0")/manager" || exit 1\n\'claude\'; exit\n' })
+    expect(launcherText('linux', { claude: ['claude'], sessionId: '' })).toEqual({ text: '#!/bin/sh\ncd "$(dirname "$0")/manager" || exit 1\n' + `${SH_IF} 'claude' ${LIVE}; else 'claude'; fi; exit\n` })
   })
 
   test('Windows: the script rules of a member’s window hold on the call lines (% four times, a closing \\ doubled, a " refused)', () => {
     const got = launcherText('windows', { claude: ['C:\\100% tools\\claude.exe'], plugin: 'D:\\crew\\', sessionId: '' })
 
-    expect('text' in got ? got.text.split('\r\n')[4] : '').toBe('call "C:\\100%%%% tools\\claude.exe" --plugin-dir "D:\\crew\\\\"')
+    expect('text' in got ? got.text.split('\r\n')[9] : '').toBe('call "C:\\100%%%% tools\\claude.exe" --plugin-dir "D:\\crew\\\\"')
     expect(launcherText('windows', { claude: ['claude.exe'], plugin: 'D:\\cr"ew', sessionId: SID })).toEqual({ error: 'D:\\cr"ew holds a " or a line break' })
   })
 
@@ -95,9 +107,9 @@ describe('the launcher’s text (E23)', () => {
     const flag = "--plugin-dir '/Users/b/it'\\''s here/crew'"
 
     expect(launcherText('mac', { claude: ['/Users/b/.local/bin/claude'], plugin: "/Users/b/it's here/crew", sessionId: SID })).toEqual({
-      text: ['#!/bin/sh', 'cd "$(dirname "$0")/manager" || exit 1', `${claude} --resume ${SID} ${flag} || ${claude} --session-id ${SID} ${flag}; exit`, ''].join('\n'),
+      text: ['#!/bin/sh', 'cd "$(dirname "$0")/manager" || exit 1', `${SH_IF} ${claude} --resume ${SID} ${LIVE} || ${claude} --session-id ${SID} ${LIVE}; else ${claude} --resume ${SID} ${flag} || ${claude} --session-id ${SID} ${flag}; fi; exit`, ''].join('\n'),
     })
-    expect(launcherText('linux', { claude: ['claude'], plugin: '/opt/crew', sessionId: '' })).toEqual({ text: '#!/bin/sh\ncd "$(dirname "$0")/manager" || exit 1\n\'claude\' --plugin-dir \'/opt/crew\'; exit\n' })
+    expect(launcherText('linux', { claude: ['claude'], plugin: '/opt/crew', sessionId: '' })).toEqual({ text: '#!/bin/sh\ncd "$(dirname "$0")/manager" || exit 1\n' + `${SH_IF} 'claude' ${LIVE}; else 'claude' --plugin-dir '/opt/crew'; fi; exit\n` })
   })
 
   test('a launcher is written again while it runs (its first session takes the seat, and the file then names that conversation): nothing of the file is read once claude was started', () => {
@@ -108,8 +120,11 @@ describe('the launcher’s text (E23)', () => {
       const lines = 'text' in win ? win.text.split('\r\n') : []
 
       // cmd reads a batch file again after every command, from the place where it stood: what stands before the tries
-      // is the same in every launcher, the tries are one block (read whole), and the block ends the file itself.
-      expect(lines.slice(0, 4)).toEqual([...HEAD, '('])
+      // is the same in every launcher, each way is one block (read whole), and each block ends the file itself.
+      expect(lines.slice(0, 4)).toEqual([...HEAD, WIN_IF])
+      expect(lines.filter(line => line === ')' || line === '(' || line === WIN_IF)).toEqual([WIN_IF, ')', '(', ')'])
+      expect(lines[lines.indexOf(')') - 1]).toBe('exit /b')
+      expect(lines[lines.indexOf(')') + 1]).toBe('(')
       expect(lines.slice(-3)).toEqual(['exit /b', ')', ''])
 
       // sh reads on where it stood too: the tries and the `exit` are one line, the last.
@@ -147,11 +162,14 @@ describe('the launcher on disk (E23)', () => {
 
     expect(await syncLauncher(sys, { office: OFFICE, product: 'shop', sessionId: SID, claude: ['claude'], plugin: PLUGIN, platform: 'mac' })).toEqual({ path: `${OFFICE}/open-shop.command` })
     expect(sys.files.get(`${OFFICE}/open-shop.command`)).toBe('text' in text ? text.text : '')
-    expect(sys.ran.map(one => one.argv)).toEqual([['chmod', '+x', `${OFFICE}/open-shop.command`]])
+    expect(sys.ran.map(one => one.argv)).toEqual([
+      ['chmod', '+x', `${OFFICE}/crew-back.command`],
+      ['chmod', '+x', `${OFFICE}/open-shop.command`],
+    ])
 
     // The same text again: no write, no chmod.
     await syncLauncher(sys, { office: OFFICE, product: 'shop', sessionId: SID, claude: ['claude'], plugin: PLUGIN, platform: 'mac' })
-    expect(sys.ran).toHaveLength(1)
+    expect(sys.ran).toHaveLength(2)
 
     // The manager's conversation changed: the file follows.
     await syncLauncher(sys, { office: OFFICE, product: 'shop', sessionId: OTHER, claude: ['claude'], plugin: PLUGIN, platform: 'mac' })
@@ -165,6 +183,112 @@ describe('the launcher on disk (E23)', () => {
     expect(await syncLauncher(sys, { office: 'C:\\Users\\b\\crew\\shop', product: 'shop', sessionId: '', claude: ['claude.exe'], platform: 'windows' })).toEqual({ path: 'C:\\Users\\b\\crew\\shop\\open-shop.cmd' })
     expect(sys.files.get('C:\\Users\\b\\crew\\shop\\open-shop.cmd')).toContain('call "claude.exe"\r\n')
     expect(await syncLauncher(sys, { office: 'C:\\Users\\b\\crew\\shop', product: 'shop', sessionId: '', claude: ['C:\\a"b\\claude.exe'], platform: 'windows' })).toEqual({ error: 'C:\\a"b\\claude.exe holds a " or a line break' })
+  })
+
+  test('beside it, the rescue script: written when it is missing; written anew by the delivered Crew alone', async () => {
+    const sys = machine()
+    const file = `${OFFICE}/crew-back.command`
+    const sync = (delivered?: boolean): Promise<unknown> => syncLauncher(sys, { office: OFFICE, product: 'shop', sessionId: SID, claude: ['claude'], platform: 'mac', ...(delivered === undefined ? {} : { delivered }) })
+
+    await made(sys)
+    await sync()
+    expect(sys.files.get(file)).toBe(rescueText('mac'))
+
+    // Another text: an older Crew's, or one a changed Crew would like to write. Only the delivered one replaces it.
+    for (const delivered of [undefined, false]) {
+      sys.files.set(file, '#!/bin/sh\n# as delivered\n')
+      await sync(delivered)
+      expect(sys.files.get(file)).toBe('#!/bin/sh\n# as delivered\n')
+    }
+
+    await sync(true)
+    expect(sys.files.get(file)).toBe(rescueText('mac'))
+  })
+
+  test('a rescue script that cannot be written does not cost the launcher; an office without a manager folder gets neither', async () => {
+    const sys = machine()
+    const write = sys.write
+
+    await made(sys)
+    sys.write = async (path, text) => {
+      if (path.includes('crew-back')) throw new Error('EPERM')
+
+      await write(path, text)
+    }
+
+    expect(await syncLauncher(sys, { office: OFFICE, product: 'shop', sessionId: SID, claude: ['claude'], platform: 'mac' })).toEqual({ path: `${OFFICE}/open-shop.command` })
+    expect(sys.logs).toEqual([`${OFFICE}/crew-back.command could not be written: EPERM`])
+
+    const old = machine()
+
+    await old.write(`${OFFICE}/crew.json`, '{}')
+    await syncLauncher(old, { office: OFFICE, product: 'shop', sessionId: SID, claude: ['claude'], platform: 'mac', delivered: true })
+    expect([...old.files.keys()]).toEqual([`${OFFICE}/crew.json`])
+  })
+
+  test('the folder the launcher names when there is no live folder: the one Crew was loaded from; for a session out of a live folder the source; never a live folder, and nothing for an installed Crew', () => {
+    const sys = machine()
+    const live = `${OFFICE}/.crew/live`
+
+    expect(pluginFlag(sys, { pluginRoot: PLUGIN })).toEqual({ plugin: PLUGIN })
+    expect(pluginFlag(sys, { pluginRoot: PLUGIN, source: '/elsewhere' })).toEqual({ plugin: PLUGIN })
+    expect(pluginFlag(sys, { pluginRoot: `${HOME}/.claude/plugins/crew` })).toEqual({})
+    expect(pluginFlag(sys, { pluginRoot: live, source: PLUGIN })).toEqual({ plugin: PLUGIN })
+    expect(pluginFlag(sys, { pluginRoot: live, source: `${HOME}/.claude/plugins/crew` })).toEqual({})
+    expect(pluginFlag(sys, { pluginRoot: live, source: '' })).toEqual({})
+    // Nobody knows: what the file names already stays.
+    expect(pluginFlag(sys, { pluginRoot: live, source: live })).toEqual({ keep: true })
+    expect(pluginFlag(sys, { pluginRoot: live })).toEqual({ keep: true })
+    // Another office's live folder is one too.
+    expect(pluginFlag(sys, { pluginRoot: '/srv/crew/billing/.crew/live', source: PLUGIN })).toEqual({ plugin: PLUGIN })
+    expect(pluginFlag(machine(null, 'C:\\Users\\b'), { pluginRoot: 'c:/Users/b/crew/shop/.Crew/LIVE', source: 'D:\\crew' })).toEqual({ plugin: 'D:\\crew' })
+  })
+
+  test('the folder a launcher names is read back out of its text, as it was handed in; none for an installed Crew, and never the live folder', () => {
+    for (const platform of ['windows', 'mac'] as const) {
+      const claude = ['C:\\100% x\\claude.exe']
+
+      for (const plugin of ['D:\\crew', 'D:\\', "/Users/b/it's here/100% & ş '", '/x --plugin-dir y', undefined]) {
+        for (const sessionId of [SID, '']) {
+          const made = launcherText(platform, { claude, sessionId, ...(plugin === undefined ? {} : { plugin }) })
+
+          expect(launcherPlugin(platform, 'text' in made ? made.text : '')).toBe(plugin)
+        }
+      }
+
+      expect(launcherPlugin(platform, undefined)).toBeUndefined()
+      expect(launcherPlugin(platform, 'his own')).toBeUndefined()
+    }
+
+    // One of an older Crew, with one way.
+    expect(launcherPlugin('mac', `#!/bin/sh\n'claude' --resume ${SID} --plugin-dir '/opt/crew' || 'claude' --session-id ${SID} --plugin-dir '/opt/crew'; exit\n`)).toBe('/opt/crew')
+  })
+
+  test('a session out of the live folder that does not know the source leaves the folder the launcher names: the way to the delivered Crew is not lost', async () => {
+    const sys = machine()
+    const sync = (sessionId: string, from: { pluginRoot: string; source?: string }): Promise<unknown> => syncLauncher(sys, { office: OFFICE, product: 'shop', sessionId, claude: ['claude'], platform: 'mac', ...pluginFlag(sys, from) })
+    const otherwise = (): string => (sys.files.get(`${OFFICE}/open-shop.command`) ?? '').split('; else ')[1] ?? ''
+    const pluginRoot = `${OFFICE}/.crew/live`
+
+    await made(sys)
+    await sync(SID, { pluginRoot: PLUGIN })
+    await sync(OTHER, { pluginRoot })
+    expect(otherwise()).toBe(`'claude' --resume ${OTHER} --plugin-dir '${PLUGIN}' || 'claude' --session-id ${OTHER} --plugin-dir '${PLUGIN}'; fi; exit\n`)
+    await sync(OTHER, { pluginRoot, source: '/elsewhere' })
+    expect(otherwise()).toContain("--plugin-dir '/elsewhere'")
+    // Known to be installed.
+    await sync(OTHER, { pluginRoot, source: '' })
+    expect(otherwise()).not.toContain('--plugin-dir')
+  })
+
+  test('the guard: the rescue script is a file only the boss changes, like the launcher', async () => {
+    for (const platform of ['windows', 'mac', 'linux'] as const) {
+      const file = `${OFFICE}/${rescueFile(platform)}`
+      const ctx = { role: 'manager' as const, seat: 'manager', cwd: `${OFFICE}/manager`, office: OFFICE, home: HOME, pluginRoot: PLUGIN, roots: [], sealed: [file], readRepos: false, mailTurn: false, sessionNames: [] }
+
+      expect(guardTool(ctx, 'Write', { file_path: file, content: '' })).toBe("That file is the office's own; the boss changes the team with /crew.")
+      expect(guardTool(ctx, 'Bash', { command: `cd .. && sed -i s/a/b/ ${rescueFile(platform)}` })).toBe("That file is the office's own; the boss changes the team with /crew.")
+    }
   })
 
   test('the guard: the launcher’s real name, on every kind of machine, is a file only the boss changes', async () => {
@@ -278,7 +402,23 @@ describe('the launcher of an office, for a session that is not its manager (E22,
     const way = await officeLauncher(sys, { office: OFFICE, pluginRoot: PLUGIN })
 
     expect(way).toEqual({ path: `${OFFICE}/open-shop.command`, argv: ['open', 'open-shop.command'] })
-    expect(sys.files.get(`${OFFICE}/open-shop.command`)).toBe(`#!/bin/sh\ncd "$(dirname "$0")/manager" || exit 1\n'${HOME}/.local/bin/claude' --plugin-dir '${PLUGIN}'; exit\n`)
+    expect(sys.files.get(`${OFFICE}/open-shop.command`)).toBe(`#!/bin/sh\ncd "$(dirname "$0")/manager" || exit 1\n${SH_IF} '${HOME}/.local/bin/claude' ${LIVE}; else '${HOME}/.local/bin/claude' --plugin-dir '${PLUGIN}'; fi; exit\n`)
+  })
+
+  test('typed in a session out of a live folder: the same text as from the source, and the rescue script is left as it is', async () => {
+    const texts: (string | undefined)[] = []
+
+    for (const input of [{ pluginRoot: PLUGIN }, { pluginRoot: '/srv/crew/billing/.crew/live', source: PLUGIN }]) {
+      const sys = machine()
+
+      await made(sys, { cwd: '/Users/b/code' })
+      await sys.write(`${OFFICE}/crew-back.command`, 'older')
+      await officeLauncher(sys, { office: OFFICE, ...input })
+      texts.push(sys.files.get(`${OFFICE}/open-shop.command`), sys.files.get(`${OFFICE}/crew-back.command`))
+    }
+
+    expect(texts[2]).toBe(texts[0])
+    expect([texts[1], texts[3]]).toEqual([rescueText('mac'), 'older'])
   })
 
   test('an installed mod is not named; an office that has a manager names its conversation', async () => {
@@ -290,21 +430,21 @@ describe('the launcher of an office, for a session that is not its manager (E22,
 
     expect('path' in way ? way.path : '').toBe(`${OFFICE}/open-shop.sh`)
     expect('argv' in way ? way.argv?.slice(-1) : []).toEqual(['./open-shop.sh'])
-    expect(sys.files.get(`${OFFICE}/open-shop.sh`)).toBe(`#!/bin/sh\ncd "$(dirname "$0")/manager" || exit 1\n'${HOME}/.local/bin/claude' --resume ${SID} || '${HOME}/.local/bin/claude' --session-id ${SID}; exit\n`)
+    expect(sys.files.get(`${OFFICE}/open-shop.sh`)).toBe(`#!/bin/sh\ncd "$(dirname "$0")/manager" || exit 1\n${SH_IF} '${HOME}/.local/bin/claude' --resume ${SID} ${LIVE} || '${HOME}/.local/bin/claude' --session-id ${SID} ${LIVE}; else '${HOME}/.local/bin/claude' --resume ${SID} || '${HOME}/.local/bin/claude' --session-id ${SID}; fi; exit\n`)
   })
 
-  test('Windows, as text: the .cmd file and `cmd.exe /d /c start cmd.exe /k open-shop.cmd`; crew.terminal takes the table’s place', async () => {
+  test('Windows, as text: the .cmd file and `cmd.exe /d /c start cmd.exe /k .\\open-shop.cmd`; crew.terminal takes the table’s place', async () => {
     const sys = machine(null, 'C:\\Users\\b')
     const office = 'C:\\Users\\b\\crew\\shop'
 
     await made(sys, { office, cwd: 'C:\\code' })
-    expect(await officeLauncher(sys, { office, pluginRoot: 'C:\\tools\\crew' })).toEqual({ path: `${office}\\open-shop.cmd`, argv: ['cmd.exe', '/d', '/c', 'start', 'cmd.exe', '/k', 'open-shop.cmd'] })
+    expect(await officeLauncher(sys, { office, pluginRoot: 'C:\\tools\\crew' })).toEqual({ path: `${office}\\open-shop.cmd`, argv: ['cmd.exe', '/d', '/c', 'start', 'cmd.exe', '/k', '.\\open-shop.cmd'] })
     expect(sys.files.get(`${office}\\open-shop.cmd`)).toContain('call "C:\\Users\\b\\.local\\bin\\claude.exe" --plugin-dir "C:\\tools\\crew"\r\nif errorlevel 1 pause\r\nexit /b\r\n)\r\n')
 
     const crew = JSON.parse(sys.files.get(`${office}\\crew.json`) ?? '{}') as Record<string, unknown>
 
-    await sys.write(`${office}\\crew.json`, JSON.stringify({ ...crew, terminal: ['wt.exe', '-d', '{dir}', 'cmd.exe', '/k', '{name}.cmd'] }))
-    expect(await officeLauncher(sys, { office, pluginRoot: 'C:\\tools\\crew' })).toMatchObject({ argv: ['wt.exe', '-d', office, 'cmd.exe', '/k', 'open-shop.cmd'] })
+    await sys.write(`${office}\\crew.json`, JSON.stringify({ ...crew, terminal: ['wt.exe', '-d', '{dir}', 'cmd.exe', '/k', '.\\{name}.cmd'] }))
+    expect(await officeLauncher(sys, { office, pluginRoot: 'C:\\tools\\crew' })).toMatchObject({ argv: ['wt.exe', '-d', office, 'cmd.exe', '/k', '.\\open-shop.cmd'] })
   })
 
   test('Linux under Windows: the file is written and no terminal is started', async () => {
@@ -336,7 +476,7 @@ describe('the launcher of an office, for a session that is not its manager (E22,
 })
 
 describe('the crews this machine knows (E22: `/crew open` with no name)', () => {
-  test('the store row `crews` is kept at init and at open, name to folder', async () => {
+  test('the row `crews` is kept at init and at open, name to folder', async () => {
     const sys = machine()
 
     await made(sys)
@@ -370,7 +510,7 @@ describe('the crews this machine knows (E22: `/crew open` with no name)', () => 
 
     await made(sys)
     await made(sys, { product: 'billing', office: '/srv/crew/billing' })
-    // One under the default place that the row does not know (the store was lost), and a folder there that is no office.
+    // One under the default place that the row does not know (the registry was lost), and a folder there that is no office.
     await made(sys, { product: 'atlas', office: `${HOME}/crew/atlas` })
     await sys.write(`${HOME}/crew/notes/todo.md`, 'x')
     sys.store.set('crews', { shop: OFFICE, billing: '/srv/crew/billing', gone: '/srv/crew/gone' })

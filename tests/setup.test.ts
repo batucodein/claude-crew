@@ -237,6 +237,13 @@ describe('initOffice: the plugin folder (PROTOCOL 1 Roots: no member’s root li
     }
   })
 
+  test('the folder Crew is delivered from is refused the same way, in a session that runs from the live folder', async () => {
+    const sys = machine()
+
+    await sys.write('/Users/b/.crew/source.json', JSON.stringify({ v: 1, kind: 'folder', path: PLUGIN }))
+    expect(await initOffice(sys, { product: 'shop', office: `${PLUGIN}/office`, sessionId: SID_A, pluginRoot: '/Users/b/crew/bakery/.crew/live' })).toEqual(refusal)
+  })
+
   test('PROTOCOL 9 Path comparison: under a drive letter neither case nor the slash tells two folders apart', async () => {
     const sys = machine('C:\\Users\\b')
     const plugin = 'C:\\Users\\b\\.claude\\plugins\\crew'

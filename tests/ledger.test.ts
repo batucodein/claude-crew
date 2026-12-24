@@ -26,7 +26,7 @@ const T0 = Date.UTC(2026, 10, 10, 9, 0)
 const DAY = 86_400_000
 const MIN = 60_000
 
-const SETTINGS: MemberSettings = { model: 'sonnet', effort: 'medium', permissionMode: 'auto', tools: null, userSettings: false, mcp: false, autocompact: '200k', push: false, limit: null, compactAt: null }
+const SETTINGS: MemberSettings = { model: 'sonnet', effort: 'medium', permissionMode: 'auto', tools: null, may: {}, skills: [], servers: [], plugins: [], autocompact: '200k', limit: null, compactAt: null }
 
 const POLICY: Policy = {
   maxChars: 1500,

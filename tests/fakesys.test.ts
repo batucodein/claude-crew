@@ -56,6 +56,25 @@ describe('fakeSys files', () => {
     expect(await sys.read('/Office/a/b.txt')).toBeUndefined()
   })
 
+  test('remove takes one file away and answers whether it did; a folder that holds something stays', async () => {
+    const sys = fakeSys({ files: { '/office/a.json': '{}', '/office/b.json': '{}' } })
+
+    expect(await sys.remove('/office/a.json')).toBe(true)
+    expect(await sys.remove('/office/a.json')).toBe(false)
+    expect(await sys.remove('/office')).toBe(false)
+    expect([...sys.files.keys()]).toEqual(['/office/b.json'])
+  })
+
+  test('rename puts a file in the place of another in one step, and rejects when there is nothing to move or a folder is in the way', async () => {
+    const sys = fakeSys({ files: { '/office/a.tmp': 'new', '/office/a.json': 'old', '/office/cards/x.md': 'x' } })
+
+    await sys.rename('/office/a.tmp', '/office/a.json')
+    expect([...sys.files]).toEqual([['/office/a.json', 'new'], ['/office/cards/x.md', 'x']])
+    await expect(sys.rename('/office/a.tmp', '/office/a.json')).rejects.toThrow('ENOENT')
+    await expect(sys.rename('/office/a.json', '/office/cards')).rejects.toThrow()
+    expect(await sys.read('/office/a.json')).toBe('new')
+  })
+
   test('files a test changes directly are seen by the next read', async () => {
     const sys = fakeSys()
 
@@ -299,8 +318,25 @@ describe('fakeSys real and links', () => {
     ])
     expect((await sys.list('/code/orders/vendor/lib')).map(entry => entry.name)).toEqual(['more.ts', 'util.ts'])
     expect((await sys.list('/code/orders/vendor')).map(entry => `${entry.name}:${entry.kind}`)).toEqual(['lib:dir'])
-    // A listing shows files and folders; the link itself is not an entry of its folder.
-    expect(await sys.list('/code/orders')).toEqual([])
+    expect((await sys.list('/code/orders')).map(entry => `${entry.name}:${entry.kind}`)).toEqual(['vendor:other'])
+  })
+
+  test('a listing shows a link as an entry of its own kind, wherever it leads', async () => {
+    const sys = fakeSys()
+
+    sys.files.set('/code/orders/a.ts', 'a')
+    sys.files.set('/code/shared/b.ts', 'b')
+    sys.links.set('/code/orders/vendor', '/code/shared')
+    sys.links.set('/code/orders/lost', '/nowhere')
+
+    expect((await sys.list('/code/orders')).map(({ name, kind }) => `${name} ${kind}`)).toEqual(['a.ts file', 'lost other', 'vendor other'])
+    expect((await sys.list('/code')).map(({ name, kind }) => `${name} ${kind}`)).toEqual(['orders dir', 'shared dir'])
+    expect((await sys.list('/code/orders/vendor')).map(({ name, kind }) => `${name} ${kind}`)).toEqual(['b.ts file'])
+
+    // Taken away, it is the link that goes, also one that leads to a file.
+    sys.links.set('/code/orders/b.ts', '/code/shared/b.ts')
+    expect([await sys.remove('/code/orders/b.ts'), await sys.remove('/code/orders/lost'), await sys.remove('/code/orders/lost')]).toEqual([true, true, false])
+    expect([[...sys.links.keys()], [...sys.files.keys()]]).toEqual([['/code/orders/vendor'], ['/code/orders/a.ts', '/code/shared/b.ts']])
   })
 
   test('links belong to one fake and start empty', async () => {
@@ -404,6 +440,12 @@ describe('fakeSys clock, store, log, home', () => {
 
     sys.store.set('crew:shop', { office: '/office' })
     expect(await sys.storeGet('crew:shop')).toEqual({ office: '/office' })
+
+    // storeEnsure writes only what is not there already; storeKeys lists by prefix.
+    expect(await sys.storeEnsure('crew:shop', { office: '/office' })).toBe(false)
+    expect(await sys.storeEnsure('crews', { shop: '/office' })).toBe(true)
+    expect(await sys.storeKeys()).toEqual(['crew:shop', 'crews'])
+    expect(await sys.storeKeys('crew:')).toEqual(['crew:shop'])
   })
 
   test('log lines are kept, home is what the test gave', () => {
@@ -810,7 +852,7 @@ describe('takeSeatEnv (PROTOCOL 1 Role of a session, rule 1)', () => {
     expect(await takeSeatEnv(made.$)).toEqual({ seat: 'orders', office: '/Users/b/crew/shop' })
     expect([...made.env.keys()]).toEqual(['HOME'])
     // Both are read before either is cleared, and each is cleared by unsetting it.
-    expect(made.calls).toEqual(['get CREW_SEAT', 'get CREW_OFFICE', 'get CREW_RUN', 'set CREW_SEAT=<unset>', 'set CREW_OFFICE=<unset>'])
+    expect(made.calls).toEqual(['get CREW_SEAT', 'get CREW_OFFICE', 'get CREW_RUN', 'get CREW_CHANGE', 'set CREW_SEAT=<unset>', 'set CREW_OFFICE=<unset>'])
     expect(made.logs).toEqual([])
   })
 
@@ -828,7 +870,7 @@ describe('takeSeatEnv (PROTOCOL 1 Role of a session, rule 1)', () => {
 
     expect(got).toEqual({})
     expect(Object.hasOwn(got, 'seat')).toBe(false)
-    expect(made.calls).toEqual(['get CREW_SEAT', 'get CREW_OFFICE', 'get CREW_RUN'])
+    expect(made.calls).toEqual(['get CREW_SEAT', 'get CREW_OFFICE', 'get CREW_RUN', 'get CREW_CHANGE'])
   })
 
   test('the mark of a run (CREW_RUN) is answered and left in place: what the session starts carries it too', async () => {
@@ -841,11 +883,18 @@ describe('takeSeatEnv (PROTOCOL 1 Role of a session, rule 1)', () => {
     expect(await takeSeatEnv(engine({ env: { CREW_RUN: '' } }).$)).toEqual({})
   })
 
+  test('the wish a run works on (CREW_CHANGE) is answered and cleared like the seat', async () => {
+    const made = engine({ env: { CREW_SEAT: 'crew-dev', CREW_OFFICE: '/Users/b/crew/shop', CREW_CHANGE: 'W-3' } })
+
+    expect(await takeSeatEnv(made.$)).toEqual({ seat: 'crew-dev', office: '/Users/b/crew/shop', change: 'W-3' })
+    expect([...made.env.keys()]).toEqual([])
+  })
+
   test('one of the two alone is answered and cleared; an empty value is cleared and not answered', async () => {
     const seat = engine({ env: { CREW_SEAT: 'orders' } })
 
     expect(await takeSeatEnv(seat.$)).toEqual({ seat: 'orders' })
-    expect(seat.calls).toEqual(['get CREW_SEAT', 'get CREW_OFFICE', 'get CREW_RUN', 'set CREW_SEAT=<unset>'])
+    expect(seat.calls).toEqual(['get CREW_SEAT', 'get CREW_OFFICE', 'get CREW_RUN', 'get CREW_CHANGE', 'set CREW_SEAT=<unset>'])
 
     const empty = engine({ env: { CREW_SEAT: '', CREW_OFFICE: '/Users/b/crew/shop' } })
 
@@ -1015,6 +1064,36 @@ describe('sysOf: real, sleep, home', () => {
     expect(await sys.real('/code/dangling')).toEqual({ path: '/code/dangling', kind: 'other' })
   })
 
+  test('remove answers false for what the engine refuses, rename rejects; an engine that has no such calls is one that refuses', async () => {
+    const calls: string[] = []
+    const sys = await sysOf({
+      env: { get: async () => undefined },
+      fs: {
+        remove: async (path: string) => {
+          calls.push(`remove ${path}`)
+
+          if (path === '/full') throw new Error('ENOTEMPTY')
+        },
+        rename: async (from: string, to: string) => {
+          calls.push(`rename ${from} ${to}`)
+
+          if (from === '/gone') throw new Error('ENOENT')
+        },
+      },
+    } as unknown as EngineInterface)
+
+    expect(await sys.remove('/a')).toBe(true)
+    expect(await sys.remove('/full')).toBe(false)
+    await sys.rename('/a', '/b')
+    await expect(sys.rename('/gone', '/b')).rejects.toThrow('ENOENT')
+    expect(calls).toEqual(['remove /a', 'remove /full', 'rename /a /b', 'rename /gone /b'])
+
+    const older = await sysOf({ env: { get: async () => undefined }, fs: {} } as unknown as EngineInterface)
+
+    expect(await older.remove('/a')).toBe(false)
+    await expect(older.rename('/a', '/b')).rejects.toThrow()
+  })
+
   test('sleep is the engine\'s own timer; a wait below zero is no wait', async () => {
     const made = engine()
     const sys = await sysOf(made.$)
@@ -1032,4 +1111,14 @@ describe('sysOf: real, sleep, home', () => {
 
     await expect(sys.sleep(2000)).rejects.toThrow('the wait was cancelled')
   })
+})
+
+test('sysOf: Claude Code’s own folder and file, by CLAUDE_CONFIG_DIR, else by the home folder; neither known: undefined', async () => {
+  const of = async (env: Record<string, string>) => (await sysOf(engine({ env }).$)).claude
+
+  expect(await of({ HOME: '/Users/b' })).toEqual({ folder: '/Users/b/.claude', file: '/Users/b/.claude.json' })
+  expect(await of({ USERPROFILE: 'C:\\Users\\b' })).toEqual({ folder: 'C:\\Users\\b\\.claude', file: 'C:\\Users\\b\\.claude.json' })
+  expect(await of({ HOME: '/Users/b', CLAUDE_CONFIG_DIR: '/cfg' })).toEqual({ folder: '/cfg', file: '/cfg/.claude.json' })
+  expect(await of({ HOME: '/Users/b', CLAUDE_CONFIG_DIR: '' })).toEqual({ folder: '/Users/b/.claude', file: '/Users/b/.claude.json' })
+  expect(await of({})).toBeUndefined()
 })

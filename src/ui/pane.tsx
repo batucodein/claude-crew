@@ -1,14 +1,21 @@
 // The pane's drawing (PROTOCOL 10 Pane): a function of the view and of where the boss is in it. Nothing here reads or
 // writes state: every press, pick and submit leaves through `PaneActions`, and the caller draws again with what changed.
-// The rules for this surface: labels, actions and numbers only; an empty state is one short line; a row is one line.
+// The rules for this surface: labels, actions and numbers only; an empty state is one short line; a row is one line, but
+// where a cut would take what the row is read for: what a member may do and has goes on under itself.
 
 import type { Color, Elements, RenderElement } from 'claude-code'
 
 import { EFFORTS } from '../core/config'
 import { comparedParts, secondParts } from '../core/behind'
+import { fitted } from '../core/golive'
 import { branchParts } from '../core/head'
-import { age, clip, clock, count, firstLine, usd } from '../core/text'
-import type { HookRow, InstructionRow, MailLine, PaneUi, Phase, SeatRow, View, WorkRow } from '../core/types'
+import { CATALOG, EVERY, itemLabel, itemOf, itemWord, listOf, mayUseServer, mayUseSkill, openThrough, pluginName, rightsLine } from '../core/permissions'
+import type { Rights } from '../core/permissions'
+import { age, clip, clock, count, firstLine, oneLine, usd } from '../core/text'
+import type { GearRow, HookRow, InstructionRow, KeptName, MailLine, PaneUi, Phase, RefusedRow, RightsRow, SeatRow, View, WorkRow } from '../core/types'
+import { addKey, pageKey, rowKey } from './keys'
+import { entryNames, gearFor, hasItem, lateNames, namesOf, rightsForList, rightsOfRow } from './rights'
+import type { NameItem } from './rights'
 
 /** The five elements the pane draws with. Every surface's table (`$.ui.resolve(e)`) carries them with these props. */
 export type PaneElements = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Input' | 'Select'>
@@ -42,6 +49,18 @@ export type PaneActions = {
   hire: (path: string) => void
   budget: (work: string, extra: number) => void
   close: (work: string) => void
+  /** The button `now` beside a change to Crew that waits: what `/crew now` does. It asks nothing. */
+  changeNow: () => void
+  /** A member's row in the tab `permissions`. */
+  pickRights: (seat: string) => void
+  /** The line `refused` of a seat's open row: that member, open in the tab `permissions`. */
+  showRights: (seat: string) => void
+  /** A line with a box, or a name of a list (`listed`): what is off is given and what is on is taken away. `word` is the item as it is typed (`pr`, `skill:ux`), in one piece whatever stands in it. */
+  pressRight: (seat: string, word: string, listed?: boolean) => void
+  /** `add a skill` and its like: opens the list of that kind, or closes it. */
+  pickGear: (kind: GearRow['kind']) => void
+  /** The next page of the open list (1) or the one before (-1). `last`: the last page it has, 0 being the first. */
+  pageGear: (step: 1 | -1, last: number) => void
 }
 
 /** What the model picker offers; `default` removes the override. */
@@ -51,9 +70,9 @@ export const COMPACT_ATS: readonly string[] = Object.freeze(['default', '20%', '
 /** What the `limit` picker offers, in US dollars a month (design E15); `default` removes the seat's own limit. */
 export const LIMITS: readonly string[] = Object.freeze(['default', 'none', '$1', '$2', '$5', '$10', '$20', '$50', '$100'])
 
-// not run: the four names and their gaps take 25 cells (16 before `harness`); what the row of tabs draws in a pane
-// narrower than that was never looked at in a terminal.
-const TABS: readonly PaneUi['tab'][] = ['team', 'work', 'mail', 'harness']
+// The five names and their gaps take 38 cells; in a narrower pane the row of tabs goes on in a second line.
+// not run: that second line was only drawn by the test kit, never looked at in a terminal.
+const TABS: readonly PaneUi['tab'][] = ['team', 'work', 'mail', 'permissions', 'harness']
 
 /** One mark per phase, a single cell wide in a terminal; the phase word stands beside it. */
 const GLYPHS: Record<Phase, { mark: string; color?: Color }> = {
@@ -84,6 +103,9 @@ const BAR_WIDE_FROM = 64
 const BAR_WIDE = 8
 const BAR_NARROW = 5
 
+/** Cells the button `now` takes beside a line, with the gap before it. */
+const NOW_ROOM = 8
+
 /** What the budget button adds to a work item's message budget. */
 const BUDGET_STEP = 20
 /** Cells a detail is set in from its row. */
@@ -106,6 +128,23 @@ const NAME_ROOM = 8
 /** The share of an instruction's row that whom it is for may take, and the least it gets, in chars. */
 const WHOM_SHARE = 0.4
 const WHOM_LEAST = 8
+
+/** What stands before a line of an open member that can be on or off, and before one that cannot. */
+const ON = '[x] '
+const OFF = '[ ] '
+const NO_BOX = '    '
+/** The least room beside a member's name in which what it may do goes on in a column of its own; with less it goes on under the name. */
+const MAY_LEAST = 24
+/** The most lines one list under a member takes (its skills, what it was refused) outside the open member, which names all of them. */
+const LIST_LINES = 3
+/** How many names of a list are drawn at once: a boss can have some hundred skills, and a pane shows about 30 lines. */
+export const GEAR_PAGE = 20
+/** The line that opens each list, in the order they stand in. */
+const ADD: readonly { kind: GearRow['kind']; label: string }[] = [
+  { kind: 'skill', label: 'add a skill' },
+  { kind: 'mcp', label: 'add an MCP server' },
+  { kind: 'plugin', label: 'add a plugin' },
+]
 
 /** A run of text in one colour; no colour = the surface's own. */
 type Seg = { text: string; color?: Color }
@@ -180,9 +219,9 @@ function cut(segs: Seg[], max: number): Seg[] {
 /**
  * `label  part · part · part` as lines of at most `room` chars: a part that does not fit starts the next line, set in
  * under the first. A part is never split here (one that is wider than a line by itself is cut where it is drawn).
- * No parts, no line.
+ * `column`: how far the parts are set in; `between`: what stands between two of them. No parts, no line.
  */
-function fold(label: string, parts: Seg[][], room: number): Seg[][] {
+function fold(label: string, parts: Seg[][], room: number, column = LABEL, between = ' · '): Seg[][] {
   const lines: Seg[][] = []
   let line: Seg[] = []
   let used = 0
@@ -190,17 +229,19 @@ function fold(label: string, parts: Seg[][], room: number): Seg[][] {
   for (const part of parts) {
     const size = part.reduce((sum, seg) => sum + seg.text.length, 0)
 
-    if (line.length > 0 && used + 3 + size > room) {
+    if (line.length > 0 && used + between.length + size > room) {
       lines.push(line)
       line = []
     }
 
     if (line.length === 0) {
-      line = [{ text: (lines.length === 0 ? label : '').padEnd(LABEL) }, ...part]
-      used = LABEL + size
+      const head = (lines.length === 0 ? label : '').padEnd(column)
+
+      line = [{ text: head }, ...part]
+      used = head.length + size
     } else {
-      line = [...line, { text: ' · ' }, ...part]
-      used += 3 + size
+      line = [...line, { text: between }, ...part]
+      used += between.length + size
     }
   }
 
@@ -406,16 +447,162 @@ function hookLine(row: HookRow, width: number, pad: { id: number; whom: number }
   return rowLine(width, `${String(row.id).padStart(pad.id)}  ${whomShown(row, width).padEnd(pad.whom)} `, firstLine(`${hookWhat(row)}  ${row.run}`, width), [])
 }
 
+/** A need or an item as a figure's name: `merge`, `skill ux`, `mcp github`, `claude`. */
+function needShown(need: string): string {
+  const item = itemOf(need)
+
+  return item === undefined || item.kind === 'may' ? oneLine(need) : `${item.kind} ${nameShown(item)}`
+}
+
+/** A name as it is shown: a plugin without the place it was installed from. */
+function nameShown(item: NameItem): string {
+  return oneLine(item.kind === 'plugin' ? pluginName(item.name) : item.name)
+}
+
+/** The ids of what a member may do, as `rightsLine` writes them; `nothing` for none. */
+function mayParts(rights: Rights): string[] {
+  return rightsLine({ ...rights, skills: [], servers: [], plugins: [] }).split(' · ')
+}
+
+/**
+ * `orders    edit · run · push                GitHub`: a member, the permissions it has, and the server its repository
+ * lies on. A permission is never cut away: what does not fit goes on in the next line, and the server gives way to it.
+ * An open member's boxes say what it may do, so its row holds the name and the server alone.
+ */
+function rightsRowLines(row: RightsRow, rights: Rights, width: number, pad: number, open: boolean): string[] {
+  const head = row.name.padEnd(pad)
+  const parts = mayParts(rights)
+  const text = parts.join(' · ')
+
+  if (open) return [rowLine(width, row.name, '', [{ text: row.host, keep: 1 }])]
+  if (head.length + 1 + text.length <= width) return [rowLine(width, head, text, [{ text: row.host, keep: 1 }], true)]
+
+  const beside = width - head.length - 1 >= MAY_LEAST
+  const lines = fold(beside ? head : '', parts.map(part => [{ text: part }]), width, beside ? head.length + 1 : INDENT).map(line => clip(line.map(seg => seg.text).join(''), width))
+
+  return beside ? lines : [clip(row.name, width), ...lines]
+}
+
+/**
+ * `skills   house-style · docs-kit:glossary`: a list in at most `LIST_LINES` lines; of a longer one the last part is how
+ * many are left out (`+12`). `comma`: the parts stand behind commas.
+ */
+function listLines(label: string, texts: string[], room: number, comma = false): Seg[][] {
+  const at = (count: number): Seg[][] => {
+    const shown = [...texts.slice(0, count), ...(count < texts.length ? [`+${texts.length - count}`] : [])]
+
+    return fold(label, shown.map((text, one) => [{ text: clip(comma && one < shown.length - 1 ? `${text},` : text, room - LABEL) }]), room, LABEL, comma ? ' ' : ' · ')
+  }
+  // No more than this can fit: a part and what stands before the next one take three cells at least.
+  let count = Math.min(texts.length, Math.ceil((LIST_LINES * room) / 3))
+
+  while (count > 0 && at(count).length > LIST_LINES) count -= 1
+
+  return at(count)
+}
+
+/**
+ * What a member has beside its permissions, each only where there is something:
+ *
+ *   skills   house-style · docs-kit:glossary
+ *   mcp      github
+ *   plugins  design
+ *   from next start: push, mcp github
+ */
+function assignedLines(row: RightsRow, room: number): Seg[][] {
+  const named = (label: string, kind: 'skill' | 'mcp' | 'plugin'): Seg[][] => listLines(label, namesOf(row).filter(item => item.kind === kind).map(item => (item.name === EVERY ? itemLabel(item) : nameShown(item))), room)
+
+  return [...named('skills', 'skill'), ...named('mcp', 'mcp'), ...named('plugins', 'plugin'), ...listLines('from next start: ', row.later.map(needShown), room, true)]
+}
+
+/** `refused  merge 2×, skill ux 1×`; no line where nothing was refused. */
+function refusedLines(rows: readonly RefusedRow[], room: number): Seg[][] {
+  return listLines('refused', rows.map(row => `${needShown(row.need)} ${row.n}×`), room, true).map(segs => segs.map(seg => ({ ...seg, color: 'warning' as const })))
+}
+
+/** What a seat's open row in the tab `team` says of the member's rights: `may      edit · run · push`, and what is assigned to it. */
+function mayLines(row: RightsRow, room: number): Seg[][] {
+  return [...fold('may', mayParts(rightsOfRow(row)).map(text => [{ text }]), room), ...assignedLines(row, room)]
+}
+
+/** A line of an open member that a press gives or takes: its word, whether it is on, and the lines it is drawn in. */
+type RightLine = { word: string; on: boolean; lines: Seg[][] }
+
+/** A label behind its box, as lines of at most `room` chars: what does not fit goes on in the next line under the label. */
+function boxed(box: string, label: string, room: number): Seg[][] {
+  return wrap(label, Math.max(1, room - box.length)).map((text, at) => [{ text: (at > 0 ? NO_BOX : box) + text }])
+}
+
+/**
+ * `[ ] approve and merge pull requests · refused 2×`: the box, what it stands for, and what there is to say of it. What
+ * does not fit goes on in the next line under the label, so that no word of it is lost: two labels may differ in their
+ * last words alone. (What is off is drawn dim, but for what was refused.)
+ */
+function rightLine(word: string, on: boolean, label: string, said: Seg[], room: number): RightLine {
+  const least = Math.max(1, room - ON.length)
+  const lines = boxed(on ? ON : OFF, label, room)
+  let used = (lines[lines.length - 1] ?? []).reduce((sum, seg) => sum + seg.text.length, 0)
+
+  for (const seg of said) {
+    if (used + 3 + seg.text.length <= room) {
+      lines[lines.length - 1]?.push({ text: ' · ' }, seg)
+      used += 3 + seg.text.length
+    } else {
+      lines.push([{ text: NO_BOX }, { ...seg, text: clip(seg.text, least) }])
+      used = NO_BOX.length + Math.min(seg.text.length, least)
+    }
+  }
+
+  return { word, on, lines }
+}
+
+/**
+ * The lines of an open member (PROTOCOL 19): the whole catalog, then the names it has and those it was refused, by kind and
+ * name. `late`: the names it was refused since the entry was opened, which stand at its end.
+ */
+function rightLines(row: RightsRow, rights: Rights, kept: readonly KeptName[], room: number): { lines: RightLine[]; late: RightLine[] } {
+  const later = new Set(row.later)
+  const refused = (word: string): Seg[] => row.refused.filter(one => one.need === word).map(one => ({ text: `refused ${one.n}×`, color: 'warning' as const }))
+  const next = (word: string): Seg[] => (later.has(word) ? [{ text: 'from next start' }] : [])
+  const name = (item: NameItem): RightLine => {
+    const word = itemWord(item)
+    const on = hasItem(rights, item)
+
+    return rightLine(word, on, itemLabel({ kind: item.kind, name: nameShown(item) }), [...(on ? [] : refused(word)), ...next(word)], room)
+  }
+
+  return {
+    lines: [
+      ...CATALOG.map(one => rightLine(one.id, rights.may[one.id], one.label, [...refused(one.id), ...(openThrough(rights, one.id) === undefined ? [] : [{ text: 'its programs still can' }]), ...next(one.id)], room)),
+      ...entryNames(row, kept).map(name),
+    ],
+    late: lateNames(row, kept).map(name),
+  }
+}
+
+/** What Claude Code's own check refused a member: no permission of Crew's opens it, so it has no box. */
+function checkLines(row: RightsRow): Seg[][] {
+  return row.refused.filter(one => one.need === 'claude').map(one => [{ text: `${NO_BOX}Claude Code's own check` }, { text: ` · refused ${one.n}×`, color: 'warning' as const }, { text: one.what === '' ? '' : ` · ${oneLine(one.what)}` }])
+}
+
+/** What can be given to a member of one kind, and what was given to it from this list since it was opened. */
+function gearOf(gear: readonly GearRow[], kind: GearRow['kind'], row: RightsRow, kept: readonly KeptName[]): GearRow[] {
+  const rights = rightsForList(row, kept)
+
+  return gearFor(gear, kind, row, name => (kind === 'skill' ? mayUseSkill(rights, name) : kind === 'mcp' ? mayUseServer(rights, name) : rights.plugins.includes(name)))
+}
+
 /** The longest of `texts`, or 0 below the width where rows are padded into columns. */
 function padFor(texts: string[], width: number): number {
   return width >= COLUMNS_FROM ? Math.max(0, ...texts.map(text => text.length)) : 0
 }
 
 /**
- * `els` = `$.ui.resolve(e)`. Sized to `columns` (the pane's bodyColumns): every row one line, `wrap="truncate-end"`.
+ * `els` = `$.ui.resolve(e)`. Sized to `columns` (the pane's bodyColumns): every line is cut to it here, `wrap="truncate-end"`.
  * `viewOnly` (design E16) is what a session draws that does not run the team, a member's own window and a second
  * terminal that looks on: the pickers, the buttons (the `drop` of an instruction and of a hook too) and the hire line are left out, tabs
- * and rows still open, and why the office is not working is the first line above the rows.
+ * and rows still open, and why the office is not working is the first line above the rows. `gear`: what the boss has
+ * that can be given to a member; null while it was never read.
  */
 export function drawPane(
   els: PaneElements,
@@ -424,6 +611,7 @@ export function drawPane(
   act: PaneActions,
   columns: number,
   viewOnly = false,
+  gear: readonly GearRow[] | null = null,
 ): RenderElement {
   const { Box, Text, Button, Input, Select } = els
   const width = Number.isFinite(columns) && columns >= 1 ? Math.max(NARROWEST, Math.floor(columns)) : UNMEASURED
@@ -437,20 +625,31 @@ export function drawPane(
     </Text>
   )
 
-  // A line of several runs: the coloured ones are Texts inside the line's own, so the line is still one element.
-  const painted = (segs: Seg[], room: number): RenderElement => (
+  // A line of several runs: the coloured ones are Texts inside the line's own, so the line is still one element. In a
+  // dim line they are not dim.
+  const painted = (segs: Seg[], room: number, dim = false): RenderElement => (
     <Text mono wrap="truncate-end">
       {runs(cut(segs, room)).map(seg =>
-        seg.color === undefined ? (
+        seg.color === undefined && !dim ? (
           seg.text
         ) : (
-          <Text mono color={seg.color}>
+          <Text mono {...(seg.color === undefined ? { dimColor: true } : { color: seg.color })}>
             {seg.text}
           </Text>
         ),
       )}
     </Text>
   )
+
+  // Lines inside one Button, which holds strings and Texts only: each run is a Text of its own, and a line ends in a
+  // line break. Each line is cut to the room by itself, so nothing is left for the surface to wrap. Looked at in a
+  // terminal on macOS; not run: a line break inside a button on Windows and on a desktop.
+  const pieces = (lines: Seg[][], room: number): RenderElement[] =>
+    runs(lines.flatMap((segs, at) => [...(at === 0 ? [] : [{ text: '\n' }]), ...cut(segs, room)])).map(seg => (
+      <Text mono wrap={lines.length > 1 ? 'wrap' : 'truncate-end'} {...(seg.color === undefined ? {} : { color: seg.color })}>
+        {seg.text}
+      </Text>
+    ))
 
   if (view === undefined || (view.halted !== '' && !viewOnly)) {
     return (
@@ -467,7 +666,7 @@ export function drawPane(
   }
 
   const tabs = (
-    <Box columnGap={2}>
+    <Box columnGap={2} flexWrap="wrap">
       {TABS.map(tab => (
         <Button key={`tab:${tab}`} label={tab} plain dimColor={tab !== ui.tab} onPress={() => act.tab(tab)}>
           <Text bold={tab === ui.tab} underline={tab === ui.tab}>
@@ -497,6 +696,9 @@ export function drawPane(
     const seat = row.name
     const member = row.kind !== 'manager'
     const action = row.action
+    const has = view.rights.find(one => one.name === seat)
+    // What it may do and what it was refused, and the way to change it: a press opens the member in the tab `permissions`.
+    const rights = has === undefined ? [] : [{ key: `may:${seat}`, lines: mayLines(has, inner) }, { key: `refused:${seat}`, lines: refusedLines(has.refused, inner) }]
 
     return (
       <Box flexDirection="column" paddingLeft={INDENT}>
@@ -510,7 +712,8 @@ export function drawPane(
         )}
         {!viewOnly && (
           <Box columnGap={1} flexWrap="wrap">
-            {member && row.canOpen && <Button key={`open:${seat}`} label="open" onPress={() => act.open(seat)} />}
+            {/* Drawn dim where the member cannot be opened now, and never left out, or `stop` would come to stand where `resume` was pressed. */}
+            {member && <Button key={`open:${seat}`} label="open" dimColor={!row.canOpen} onPress={() => act.open(seat)} />}
             {member && action !== '' && (
               <Button key={`state:${seat}`} label={action} onPress={() => (action === 'pause' ? act.pause(seat, true) : act.run(seat))} />
             )}
@@ -522,6 +725,15 @@ export function drawPane(
           </Box>
         )}
         {recordLines(row, width, inner).map(segs => painted(segs, inner))}
+        {rights.map(one =>
+          viewOnly
+            ? one.lines.map(segs => painted(segs, inner))
+            : one.lines.length > 0 && (
+                <Button key={one.key} plain onPress={() => act.showRights(seat)}>
+                  {pieces(one.lines, inner)}
+                </Button>
+              ),
+        )}
         {!member && items.length === 0 ? line('nothing open', inner, true) : items.map(item => line(item, inner))}
         {member && line(clipStart(row.root, inner), inner, true)}
         {member && view.script !== '' && line(clipStart(view.script.replace('{name}', seat), inner), inner, true)}
@@ -552,7 +764,7 @@ export function drawPane(
           // not run: a row of more than two Texts was never looked at in a terminal (the test kit draws it on both
           // surfaces; together the runs are never wider than the pane, so none has to give way to another).
           return [
-            <Button key={`seat:${row.name}`} plain onPress={() => act.pick(row.name)}>
+            <Button key={rowKey('seat', row.name, open)} plain onPress={() => act.pick(row.name)}>
               <Text mono {...tone}>
                 {glyph.mark}
               </Text>
@@ -566,10 +778,9 @@ export function drawPane(
             // seat's core. It starts under the seat's name and is a button that opens the row as the first line
             // does. The branch and the number are dim; the sign is a Text of its own beside them that is not dim,
             // and `core behind` and `core ?` stand in the theme's warning colour. No line when nothing is known.
-            // not run: two buttons for one row were never looked at in a terminal, nor where the focus goes between them.
-            // not run: whether a Button that is drawn dim also dims a Text inside it that has a colour of its own was
-            // never looked at in a terminal: the Button is dim only where the line has no sign, and the dim text is
-            // dim by itself either way. Together the two texts are never wider than the pane (`secondParts`).
+            // Looked at in a terminal on macOS: a press on it that opens the row hands the keyboard to the row's first line.
+            // The Button is dim only where the line has no sign, and the dim text is dim by itself either way. Together
+            // the two texts are never wider than the pane (`secondParts`).
             (under.lead !== '' || under.sign !== '') && (
               <Button key={`branch:${row.name}`} plain dimColor={under.sign === ''} onPress={() => act.pick(row.name)}>
                 <Text mono dimColor wrap="truncate-end">
@@ -595,6 +806,13 @@ export function drawPane(
               if (text.trim() !== '') act.hire(text.trim())
             }}
           />
+        )}
+        {view.change !== undefined && (
+          <Box columnGap={1}>
+            {/* not run: how the button stands beside the line in a narrow terminal was only drawn by the test kit. */}
+            {line(fitted(view.change, view.change.now && !viewOnly ? width - NOW_ROOM : width), width)}
+            {view.change.now && !viewOnly && <Button key="change:now" label="now" onPress={() => act.changeNow()} />}
+          </Box>
         )}
       </Box>
     )
@@ -627,10 +845,11 @@ export function drawPane(
           const text = workLine(work, width, pad)
           const title = firstLine(work.title, 400)
           const cut = text.includes(title) ? '' : title
-          const open = ui.work === work.id && ((work.open && !viewOnly) || cut !== '')
+          const picked = ui.work === work.id
+          const open = picked && ((work.open && !viewOnly) || cut !== '')
 
           return [
-            <Button key={`work:${work.id}`} plain dimColor={!work.open} onPress={() => act.pickWork(work.id)}>
+            <Button key={rowKey('work', work.id, picked)} plain dimColor={!work.open} onPress={() => act.pickWork(work.id)}>
               <Text mono bold={open} wrap="truncate-end">
                 {text}
               </Text>
@@ -667,7 +886,7 @@ export function drawPane(
           const open = ui.instruction === row.id
 
           return [
-            <Button key={`instruction:${row.id}`} plain onPress={() => act.pickInstruction(row.id)}>
+            <Button key={rowKey('instruction', row.id, open)} plain onPress={() => act.pickInstruction(row.id)}>
               <Text mono bold={open} wrap="truncate-end">
                 {instructionLine(row, width, pad)}
               </Text>
@@ -690,7 +909,7 @@ export function drawPane(
           const open = ui.hook === row.id
 
           return [
-            <Button key={`hook:${row.id}`} plain onPress={() => act.pickHook(row.id)}>
+            <Button key={rowKey('hook', row.id, open)} plain onPress={() => act.pickHook(row.id)}>
               <Text mono bold={open} wrap="truncate-end">
                 {hookLine(row, width, pad)}
               </Text>
@@ -714,6 +933,95 @@ export function drawPane(
     )
   }
 
+  // One of the three lists under an open member: at most `GEAR_PAGE` names, under a line for each place they come from.
+  const gearList = (row: RightsRow, rights: Rights, kind: GearRow['kind']): RenderElement => {
+    const all = gear === null ? [] : gearOf(gear, kind, row, ui.kept)
+    // The list may have grown shorter since: it is read again when it is opened.
+    const last = Math.max(0, Math.ceil(all.length / GEAR_PAGE) - 1)
+    const page = Math.min(Math.max(0, ui.page), last)
+    const from = page * GEAR_PAGE
+    const shown = all.slice(from, from + GEAR_PAGE)
+    const room = inner - INDENT
+    // A box only where something was given or taken: every other name of the list is one that the member does not have.
+    const box = (one: GearRow): string => (hasItem(rights, one) ? ON : ui.kept.some(name => name.at === 'list' && name.word === itemWord(one)) ? OFF : NO_BOX)
+
+    return (
+      <Box flexDirection="column" paddingLeft={INDENT}>
+        {gear === null ? line('reading', room, true) : all.length === 0 && line('none', room, true)}
+        {shown.map((one, at) => [
+          one.from !== shown[at - 1]?.from && line(one.from, room, true),
+          <Button key={`give:${row.name}:${itemWord(one)}`} plain onPress={() => act.pressRight(row.name, itemWord(one), true)}>
+            {pieces(boxed(box(one), oneLine(one.name), room), room)}
+          </Button>,
+        ])}
+        {last > 0 && (
+          <Box columnGap={1} flexWrap="wrap">
+            {page > 0 && <Button key={pageKey('back', row.name, page)} label="back" onPress={() => act.pageGear(-1, last)} />}
+            {page < last && <Button key={pageKey('more', row.name, page)} label="more" onPress={() => act.pageGear(1, last)} />}
+            {line(`${from + 1}–${from + shown.length} of ${all.length}`, room, true)}
+          </Box>
+        )}
+      </Box>
+    )
+  }
+
+  // What each member may do (PROTOCOL 19). A row opens to the whole catalog with a box for each permission, then the
+  // names that are assigned, each a button that switches it; under them the three lines that open a list of what else
+  // the boss has. View only: the rows open, the boxes are lines of text, and there is nothing to add.
+  const permissions = (): RenderElement => {
+    const pad = padFor(view.rights.map(row => row.name), width)
+
+    return (
+      <Box flexDirection="column">
+        {view.rights.length === 0 && line('no members', width, true)}
+        {view.rights.map(row => {
+          const rights = rightsOfRow(row)
+          const open = ui.member === row.name
+          const { lines: named, late } = open ? rightLines(row, rights, ui.kept, inner) : { lines: [], late: [] }
+          /** A button is dim while it is off; with the keyboard it is drawn at full strength, and what has a colour in it always. */
+          const pressed = (one: RightLine): RenderElement | RenderElement[] =>
+            viewOnly ? (
+              one.lines.map(segs => painted(segs, inner, !one.on))
+            ) : (
+              <Button key={`right:${row.name}:${one.word}`} plain dimColor={!one.on} onPress={() => act.pressRight(row.name, one.word)}>
+                {pieces(one.lines, inner)}
+              </Button>
+            )
+          const lines = rightsRowLines(row, rights, width, pad, open)
+          const under = open ? [] : [...assignedLines(row, inner), ...refusedLines(row.refused, inner)]
+
+          return [
+            <Button key={rowKey('rights', row.name, open)} plain onPress={() => act.pickRights(row.name)}>
+              <Text mono bold={open} wrap={lines.length > 1 ? 'wrap' : 'truncate-end'}>
+                {lines.join('\n')}
+              </Text>
+            </Button>,
+            under.length > 0 && (
+              <Box flexDirection="column" paddingLeft={INDENT}>
+                {under.map(segs => painted(segs, inner))}
+              </Box>
+            ),
+            open && (
+              <Box flexDirection="column" paddingLeft={INDENT}>
+                {row.host !== '' && !lines.join('').endsWith(row.host) && line(row.host, inner, true)}
+                {named.map(pressed)}
+                {checkLines(row).map(segs => painted(segs, inner))}
+                {!viewOnly &&
+                  ADD.filter(one => !rights[listOf(one.kind)].includes(EVERY)).map(one => [
+                    <Box>
+                      <Button key={addKey(row.name, one.kind, ui.list === one.kind)} label={one.label} onPress={() => act.pickGear(one.kind)} />
+                    </Box>,
+                    ui.list === one.kind && gearList(row, rights, one.kind),
+                  ])}
+                {late.map(pressed)}
+              </Box>
+            ),
+          ]
+        })}
+      </Box>
+    )
+  }
+
   return (
     <Box flexDirection="column" width={width}>
       {view.halted !== '' && (
@@ -722,7 +1030,7 @@ export function drawPane(
         </Text>
       )}
       {tabs}
-      {ui.tab === 'work' ? works() : ui.tab === 'mail' ? mail() : ui.tab === 'harness' ? harness() : team()}
+      {ui.tab === 'work' ? works() : ui.tab === 'mail' ? mail() : ui.tab === 'permissions' ? permissions() : ui.tab === 'harness' ? harness() : team()}
     </Box>
   )
 }

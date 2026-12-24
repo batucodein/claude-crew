@@ -249,8 +249,15 @@ describe('the fetch command and its variables', () => {
   })
 
   test('a word in the scope\u2019s place that is none of the five: the value is taken as the repository\u2019s own', () => {
-    // `submodule` and `unknown` are words git has; neither says that the value is the owner's own.
-    for (const word of ['submodule', 'unknown', 'Global', 'GLOBAL', 'global ', ' system', 'user', '']) expect(parseSettings(`${word}\0credential.helper\nevil\0`)?.filter(one => one.key === 'credential.helper')).toEqual([{ scope: 'local', key: 'credential.helper', value: 'evil' }])
+    // `submodule` is a word git has too; it does not say that the value is the owner's own.
+    for (const word of ['submodule', 'Unknown', 'unknown ', 'Global', 'GLOBAL', 'global ', ' system', 'user', '']) expect(parseSettings(`${word}\0credential.helper\nevil\0`)?.filter(one => one.key === 'credential.helper')).toEqual([{ scope: 'local', key: 'credential.helper', value: 'evil' }])
+  })
+
+  test('the config that Apple ships beside its git has the word `unknown`: it is the system\u2019s', () => {
+    expect(parseSettings('unknown\0credential.helper\nosxkeychain\0local\0credential.helper\nstore\0')).toEqual([
+      { scope: 'system', key: 'credential.helper', value: 'osxkeychain' },
+      { scope: 'local', key: 'credential.helper', value: 'store' },
+    ])
   })
 
   test('no NUL where one must be: a value whose scope is missing is the repository\u2019s own, and the records behind it are still read', () => {

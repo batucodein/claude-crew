@@ -278,12 +278,19 @@ function cacheWriteOf(event: StreamEvent): { short: number; long: number } {
   return { short: Math.max(0, num(written.ephemeral_5m_input_tokens)), long: Math.max(0, num(written.ephemeral_1h_input_tokens)) }
 }
 
+/**
+ * A run that went to its end though some calls were refused because Claude Code's own check does not run in that session
+ * (an account or a provider without it). The engine calls it an error; the member did the rest and said what it said,
+ * and sent again the same mail would end the same way. The calls stand in `permission_denials` like every other refusal.
+ */
+const UNCHECKED = /\[auto_mode_unchecked\]\s*$/
+
 function outcomeOf(state: RunState, event: StreamEvent): RunOutcome {
-  const ok = event.subtype === 'success' && event.is_error !== true
+  const named = list(event.errors).filter((item): item is string => typeof item === 'string' && item !== '')
+  const unchecked = named.length > 0 && named.every(item => UNCHECKED.test(item))
+  const ok = event.subtype === 'success' && (event.is_error !== true || unchecked)
   const text = str(event.result)
-  const errors = list(event.errors)
-    .filter((item): item is string => typeof item === 'string' && item !== '')
-    .join('; ')
+  const errors = ok && unchecked ? '' : named.join('; ')
   const error = errors !== '' ? errors : ok ? '' : text || str(event.subtype) || 'failed'
   // A failed run is booked too, so a failed result that names no spend of its own is not taken at the conversation's
   // total: that is every wake there ever was, not this one. What the wake did spend shows in the running total.

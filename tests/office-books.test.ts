@@ -4,6 +4,7 @@ import type { HostFile, Reading, SpendLine } from '../src/core/types'
 import { loadHost, readSpend } from '../src/io/office'
 import { HOME, MANAGER_SESSION, MINUTE, NOON, OFFICE, SECOND, latch, simOf as wired } from './helpers/sim'
 import type { MemberRun, Sim } from './helpers/sim'
+import { SLOW } from './helpers/slow'
 
 // The books of a whole crew at work (PROTOCOL 10 Spend): what a run, a compaction and a turn of the manager leave in
 // host.json and in the spend log, with the real office on the machine in memory (tests/helpers/sim.ts). The figures
@@ -826,7 +827,7 @@ describe('the month’s record (PROTOCOL 10 Spend: what a limit is judged by)', 
   })
 
   // A thousand bookings and more, each with its save: half a second on a free machine.
-  test('a log that cannot be written for a long time: the newest thousand lines wait for it, the oldest go, and the totals stand', { timeoutMs: 20_000 }, async () => {
+  test('a log that cannot be written for a long time: the newest thousand lines wait for it, the oldest go, and the totals stand', SLOW, async () => {
     const sim = await simOf({ members: ['orders'] })
 
     // The month's file is there and cannot be read, so nothing can be added to it.

@@ -62,6 +62,24 @@ export function dayBefore(day: string): string {
   return utcDay(Date.parse(day + 'T00:00:00Z') - 86_400_000)
 }
 
+// FNV-1a over the text's code units, 32 bits, as eight hex digits. `seed` is where it starts and `back` the direction
+// it reads in: two passes that differ in both give two numbers that do not follow from each other.
+function fnv(text: string, seed: number, back: boolean): string {
+  let hash = seed >>> 0
+
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(back ? text.length - 1 - i : i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+
+  return hash.toString(16).padStart(8, '0')
+}
+
+/** 64 bits that follow from every character of a text, as 16 hex digits. No protection against somebody who looks for two texts with one hash. */
+export function hash16(text: string): string {
+  return fnv(text, 0x811c9dc5, false) + fnv(text, 0x9747b28c, true)
+}
+
 /** A version 4 UUID, from the runtime's own generator when it has one. */
 export function uuid(): string {
   const made = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.()
@@ -119,6 +137,15 @@ export function localDay(ts: number, offsetMin: number): string {
   const at = new Date(ts + offsetMin * 60_000)
 
   return !(ts > 0) || Number.isNaN(at.getTime()) ? '' : at.toISOString().slice(0, 10)
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** `22 Dec 15:10` on the boss's own clock; `offsetMin` as for `localMonth`. '' for a time that is none. */
+export function dayMonth(ts: number, offsetMin: number): string {
+  const day = localDay(ts, offsetMin)
+
+  return day === '' ? '' : `${Number(day.slice(8))} ${MONTHS[Number(day.slice(5, 7)) - 1] ?? ''} ${clock(ts, offsetMin)}`
 }
 
 /** One line: every run of white space (line ends too) becomes a space; cut to `max`. */

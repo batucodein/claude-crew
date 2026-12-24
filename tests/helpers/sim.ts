@@ -13,11 +13,18 @@ import { addMember, newCrew } from '../../src/core/config'
 import { isUnder } from '../../src/core/paths'
 import type { CrewFile, Envelope, ExecOpts, HostFile, Member, OpenItem, Policy, Reading, SeatRow, Sys } from '../../src/core/types'
 import { createOffice } from '../../src/host/host'
+import type { Gear } from '../../src/core/gear'
 import type { Office } from '../../src/host/host'
 import { loadHost, officePaths, readOutbox, saveCrew } from '../../src/io/office'
 import { createMember } from '../../src/member/member'
+import type { CheckEnd, CheckInput, Checks } from '../../src/io/checks'
+import { codeOf } from '../../src/io/code'
+import type { SessionGear } from '../../src/io/gear'
+import { liveOf } from '../../src/io/live'
 import { fakeGit } from './fakegit'
 import type { FakeGit } from './fakegit'
+import { fakeStore } from './fakestore'
+import type { FakeStore } from './fakestore'
 import { fakeSys } from './fakesys'
 import type { FakeSys } from './fakesys'
 
@@ -84,6 +91,17 @@ export type MemberTools = {
   card: (input: Json, when?: 'late') => Promise<string>
 }
 
+/** With `changes`: the store of Crew's code on this machine, and what the checks of a release answer. */
+export type Changing = {
+  git: FakeStore
+  /** Undefined: every check passes. */
+  checked: (() => CheckEnd | Promise<CheckEnd>) | undefined
+  /** What was asked of the checks, in order. */
+  checks: CheckInput[]
+  /** How often the tests of the released version were run ahead. */
+  baselines: number
+}
+
 /** One message of a frame, from its header line (`#or1 ask from orders · W-1 …`). */
 export type Mail = { id: string; kind: string; from: string }
 
@@ -101,6 +119,12 @@ export type MemberRun = MemberTools & {
   batch: string[]
   /** Started with `--session-id` (a new conversation), not `--resume`. */
   fresh: boolean
+  /** The tool `release` of the member that changes Crew. */
+  release: (input: Json) => Promise<string>
+  /** Its model writes a file of its clone. */
+  edit: (name: string, text: string) => Promise<void>
+  /** The environment the child was started with. */
+  env: Record<string, string>
   /** The model works for a while: the clock moves, the conversation grows, and what it has cost so far (`usd`) is in the conversation's total at once, as each answer of a real run is. */
   work: (cost: { ms?: number; tokens?: number; usd?: number }) => void
   /** Resolves once the office has taken in everything this run has sent so far (a tool result makes it look). */
@@ -188,6 +212,8 @@ export type Sim = {
   sys: FakeSys
   /** Git on that machine: every folder a hire can name is a repo with one commit, on `main`. */
   git: FakeGit
+  /** What Crew's own code has here (`changes`); it throws where the sim was made without. */
+  changing: Changing
   /** The office that runs now; `restart` puts a new one here. */
   office: Office
   paths: ReturnType<typeof officePaths>
@@ -201,6 +227,8 @@ export type Sim = {
   trace: string[]
   /** What the boss was shown by the office that runs now. */
   shown: Shown
+  /** How often this terminal's office asked for the pane to be drawn. */
+  redraws: number
   /** The most member children alive at one time. */
   peak: number
   /** Processes that members' runs left running (a server for a colleague's check): pid → the session id whose mark they carry. */
@@ -253,6 +281,8 @@ export type Sim = {
     exec: ((argv: string[], opts?: { cwd?: string; timeoutMs?: number }) => { code: number; stdout: string; stderr: string } | undefined) | undefined
     /** The manager's own session draws in the fullscreen layout. */
     fullscreen: boolean
+    /** What the manager's own session says it has: the built-in skills, and the connectors. Undefined: it does not say. */
+    session: SessionGear | undefined
     /**
      * How long the cache entries live that a run's own conversation writes, as its result's usage splits them
      * (recorded: `usage.cache_creation`, one-hour entries for a member's run on a subscription; a run whose own
@@ -289,8 +319,8 @@ export type Sim = {
    * same one. `died`: the old session did not end, it was killed, so it handed nothing over: its beat stays as it was.
    */
   restart: (nonce?: string, died?: 'died') => Promise<void>
-  /** One more office on the same folder (another terminal); it does not replace the running one. */
-  another: (nonce: string) => Promise<{ office: Office; shown: Shown; handed: Handed[] }>
+  /** One more office on the same folder (another terminal, or with `load` a later load of the code in this one); it does not replace the running one. */
+  another: (nonce: string, load?: string) => Promise<{ office: Office; shown: Shown; handed: Handed[] }>
   // ---- Readers
   host: () => HostFile
   crew: () => CrewFile
@@ -304,6 +334,28 @@ export type Sim = {
   sent: (owner: string) => Promise<Envelope[]>
   /** The runs of one seat, as `ids of the batch` joined by a space. */
   woke: (seat: string) => string[]
+}
+
+/** Crew as it is delivered here: a few files, the ones the store asks for among them. */
+const CREW_FILES: Record<string, string> = {
+  '.claude-plugin/plugin.json': '{"name":"crew","version":"0.1.0"}',
+  'hooks/hooks.json': '{"modules":["./register.tsx"]}',
+  'hooks/register.tsx': 'one\n',
+  'src/a.ts': 'a\n',
+}
+
+/** The checks of a release as a test has them: no process, its own answer. */
+function checks(changing: Changing): Checks {
+  return {
+    check: async input => {
+      changing.checks.push(input)
+
+      return (await changing.checked?.()) ?? { removed: 0, known: 0 }
+    },
+    baseline: async () => {
+      changing.baselines += 1
+    },
+  }
 }
 
 const line = (event: Json): string => JSON.stringify(event) + '\n'
@@ -368,10 +420,19 @@ export function todo(name: string, body: () => Promise<() => void | Promise<void
  * boss's time zone, in minutes east of UTC (UTC unless given: no scenario depends on where the tests are run).
  * `readings`: false = the manager's turns reach the office without a reading of its session. By default every turn
  * the sim plays (`boss`, a mail turn) hands one over where it starts and where it ends, as the wiring does
- * (hooks/register.tsx `turn.start`, `turn.complete`).
+ * (hooks/register.tsx `turn.start`, `turn.complete`). `load`: the load of the mod's code the office belongs to; none
+ * unless given, as for an office that is not told. `gear`: what the boss has that can be assigned, in place of the look
+ * at the machine.
  */
-export async function simOf(init: { members?: string[]; policy?: Partial<Policy>; claude?: string; offsetMin?: number; readings?: boolean } = {}): Promise<Sim> {
+export async function simOf(init: { members?: string[]; policy?: Partial<Policy>; claude?: string; offsetMin?: number; readings?: boolean; load?: string; changes?: boolean; gear?: (fresh: boolean) => Promise<Gear> } = {}): Promise<Sim> {
   const fake = fakeSys({ home: HOME, files: Object.fromEntries(REPOS.map(name => [`/code/${name}/go.mod`, `module ${name}\n`])) })
+  const changing: Changing | undefined = init.changes === true ? { git: fakeStore(fake), checked: undefined, checks: [], baselines: 0 } : undefined
+
+  if (changing !== undefined) {
+    for (const [name, text] of Object.entries(CREW_FILES)) fake.files.set(`${PLUGIN_ROOT}/${name}`, text)
+
+    changing.git.commit(PLUGIN_ROOT, 'one')
+  }
   const paths = officePaths(OFFICE)
   const git = fakeGit(fake)
 
@@ -406,6 +467,8 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
       return fake.write(path, text)
     }),
     list: counted(fake.list),
+    remove: counted(fake.remove),
+    rename: counted(fake.rename),
     real: counted(fake.real),
     exec: counted(async (argv: string[], opts?: ExecOpts) => {
       const wait = ['git', 'mkdir', 'cp', 'robocopy'].includes(argv[0] ?? '') ? sim.knobs.gitGate?.(argv.join(' ')) : undefined
@@ -417,11 +480,13 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
     spawn: counted(fake.spawn),
     storeGet: counted(fake.storeGet),
     storeSet: counted(fake.storeSet),
+    storeEnsure: counted(fake.storeEnsure),
     storeKeys: counted(fake.storeKeys),
     classify: counted(fake.classify),
     log: fake.log,
     sleep: counted(sleep),
     home: fake.home,
+    claude: fake.claude,
     sshEnv: fake.sshEnv,
   }
 
@@ -505,11 +570,15 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
 
   // ---- `claude --version`, `claude agents --json`
   fake.onExec((argv, opts) => {
-    const played = sim.knobs.exec?.(argv, opts) ?? git.exec(argv)
+    // Crew's own code lies in repositories of its own: the store, the clone and the folder it was delivered from.
+    const ofCrew = changing !== undefined && argv[0] === 'git' && [...argv, opts?.cwd ?? ''].some(word => /\/code\.git|\/crew-dev\/code/.test(word) || word.includes(PLUGIN_ROOT))
+    const played = sim.knobs.exec?.(argv, opts) ?? (ofCrew ? changing.git.exec(argv, opts) : git.exec(argv))
 
     if (played !== undefined) return played
 
     if (argv.includes('--version')) return init.claude === undefined || argv[0] === init.claude ? { code: 0, stdout: '2.1.321 (Claude Code)\n', stderr: '' } : { code: 127, stdout: '', stderr: `${argv[0] ?? ''}: command not found` }
+
+    if (argv.slice(1).join(' ') === 'plugin list --json') return { code: 0, stdout: '[]', stderr: '' }
 
     if (argv.includes('agents')) {
       agentsAsked += 1
@@ -600,7 +669,7 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
 
     try {
       // The mod in the child: the member side loads when crew.json names this seat with this session id.
-      const side = createMember({ sys, office: OFFICE, seat, cwd: req.cwd, pluginRoot: PLUGIN_ROOT, sessionId, hosted: true })
+      const side = createMember({ sys, office: OFFICE, seat, cwd: req.cwd, pluginRoot: PLUGIN_ROOT, sessionId, hosted: true, ...(req.env.CREW_CHANGE === undefined ? {} : { change: req.env.CREW_CHANGE }), ...(changing === undefined ? {} : { crewCode: { code: codeOf(sys), checks: () => checks(changing) } }) })
       const loaded = !sim.knobs.noMod.has(seat) && (await side.start())
 
       child.emit(
@@ -754,6 +823,9 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
           await until(() => dead || (sim.office.input().host.ledger.seq[seat] ?? 0) >= written, `the office takes in what ${seat} sent`)
         },
         stopped: child.stopped,
+        release: async input => side.release(input, false),
+        edit: (name, text) => fake.write(`${req.cwd}/code/${name}`, text),
+        env: req.env,
       }
       let ending: Ending = {}
 
@@ -825,19 +897,24 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
   })
 
   // ---- The office, and the manager's model beside it
+  const code = codeOf(sys)
   const managerTools = (office: Office): ManagerTools => ({ send: input => office.send(input), card: input => office.card(input), work: input => office.work(input), status: () => office.status() })
 
-  function open(officeNonce: string, shown: Shown, handed: Handed[], main: boolean): Office {
+  function open(officeNonce: string, shown: Shown, handed: Handed[], main: boolean, load: string | undefined = init.load): Office {
     const office: Office = createOffice({
       sys,
       office: OFFICE,
       pluginRoot: PLUGIN_ROOT,
       nonce: officeNonce,
+      ...(changing === undefined || code === undefined ? {} : { change: { code, live: liveOf(sys, OFFICE), checks: () => checks(changing), interactive: true, fromLive: false, idle: () => true, nudge: async () => undefined, reload: async () => undefined } }),
+      ...(load === undefined ? {} : { load }),
+      ...(init.gear === undefined ? {} : { have: init.gear }),
       // As in the wiring (hooks/register.tsx): the manager rules are a section of the system prompt.
       briefed: true,
       sessionId: async () => sim.knobs.managerSession,
       offsetMin: () => init.offsetMin ?? 0,
       fullscreen: () => sim.knobs.fullscreen,
+      gear: async () => sim.knobs.session,
       submit: async text => {
         if (sim.knobs.refuseMail !== undefined) throw new Error(sim.knobs.refuseMail)
 
@@ -867,7 +944,7 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
           })
         }
       },
-      ui: { changed: () => undefined, toast: text => void shown.toasts.push(text), notify: text => void shown.notified.push(text), line: text => void shown.lines.push(text) },
+      ui: { changed: () => void (main && (sim.redraws += 1)), toast: text => void shown.toasts.push(text), notify: text => void shown.notified.push(text), line: text => void shown.lines.push(text) },
       autoTick: false,
     })
 
@@ -899,12 +976,18 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
   const sim: Sim = {
     sys: fake,
     git,
+    get changing() {
+      if (changing === undefined) throw new Error('made without `changes`')
+
+      return changing
+    },
     office: open(nonce, shown, handed, true),
     paths,
     runs: [],
     compactions: [],
     handed,
     trace: [],
+    redraws: 0,
     shown,
     peak: 0,
     left: new Map(),
@@ -914,7 +997,7 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
       mailScript = script
     },
     elsewhere: new Set(),
-    knobs: { agentsDown: false, onAgents: undefined, noMod: new Set(), cannotStart: new Map(), unreadable: new Set(), refuseMail: undefined, mailGate: undefined, compactFails: false, compactGate: undefined, slowAnswer: new Map(), staleTask: new Set(), triage: undefined, managerSession: MANAGER_SESSION, diskFull: undefined, window: 1_000_000, turnUsd: 0, gitGate: undefined, exec: undefined, fullscreen: false, cache: undefined },
+    knobs: { agentsDown: false, onAgents: undefined, noMod: new Set(), cannotStart: new Map(), unreadable: new Set(), refuseMail: undefined, mailGate: undefined, compactFails: false, compactGate: undefined, slowAnswer: new Map(), staleTask: new Set(), triage: undefined, managerSession: MANAGER_SESSION, diskFull: undefined, window: 1_000_000, turnUsd: 0, gitGate: undefined, exec: undefined, fullscreen: false, session: { skills: [], connectors: [] }, cache: undefined },
     spendUnseen: (seat, usd) => {
       const talk = talks.get(sim.member(seat).sessionId)
 
@@ -980,9 +1063,9 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
       await sim.office.start()
       await settle()
     },
-    another: async other => {
+    another: async (other, load) => {
       const desk = { shown: { toasts: [], notified: [], lines: [] } as Shown, handed: [] as Handed[] }
-      const office = open(other, desk.shown, desk.handed, false)
+      const office = open(other, desk.shown, desk.handed, false, load)
 
       await office.start()
       await rest()

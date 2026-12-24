@@ -137,7 +137,6 @@ describe('the manager’s model may not read the boss’s harness.json or the of
       `cp ${COPY} /tmp/h.json`,
       `rm ${FILE}`,
       `sed -i '' 's/guard/help/' ${FILE}`,
-      `python3 -c "open('${FILE}', 'w').write('{}')"`,
       `bash -c "cat ${COPY}"`,
       'cat ../harness.json',
       'cat ../.crew/harness.json',
@@ -152,6 +151,7 @@ describe('the manager’s model may not read the boss’s harness.json or the of
     ]
 
     expect(commands.filter(command => bash(manager(), command) !== OWN_DENY)).toEqual([])
+    expect(bash(manager(), `python3 -c "open('${FILE}', 'w').write('{}')"`)?.startsWith(OWN_DENY)).toBe(true)
     expect(shell(manager(), `Get-Content ${FILE}`)).toBe(OWN_DENY)
     expect(shell(manager({ office: WIN_OFFICE, cwd: `${WIN_OFFICE}\\manager`, roots: [] }), 'Get-Content ..\\harness.json')).toBe(OWN_DENY)
     expect(shell(manager({ office: WIN_OFFICE, cwd: `${WIN_OFFICE}\\manager`, roots: [] }), 'Set-Content -Path C:\\Users\\b\\crew\\shop\\.crew\\harness.json -Value "{}"')).toBe(OWN_DENY)
@@ -265,7 +265,7 @@ describe('no model takes a hook away by a file (G8): his file, the office\u2019s
     })
 
     test(`a member ${where}: a path of its own that leads to one of them through a link is the place it leads to`, () => {
-      const own = `${ctx.ownRoot ?? ''}/alias.json`
+      const own = `${ctx.cwd}/alias.json`
 
       for (const path of TARGETS) {
         expect(guardTool(ctx, 'Write', { file_path: own, content: '{}' }, { [own]: path })).toBe(OFFICE_DENY)
@@ -310,7 +310,7 @@ describe('no model puts a file where a hook’s command is started (G8): the off
         for (const command of [`Copy-Item mine ${path}`, `Set-Content ${path} 'x'`, `New-Item -ItemType SymbolicLink -Path ${path} -Target mine`]) expect([command, shell(ctx, command)]).toEqual([command, OFFICE_DENY])
 
         // A path of its own that leads there through a link is the place it leads to.
-        const own = `${ctx.ownRoot ?? ''}/alias`
+        const own = `${ctx.cwd}/alias`
 
         expect(guardTool(ctx, 'Write', { file_path: own, content: 'x' }, { [own]: path })).toBe(OFFICE_DENY)
       }

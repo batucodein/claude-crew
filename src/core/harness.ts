@@ -6,7 +6,8 @@
 // listed; which hooks apply to a call and what a command's end means is src/core/hooks.ts.
 
 import { seatShaped } from './config'
-import { clean, clip, oneLine } from './text'
+import { RIGHTS_BACK } from './permissions'
+import { clean, clip, hash16, oneLine } from './text'
 import { MANAGER, PLUGIN } from './types'
 
 /** How many instructions a team may have, and how long one may be, in characters of its text as it is stored. */
@@ -228,6 +229,20 @@ export function isFor(whom: Whom, seat: string): boolean {
   return Array.isArray(whom) ? whom.includes(seat) : whom === ALL || whom === seat
 }
 
+/**
+ * The harness as the member that changes Crew itself has it. `all` is the product's team, and the boss's instructions
+ * and his `after` hooks for that say nothing about Crew's own code: of these only what names the member. A hook
+ * `before` a tool call can refuse it, and one for `all` holds here too: a guard that is passed over in silence is worse
+ * than one that stops this member with its words. Hooks that cannot be read stay that.
+ */
+export function byName(harness: Harness): Harness {
+  return {
+    ...harness,
+    instructions: harness.instructions.filter(one => one.for !== ALL),
+    ...(Array.isArray(harness.hooks) ? { hooks: harness.hooks.filter(one => one.for !== ALL || one.when === 'before') } : {}),
+  }
+}
+
 /** The seats an instruction names that are not on the team: `seats` is every seat's name, the manager's too. */
 export function noSuchSeats(whom: Whom, seats: readonly string[]): string[] {
   return Array.isArray(whom) ? whom.filter(name => !seats.includes(name)) : []
@@ -249,6 +264,17 @@ export function whomText(whom: Whom, seats?: readonly string[]): string {
 
 /** Crew's own tools as the engine names them (`mcp__crew__send`). No hook is ever for one of them. */
 export const OWN_TOOLS = `mcp__${PLUGIN}__`
+
+/**
+ * The manager's tool `command`, as the engine names it: the one tool of Crew's own that the boss's hooks hold for.
+ * It changes the team for him, so his guard on `*` sees it like any other tool, and a hook may name it (PROTOCOL 16).
+ */
+export const COMMAND_TOOL = `${OWN_TOOLS}command`
+
+/** A hook's `tool` that names one of Crew's own tools no hook applies to: every name that begins `mcp__crew__` but `command`. */
+export function unhookable(tool: string): boolean {
+  return tool.startsWith(OWN_TOOLS) && tool.toLowerCase() !== COMMAND_TOOL
+}
 
 /** The word for every tool but Crew's own. */
 export const EVERY_TOOL = '*'
@@ -319,7 +345,7 @@ function hookOfEntry(entry: unknown): { id: number | undefined; hook: Omit<Hook,
   if (one.when !== 'before' && one.when !== 'after') return '"when" must be "before" or "after"'
   if (one.kind === 'guard' && one.when !== 'before') return 'a guard has "when": "before"'
   if (tool === undefined) return '"tool" must be a tool\'s name or "*"'
-  if (tool.startsWith(OWN_TOOLS)) return '"tool" is one of Crew\'s own tools'
+  if (unhookable(tool)) return '"tool" is one of Crew\'s own tools'
 
   if (one.match !== undefined) {
     if (typeof one.match !== 'string' || one.match === '') return '"match" must be a text'
@@ -534,19 +560,6 @@ export function harnessText(list: Instruction[]): string {
 /** What a seat reads when the last instruction for it is gone and its conversation still holds the list. */
 export const HARNESS_BACK = '[crew] the boss took his instructions for you back'
 
-// FNV-1a over the text's code units, 32 bits, as eight hex digits. `seed` is where it starts and `back` the direction
-// it reads in: two passes that differ in both give two numbers that do not follow from each other.
-function fnv(text: string, seed: number, back: boolean): string {
-  let hash = seed >>> 0
-
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(back ? text.length - 1 - i : i)
-    hash = Math.imul(hash, 0x01000193) >>> 0
-  }
-
-  return hash.toString(16).padStart(8, '0')
-}
-
 /**
  * What the office remembers a delivery by: `1,3|74|9f3a…`, the ids of the list, the length of the text the seat read
  * and 64 bits that follow from every character of it. '' for an empty list. A changed text gives another digest even
@@ -558,7 +571,7 @@ export function harnessDigest(list: Instruction[]): string {
 
   const text = list.map(item).join('\n')
 
-  return `${list.map(one => one.id).join(',')}|${text.length}|${fnv(text, 0x811c9dc5, false)}${fnv(text, 0x9747b28c, true)}`
+  return `${list.map(one => one.id).join(',')}|${text.length}|${hash16(text)}`
 }
 
 /**
@@ -568,17 +581,37 @@ export function harnessDigest(list: Instruction[]): string {
  */
 export const HARNESS_UNKNOWN = '?'
 
-/**
- * What a seat's next prompt carries of the harness. `seen`: the digest of the list its present conversation last
- * read ('' = none, `HARNESS_UNKNOWN` after a compaction). Undefined when the conversation holds the list as it is:
- * nothing is said. Else the text to read (the whole list, or the line that says he took it back) and the digest to
- * remember once the prompt was read.
- */
-export function harnessDelivery(harness: Harness, seat: string, seen: string): { text: string; digest: string } | undefined {
-  const list = instructionsFor(harness, seat)
-  const digest = harnessDigest(list)
+/** The two halves of what the books hold of a seat's reading: its instructions, and behind a `#` what it may do (PROTOCOL 19). */
+function halves(seen: string): { list: string; rights: string } {
+  const at = seen.indexOf('#')
 
-  return digest === seen ? undefined : { text: list.length === 0 ? HARNESS_BACK : harnessText(list), digest }
+  return at < 0 ? { list: seen, rights: '' } : { list: seen.slice(0, at), rights: seen.slice(at + 1) }
+}
+
+/** What the books hold once the conversation that read `seen` was compacted: each half it had read is unknown now. */
+export function harnessForgotten(seen: string): string {
+  const { list, rights } = halves(seen)
+
+  return `${list === '' ? '' : HARNESS_UNKNOWN}${rights === '' ? '' : `#${HARNESS_UNKNOWN}`}`
+}
+
+/**
+ * What a seat's next prompt carries of the harness, and of what the boss lets it do. `seen`: the digest of what its
+ * present conversation last read ('' = nothing, `HARNESS_UNKNOWN` after a compaction). `rights`: what a member may do as
+ * it is told (`rightsText` in src/core/permissions.ts); '' = nothing beyond its own folder, and for the manager.
+ * Undefined when the conversation holds both as they are: nothing is said. Else the text to read (each half that
+ * changed, whole, or the line that says it was taken back) and the digest to remember once the prompt was read.
+ */
+export function harnessDelivery(harness: Harness, seat: string, seen: string, rights = ''): { text: string; digest: string } | undefined {
+  const list = instructionsFor(harness, seat)
+  const now = { list: harnessDigest(list), rights: rights === '' ? '' : hash16(rights) }
+  const before = halves(seen)
+  const parts = [
+    ...(now.list === before.list ? [] : [list.length === 0 ? HARNESS_BACK : harnessText(list)]),
+    ...(now.rights === before.rights ? [] : [rights === '' ? RIGHTS_BACK : rights]),
+  ]
+
+  return parts.length === 0 ? undefined : { text: parts.join('\n'), digest: `${now.list}${now.rights === '' ? '' : `#${now.rights}`}` }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -711,7 +744,7 @@ export function hookTyped(text: string): HookTyped | { error: string } {
   if (whom === undefined || (kind !== 'guard' && kind !== 'help') || (when !== 'before' && when !== 'after') || tool === undefined) return { error: HOOK_USAGE }
   if (kind === 'guard' && when !== 'before') return { error: HOOK_USAGE }
   if (run === undefined || run.length === 0 || run.some(word => word === '' || !plain(word))) return { error: HOOK_USAGE }
-  if (tool.startsWith(OWN_TOOLS)) return { error: `hook: ${tool} is one of Crew's own tools` }
+  if (unhookable(tool)) return { error: `hook: ${tool} is one of Crew's own tools` }
 
   const wrong = runWrong(run)
 

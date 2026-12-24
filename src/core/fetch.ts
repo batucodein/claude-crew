@@ -264,6 +264,17 @@ export const SCOPES = ['system', 'global', 'local', 'worktree', 'command'] as co
 export type Scope = (typeof SCOPES)[number]
 
 /**
+ * What `--show-scope` prints for a file that is read beside those five places. The git that Apple ships reads one, in
+ * front of all others: the `gitconfig` that lies beside its own programs (`…/usr/share/git-core/gitconfig`) and names
+ * the helper `osxkeychain`. It belongs to the system.
+ *
+ * A repository cannot put anything there. With git 2.50.1 (Apple Git-155) its config file, a file it includes by either
+ * kind of path or on a condition, the config of a working tree and that of a second one were all named `local` or
+ * `worktree`, and what the environment sets `command`.
+ */
+const SHIPPED = 'unknown'
+
+/**
  * One value of one setting. `key`: the section and the name in lower case, what stands between them (a remote's
  * name, a url) as it was written. `scope`: where the value comes from; `local` and `worktree` are the repository's
  * own config, which a member's copy shares.
@@ -285,8 +296,9 @@ function keyOf(text: string): string {
  * A value may hold line feeds of its own: only the first one ends the key. '' is no record (git ends with exit code 1
  * then: nothing is set).
  *
- * The text is a stranger's. Where the scope of a value cannot be told (a word in its place that is none of the
- * five, or no word at all), the value is taken as the repository's own, `local`: the place that is trusted least.
+ * The text is a stranger's. Where the scope of a value cannot be told (a word in its place that is neither one of the
+ * five nor `unknown`, which is read as `system`, or no word at all), the value is taken as the repository's own,
+ * `local`: the place that is trusted least.
  * Undefined when the text is no answer to that question: it is not empty and does not end with a NUL (a text that
  * was cut, or one without NULs), so a value could be missing from it or be only half there.
  */
@@ -306,7 +318,7 @@ export function parseSettings(stdout: string): Setting[] | undefined {
   }
 
   for (let i = 0; i < fields.length; i++) {
-    const scope = SCOPES.find(one => one === fields[i])
+    const scope = fields[i] === SHIPPED ? 'system' : SCOPES.find(one => one === fields[i])
     const next = fields[i + 1]
 
     // Not a scope, or nothing behind it: the field itself is taken for a value, and the next one is looked at anew.
