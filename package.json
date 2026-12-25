@@ -1,6 +1,6 @@
 {
   "name": "claude-crew",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "type": "module",
   "description": "Crew: run a product as a team of Claude Code sessions (a manager and one session per service)",

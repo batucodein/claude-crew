@@ -3,8 +3,8 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, TestBody } from 'claude-code/testing'
 
 import { ASK_ENDED, NO_AGAIN, SAID_NO } from '../src/core/asks'
-import { MAIL_TURN, NOT_HIS, NOT_MANAGER, NOT_OWN_CALL, NO_TURN, OFFICE_TYPED, HOOKS_TYPED, OWN_COMPACT, FORMS, TYPED_BY_BOSS } from '../src/core/commands'
-import { addMember, findMember, limitOf, newCrew, rightsOf } from '../src/core/config'
+import { ALWAYS_ASK, MAIL_TURN, NOT_HIS, NOT_MANAGER, NOT_OWN_CALL, NO_TURN, OFFICE_TYPED, HOOKS_TYPED, OWN_COMPACT, FORMS, STILL_ASK, TYPED_BY_BOSS } from '../src/core/commands'
+import { addMember, effective, findMember, limitOf, newCrew, rightsOf, setAsk } from '../src/core/config'
 import { PERMISSION_IDS } from '../src/core/permissions'
 import { firstLine } from '../src/core/text'
 import type { CrewFile } from '../src/core/types'
@@ -58,10 +58,10 @@ function shop(): CrewFile {
 }
 
 /** A machine that holds the shop's office, with this session as its manager. */
-async function managed(on: On): Promise<Machine> {
-  const m = machine(on, { files: REPOS, store: { 'crew:shop': { office: OFFICE }, [`seat:${SID}`]: { office: OFFICE, seat: 'manager' } } })
+async function managed(on: On, crew: CrewFile = shop()): Promise<Machine> {
+  const m = machine(on, { files: REPOS, store: { 'crew:shop': { office: OFFICE }, [`seat:${SID}`]: { office: OFFICE, seat: 'manager' } }, ownDrive: true })
 
-  await saveCrew(m.sys, OFFICE, shop())
+  await saveCrew(m.sys, OFFICE, crew)
 
   return m
 }
@@ -300,6 +300,361 @@ describe('what a member may do, through the manager', () => {
     await mailTurn($, m, 't1')
     for (const text of ['allow orders merge', 'deny orders run', 'permissions']) expect(await command($, text)).toBe(MAIL_TURN)
     expect(await on(m, 'orders')).toEqual(['edit', 'run'])
+  })
+})
+
+/** The shop of a boss who turned the questions off. */
+const quiet = (): CrewFile => setAsk(shop(), false)
+
+/** One command of every word in the list of forms, none of which this shop refuses to read. */
+const EVERY: Readonly<Record<string, string>> = {
+  status: 'status', spend: 'spend', changes: 'changes', pause: 'pause orders', stop: 'stop orders', close: 'close W-9', permissions: 'permissions', catalog: 'catalog', deny: 'deny orders edit',
+  hire: `hire ${CODE}/orders`, fire: 'fire payments', bring: 'bring orders', allow: 'allow orders web', set: 'set orders model=opus', fetch: 'fetch off', sync: 'sync orders done', resume: 'resume orders', run: 'run orders',
+  talk: 'talk orders', compact: 'compact orders', clear: 'clear payments', budget: 'budget today +5', limit: 'limit orders 5', instruct: 'instruct orders Answer in one line.', instructions: 'instructions', uninstruct: 'uninstruct 1', back: 'back', now: 'now',
+}
+
+describe('`/crew set manager ask=off`: he turned the questions off', () => {
+  const model = async (m: Machine, name: string): Promise<string | null> => {
+    const crew = await roster(m)
+
+    return effective(crew, findMember(crew, name)!).model
+  }
+
+  session('a change runs at once, several in a row, and each leaves a line that says the whole command', async ($, on) => {
+    const m = await managed(on, quiet())
+    const long = `instruct all ${'Keep the changelog short and in the past tense. '.repeat(6)}Never push.`
+
+    await started($, m)
+    await his($, 'hold everybody, put orders on opus, and tell them this', 't1')
+    expect(await command($, 'pause all')).toBe('all: paused')
+    expect(await command($, 'set orders model=opus')).toStartWith('orders: opus')
+    expect(await command($, 'resume orders')).toBe('orders: resumed')
+    expect(await command($, long)).toStartWith('instruction 1')
+
+    expect(m.dialogs).toEqual([])
+    expect([await paused(m, 'orders'), await paused(m, 'payments'), await model(m, 'orders')]).toEqual([false, true, 'opus'])
+    expect(ran(m)).toHaveLength(4)
+    // More than 200 characters, and no question showed them before.
+    expect(ran(m).at(-1)).toStartWith(`manager ran /crew ${long.trim()} · instruction 1`)
+  })
+
+  session('a crew without the setting asks, as every crew that an older version made', async ($, on) => {
+    const m = await managed(on)
+
+    expect(m.sys.files.get(`${OFFICE}/crew.json`)).not.toContain('"ask"')
+    await started($, m)
+    await his($, 'put orders on opus', 't1')
+    m.pick = () => 'Cancel'
+    expect(await command($, 'set orders model=opus')).toBe(SAID_NO)
+    expect(m.dialogs).toHaveLength(1)
+  })
+
+  session('written by hand: `"on"` and a wrong word ask, `"off"` does not', async ($, on) => {
+    const m = await managed(on)
+    const file = `${OFFICE}/crew.json`
+    const written = JSON.parse(m.sys.files.get(file) ?? '') as { manager: object }
+
+    m.sys.files.set(file, JSON.stringify({ ...written, manager: { ...written.manager, ask: 'off' } }))
+    await started($, m)
+    await his($, 'put orders on opus', 't1')
+    await command($, 'set orders model=opus')
+    expect([m.dialogs.length, await model(m, 'orders')]).toEqual([0, 'opus'])
+  })
+
+  for (const ask of ['on', 'of']) {
+    session(`written by hand as "${ask}": it asks`, async ($, on) => {
+      const m = await managed(on)
+      const file = `${OFFICE}/crew.json`
+      const written = JSON.parse(m.sys.files.get(file) ?? '') as { manager: object }
+
+      m.sys.files.set(file, JSON.stringify({ ...written, manager: { ...written.manager, ask } }))
+      await started($, m)
+      await his($, 'put orders on opus', 't1')
+      await command($, 'set orders model=opus')
+      expect(m.dialogs).toHaveLength(1)
+    })
+  }
+
+  session('what deletes something has the question it has when he types it; a no leaves the conversation and the instruction as they are', async ($, on) => {
+    const m = await managed(on, quiet())
+    const texts = ['Fire payments and delete its files. Are you sure?', 'Clear payments? It forgets its chat history. Its notes, its card and its open orders stay.', 'Drop instruction 1? Are you sure?\nall · Never push.']
+
+    await started($, m)
+    await crew($, 'instruct all Never push.')
+    m.pick = () => 'Cancel'
+
+    for (const [at, line] of ['fire payments', 'clear payments', 'uninstruct 1'].entries()) {
+      await his($, `do number ${at}`, `t${at}`)
+      expect([line, await command($, line)]).toEqual([line, SAID_NO])
+      expect(m.dialogs).toHaveLength(at + 1)
+      expect(m.dialogs[at]?.question).toStartWith(texts[at] ?? '')
+      expect(m.dialogs[at]?.labels).toEqual(['Cancel', ['Fire', 'Clear', 'Drop'][at] ?? ''])
+      await turnEnd($, `t${at}`)
+    }
+
+    expect(findMember(await roster(m), 'payments')?.sessionId).toBe(SID_PAYMENTS)
+    expect(await crew($, 'instructions')).toContain('Never push.')
+    expect(ran(m)).toEqual([])
+  })
+
+  session('after his yes `clear` gives the member a new conversation and `uninstruct` drops the instruction, and the answers say so', async ($, on) => {
+    const m = await managed(on, quiet())
+
+    await started($, m)
+    await crew($, 'instruct all Never push.')
+    await his($, 'clear payments and drop the instruction', 't1')
+    m.pick = () => 'Clear'
+    expect(await command($, 'clear payments')).toBe('payments: cleared')
+    expect(findMember(await roster(m), 'payments')?.sessionId).not.toBe(SID_PAYMENTS)
+    m.pick = () => 'Drop'
+    expect(await command($, 'uninstruct 1')).toBe('instruction 1 dropped · all')
+    expect(await crew($, 'instructions')).not.toContain('Never push.')
+    expect(m.dialogs).toHaveLength(2)
+    expect(ran(m)).toEqual(['manager ran /crew clear payments · payments: cleared', 'manager ran /crew uninstruct 1 · instruction 1 dropped · all'])
+  })
+
+  session('a name this terminal knows nothing of is asked about all the same: another terminal may have written it a moment ago', async ($, on) => {
+    const m = await managed(on, quiet())
+
+    await started($, m)
+    await his($, 'clear ghost and drop 9', 't1')
+    m.pick = () => 'Run'
+    expect(await command($, 'clear ghost')).toBe('no member ghost')
+    expect(await command($, 'uninstruct 9')).toBe('no instruction 9')
+    expect(m.dialogs.map(one => one.question)).toEqual(['Run /crew clear ghost?', 'Run /crew uninstruct 9?'])
+    // `fire` looks for the name first, and nothing is there that it could ask about.
+    expect(await command($, 'fire ghost')).toMatch(/ghost/)
+    expect(m.dialogs).toHaveLength(2)
+  })
+
+  session('rights and money are his yes all the same, by whatever command', async ($, on) => {
+    const m = await managed(on, quiet())
+    const lines = ['allow orders push', 'limit orders none', 'budget today +50', 'set orders push=on', 'set orders mode=bypassPermissions', 'set orders tools=full', 'set orders model=opus limit=none']
+    const before = JSON.stringify(await roster(m))
+
+    await started($, m)
+    m.pick = () => 'Cancel'
+
+    for (const [at, line] of lines.entries()) {
+      await his($, `do number ${at}`, `t${at}`)
+      expect([line, await command($, line)]).toEqual([line, SAID_NO])
+      await turnEnd($, `t${at}`)
+    }
+
+    expect(m.dialogs.map(one => one.question.split('\n')[0])).toEqual(lines.map(line => `Run /crew ${line}?`))
+    expect(JSON.stringify((await roster(m)).members.slice(0, 2))).toBe(JSON.stringify((JSON.parse(before) as CrewFile).members.slice(0, 2)))
+  })
+
+  session('nothing asks less through the manager than when it is typed, with the questions on or off', async ($, on) => {
+    const m = await managed(on)
+    const forms = [...new Set(FORMS.split('\n').slice(0, -1).map(form => form.split(' ')[0] ?? ''))]
+    const seen: Record<string, { typed: string[]; off: string[]; on: string[] }> = {}
+    let turns = 0
+    const asked = async (does: () => Promise<unknown>): Promise<string[]> => {
+      const from = m.dialogs.length
+
+      await does()
+
+      return m.dialogs.slice(from).map(one => one.question)
+    }
+    const said = async (line: string): Promise<string[]> => {
+      await his($, `number ${++turns}`, `t${turns}`)
+
+      const got = await asked(() => command($, line))
+
+      await turnEnd($, `t${turns}`)
+
+      return got
+    }
+
+    expect(Object.keys(EVERY).sort()).toEqual([...forms].sort())
+    await started($, m)
+    await crew($, 'instruct all Never push.')
+    // Every question is answered with a no, so what deletes something finds it there the next time.
+    m.pick = () => 'Cancel'
+
+    for (const sub of forms) {
+      const line = EVERY[sub] ?? ''
+
+      await crew($, 'set manager ask=off')
+      const off = await said(line)
+      await crew($, 'set manager ask=on')
+      const asks = await said(line)
+
+      // Typed comes last: it does what it says.
+      seen[sub] = { typed: await asked(() => crew($, line)), off, on: asks }
+    }
+
+    for (const [sub, { typed, off, on: asks }] of Object.entries(seen)) {
+      // What is asked when it is typed is asked through the manager with the same words, whatever he set.
+      if (typed.length > 0) expect([sub, off, asks]).toEqual([sub, typed, typed])
+      expect([sub, off.length]).toEqual([sub, ALWAYS_ASK.includes(sub) ? 1 : 0])
+      expect([sub, asks.length >= off.length]).toEqual([sub, true])
+    }
+
+    expect(Object.entries(seen).filter(([, one]) => one.typed.length > 0).map(([sub]) => sub).sort()).toEqual(['clear', 'fire', 'uninstruct'])
+  })
+
+  session('turned off through the manager it asks, and the question says what still asks; a no leaves it on, a yes counts from the next command on', async ($, on) => {
+    const m = await managed(on)
+
+    await started($, m)
+    await his($, 'stop asking me', 't1')
+    m.pick = () => 'Cancel'
+    expect(await command($, 'set manager ask=off')).toBe(SAID_NO)
+    expect(m.dialogs).toEqual([{ question: `Run /crew set manager ask=off?\nits commands then run without this question · ${STILL_ASK}`, labels: ['Cancel', 'Run'] }])
+    expect((await roster(m)).manager.ask).toBeUndefined()
+
+    await turnEnd($, 't1')
+    await his($, 'yes, do it', 't2')
+    m.pick = () => 'Run'
+    expect(await command($, 'set manager ask=off')).toBe(`manager: ask off · ${STILL_ASK}`)
+    expect((await roster(m)).manager.ask).toBe(false)
+    expect(await command($, 'set orders model=opus')).toStartWith('orders: opus')
+    expect(m.dialogs).toHaveLength(2)
+
+    // On again, at once: it opens nothing. The very next command asks.
+    expect(await command($, 'set manager ask=on')).toBe('manager: ask on')
+    expect(m.dialogs).toHaveLength(2)
+    await command($, 'set orders model=haiku')
+    expect(m.dialogs).toHaveLength(3)
+  })
+
+  session('typed: on, off and default, together with `compactat`; what the manager does not take sets nothing; no member has the switch', async ($, on) => {
+    const m = await managed(on)
+
+    await started($, m)
+    expect(await crew($, 'set manager compactat=40 ask=off')).toBe(`manager: compact at 40% · ask off · ${STILL_ASK}`)
+    expect((await roster(m)).manager).toMatchObject({ compactAt: 40, ask: false })
+    expect(await crew($, 'permissions')).toStartWith(`manager · ask off · ${STILL_ASK}\n`)
+    expect(await crew($, 'permissions manager')).toBe(`the manager is your own session: it has what you have · ask off · ${STILL_ASK}`)
+    expect(await crew($, 'set manager ask=default')).toBe('manager: ask on')
+    expect('ask' in (await roster(m)).manager).toBe(false)
+    expect(await crew($, 'permissions')).not.toContain('ask')
+    expect(await crew($, 'permissions manager')).toBe('the manager is your own session: it has what you have')
+
+    const before = JSON.stringify(await roster(m))
+
+    expect(await crew($, 'set manager ask=off limit=5')).toBe('nothing set: the manager takes compactat= and ask= · its spend limit: /crew limit manager <usd|none>')
+    expect(await crew($, 'set manager model=opus')).toStartWith('nothing set: ')
+    expect(await crew($, 'set orders ask=off')).toBe("ask is the manager's: /crew set manager ask=on|off")
+    expect(await crew($, 'set orders model=opus ask=off')).toBe("ask is the manager's: /crew set manager ask=on|off")
+    expect(await crew($, 'set manager ask=maybe')).toBe('ask is on or off.')
+    expect(JSON.stringify(await roster(m))).toBe(before)
+    expect(m.dialogs).toEqual([])
+  })
+
+  session('a command that waits behind an open question runs after the answer, and not at all once the turn is over', async ($, on) => {
+    const m = await managed(on, quiet())
+    const dialog = held(m)
+
+    await started($, m)
+    await his($, 'let orders go, and put payments on opus', 't1')
+
+    const first = command($, 'fire orders')
+    const second = command($, 'set payments model=opus')
+
+    await until(m, 'the question is open', () => dialog.open() === 1)
+    expect(await model(m, 'payments')).toBe('sonnet')
+    dialog.answer('something else')
+    expect(await first).toStartWith('NOT RUN: the boss answered: something else.')
+    expect(await second).toStartWith('payments: opus')
+
+    const third = command($, 'fire orders')
+    const fourth = command($, 'set payments model=haiku')
+
+    await until(m, 'the question is open again', () => dialog.open() === 1)
+    await turnEnd($, 't1')
+    expect(await fourth).toBe(ASK_ENDED)
+    dialog.answer('Fire')
+    expect(await third).toBe(ASK_ENDED)
+    expect(await model(m, 'payments')).toBe('opus')
+    expect(findMember(await roster(m), 'orders')).toBeDefined()
+  })
+
+  session('the setting is looked up when it is a command’s turn: `ask=on` that waits before it in the line counts for it', async ($, on) => {
+    const m = await managed(on, quiet())
+    const dialog = held(m)
+
+    await started($, m)
+    await his($, 'let orders go, ask me again from now on, and put payments on opus', 't1')
+
+    const first = command($, 'fire orders')
+    const second = command($, 'set manager ask=on')
+    const third = command($, 'set payments model=opus')
+
+    await until(m, 'the question is open', () => dialog.open() === 1)
+    dialog.answer('not that one')
+    expect(await first).toStartWith('NOT RUN: the boss answered: not that one.')
+    expect(await second).toBe('manager: ask on')
+    await until(m, 'the third one asks', () => dialog.open() === 1)
+    expect(m.dialogs.at(-1)?.question).toBe('Run /crew set payments model=opus?')
+    expect(await model(m, 'payments')).toBe('sonnet')
+    dialog.answer('Run')
+    expect(await third).toStartWith('payments: opus')
+  })
+
+  session('after a no nothing more that could ask runs in this turn, also what would run at once', async ($, on) => {
+    const m = await managed(on, quiet())
+
+    await started($, m)
+    await his($, 'let orders go, and put payments on opus', 't1')
+    m.pick = () => 'Cancel'
+    expect(await command($, 'fire orders')).toBe(SAID_NO)
+    expect(await command($, 'set payments model=opus')).toBe(NO_AGAIN)
+    expect(await command($, 'pause payments')).toBe('payments: paused')
+
+    await turnEnd($, 't1')
+    await his($, 'go on', 't2')
+    expect(await command($, 'set payments model=opus')).toStartWith('payments: opus')
+    expect(m.dialogs).toHaveLength(1)
+  })
+
+  session('a no also ends what was already waiting behind the question', async ($, on) => {
+    const m = await managed(on, quiet())
+    const dialog = held(m)
+
+    await started($, m)
+    await his($, 'let orders go, and put payments on opus', 't1')
+
+    const first = command($, 'fire orders')
+    const second = command($, 'set payments model=opus')
+
+    await until(m, 'the question is open', () => dialog.open() === 1)
+    dialog.answer('Cancel')
+    expect(await first).toBe(SAID_NO)
+    expect(await second).toBe(NO_AGAIN)
+    expect(await model(m, 'payments')).toBe('sonnet')
+  })
+
+  session('a session with no terminal (`-p`) runs a change; what asks all the same is not run, and the answer names the line to type', async ($, on) => {
+    const m = await managed(on, quiet())
+
+    await started($, m, false)
+    await crew($, 'instruct all Never push.')
+    await his($, 'put orders on opus, and clean up', 't1', 'sdk')
+    expect(await command($, 'set orders model=opus')).toStartWith('orders: opus')
+
+    for (const line of ['fire orders', 'clear orders', 'uninstruct 1', 'back', 'allow orders push', 'limit orders 5', 'budget today +5']) expect(await command($, line)).toBe(`NOT RUN: the boss could not be asked (this session has no terminal). Tell him the line to type: /crew ${line}`)
+
+    expect(findMember(await roster(m), 'orders')).toMatchObject({ sessionId: SID_ORDERS })
+    expect(await crew($, 'instructions')).toContain('Never push.')
+    expect(m.dialogs).toEqual([])
+  })
+
+  session('a turn that is not his runs nothing: one that team mail started, one of another origin, a subagent’s call', async ($, on) => {
+    const m = await managed(on, quiet())
+
+    await started($, m)
+    await $.turn.start({ text: 'put orders on opus', turnId: 't1' })
+    expect(await command($, 'set orders model=opus')).toBe(NOT_HIS)
+    await turnEnd($, 't1')
+    await his($, 'hello', 't2')
+    expect(await command($, 'set orders model=opus', { agentId: 'a1' })).toBe(NOT_OWN_CALL)
+    await turnEnd($, 't2')
+    await mailTurn($, m, 't3')
+    expect(await command($, 'set orders model=opus')).toBe(MAIL_TURN)
+    expect(await model(m, 'orders')).toBe('sonnet')
   })
 })
 

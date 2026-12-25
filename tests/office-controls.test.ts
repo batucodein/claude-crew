@@ -300,7 +300,7 @@ describe('compact at (E11): /crew set <name> compactat=<n|default>', () => {
     expect(sim.compactions).toEqual(['orders'])
   })
 
-  test('the manager’s: `crew.manager.compactAt`; it has no other setting here', async () => {
+  test('the manager’s: `crew.manager.compactAt`, and whether its commands ask; it has no other setting here', async () => {
     const sim = await simOf({ members: ['orders'] })
 
     expect(await sim.office.set(MANAGER, ['compactat=60'])).toBe('manager: compact at 60%')
@@ -308,7 +308,17 @@ describe('compact at (E11): /crew set <name> compactat=<n|default>', () => {
     expect(sim.row(MANAGER).compactAt).toBe(60)
     expect(await sim.office.set(MANAGER, ['compactat=default'])).toBe('manager: compact at default')
     expect(sim.crew().manager.compactAt).toBeUndefined()
-    expect(await sim.office.set(MANAGER, ['model=opus'])).toBe('No member named manager.')
+    expect(await sim.office.set(MANAGER, ['ask=off'])).toBe('manager: ask off · fire, clear, uninstruct, back, allow, limit and budget still ask')
+    expect([sim.crew().manager.ask, sim.row(MANAGER).asks]).toEqual([false, false])
+    expect(await sim.office.set(MANAGER, ['ask=on'])).toBe('manager: ask on')
+    expect([sim.crew().manager.ask, sim.row(MANAGER).asks]).toEqual([undefined, true])
+
+    const before = JSON.stringify(sim.crew())
+
+    expect(await sim.office.set(MANAGER, ['model=opus'])).toBe('nothing set: the manager takes compactat= and ask= · its spend limit: /crew limit manager <usd|none>')
+    expect(await sim.office.set(MANAGER, ['compactat=40', 'paused=true'])).toStartWith('nothing set: ')
+    expect(await sim.office.set('orders', ['ask=off', 'compactat=40'])).toBe("ask is the manager's: /crew set manager ask=on|off")
+    expect(JSON.stringify(sim.crew())).toBe(before)
   })
 })
 

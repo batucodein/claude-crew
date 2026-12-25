@@ -1,6 +1,6 @@
 {
   "name": "crew",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Run a product as a team of Claude sessions: a manager you talk to and one session per service, woken only when they have mail",
   "author": { "name": "Batuhan" },
   "types": "./types/index.d.ts"

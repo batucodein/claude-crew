@@ -758,7 +758,27 @@ describe('Team tab (PROTOCOL 10 Pane)', () => {
       expect(await lines(pane)).toEqual(['spent    $0.00 this month · $0.00 in all', 'nothing open'])
       expect((await pane.find({ key: 'compactat:manager' }))?.props.value).toBe('60%')
       expect((await pane.find({ key: 'limit:manager' }))?.props.value).toBe('$20')
+      // A row that says nothing of the questions draws no switch.
+      expect(await pane.find({ key: 'ask:manager' })).toBeUndefined()
       await pane.unmount()
+    }
+  })
+
+  test("whether the manager's commands ask first is a switch of its open row, on or off as it stands, and of no member's", async ($, on) => {
+    const stage = stand(on, CREW, { seat: 'manager' })
+
+    for (const surface of SURFACES) {
+      for (const [asks, value] of [[true, 'on'], [false, 'off']] as const) {
+        stage.calls = []
+        stage.view = viewOf({ rows: [seat({ name: 'manager', kind: 'manager', model: '', effort: '', action: '', canOpen: false, asks }), seat({ name: 'orders' })] })
+        const pane = await mount($, surface)
+
+        expect((await pane.find({ key: 'ask:manager' }))?.props).toMatchObject({ label: 'ask', value, options: [{ value: 'on' }, { value: 'off' }] })
+        await pane.select({ key: 'ask:manager', value: asks ? 'off' : 'on', ...BY })
+        expect(stage.calls).toEqual([`set manager ask ${asks ? 'off' : 'on'}`])
+        expect((await keys(pane)).filter(key => key.includes('ask:'))).toEqual(['Select ask:manager'])
+        await pane.unmount()
+      }
     }
   })
 

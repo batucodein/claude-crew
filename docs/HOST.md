@@ -1280,8 +1280,10 @@ rejects, and only a fire waits for it: what still runs in a folder can stop its 
   set, both joined with ` · ` when both were. The three words from before the catalog (`push=`, `mcp=`, `user=`) are
   answered as `allow` and `deny` answer, with the command they are called by now behind it. A `compactAt` at or below
   the seat's current percentage calls
-  `askCompact` once (its answer is not shown). `set manager compactat=…` alone goes to `setCompactAt` and answers
-  `manager: compact at 60%` / `manager: compact at default`.
+  `askCompact` once (its answer is not shown). `set manager compactat=…` goes to `setCompactAt` and answers
+  `manager: compact at 60%` / `manager: compact at default`; `set manager ask=on|off` goes to `setAsk` and answers
+  `manager: ask on` / `manager: ask off · <STILL_ASK>`; both in one line are joined with ` · `. Any other setting for
+  the manager's seat sets nothing and says what it takes, and `ask` for a member answers whose it is.
   `set(name, ['base=<branch>'])` (also `base <branch>` and `--base=<branch>`; `baseWords`) does not go this way: it
   is `unlocked(() => rebase(name, base))`, in three steps. Under the mutex: `manager` → `manager has no copy`; an
   unknown name → `No member named <name>.`; no copy → `<name> has no copy`; `baseRefusal(base)`. Outside the
@@ -1305,7 +1307,8 @@ rejects, and only a fire waits for it: what still runs in a folder can stop its 
   mutex. The answer is one line for each member that changed or was named.
 - `allowFacts(words)` — the same up to the change, which is not made: the lines under the question of the manager's
   tool, or the error the command would answer.
-- `permissions(name)`, `catalog(word)` — only read. `gear()` — what the boss has, for the pane's lists.
+- `permissions(name)`, `catalog(word)` — only read. While `crew.manager.ask` is false the first line of `permissions('')`
+  is `manager · ask off · <STILL_ASK>`, and `permissions('manager')` ends with the same words. `gear()` — what the boss has, for the pane's lists.
 - `coreSync(name, words)` — `coreCommand` (cycle step 4b). An empty name, more than one word, or a word other than
   none, `later`, `done`, `off` (case and blanks aside) → `SYNC_USAGE`, without the mutex. An unknown name → `no
   member <name>`. `off`, through `act`: `offAnswer(name, record)`; where it says so the record and

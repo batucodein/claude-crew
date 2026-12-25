@@ -109,7 +109,7 @@ export const SAFETY_FILES: readonly string[] = [
  * the whole file would mark nearly every change of the pane, so there a change counts when a line with one of these
  * calls was added or taken away: git's `-G` with this pattern.
  */
-export const SAFETY_CALLS = '(guardTool|judgeTool|granted|takeKit|heldServer|judgePlugin|listedSkills|commandCall|readCommand|commandAsk|typedByPerson|modelsOwnCall|hisTurn|createChanger|withTurn)[(]'
+export const SAFETY_CALLS = '(guardTool|judgeTool|granted|takeKit|heldServer|judgePlugin|listedSkills|commandCall|readCommand|commandAsk|asksFirst|ranForBoss|deleteAsk|askOf|setAsk|typedByPerson|modelsOwnCall|hisTurn|createChanger|withTurn)[(]'
 
 /** What the way back rests on: a version may have these only as one version that was live or delivered has them, all of them as that one. */
 export const FIXED_PATHS: readonly string[] = ['.claude-plugin', 'hooks/hooks.json']

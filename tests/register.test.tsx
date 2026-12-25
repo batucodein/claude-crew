@@ -2869,7 +2869,7 @@ describe('session.append on the door `command` (PROTOCOL 10: none of /crew reach
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('the pane (PROTOCOL 10 Pane)', () => {
-  session('the view the office pushes is kept under the tag view-14, with these fields: a view or a row of other fields is another shape, and gets a new tag', async ($, on) => {
+  session('the view the office pushes is kept under the tag view-15, with these fields: a view or a row of other fields is another shape, and gets a new tag', async ($, on) => {
     const kept: { shape: string; view: Record<string, unknown>; row: Record<string, unknown> }[] = []
 
     // Beneath the plugin: every write of its state passes here on its way to the engine.
@@ -2889,9 +2889,9 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
     expect(kept.length).toBeGreaterThan(0)
     // A reload of the mod's code that names another tag reads a stored view as absent: so the tag moves whenever the
     // fields below do (design, section 2), and both are changed here together.
-    expect([...new Set(kept.map(one => one.shape))]).toEqual(['view-14'])
+    expect([...new Set(kept.map(one => one.shape))]).toEqual(['view-15'])
     expect(Object.keys(kept.at(-1)?.view ?? {}).sort()).toEqual(['halted', 'hooks', 'instructions', 'mail', 'office', 'product', 'rights', 'rows', 'script', 'works'])
-    expect(Object.keys(kept.at(-1)?.row ?? {}).sort()).toEqual(['action', 'behind', 'branch', 'canOpen', 'commit', 'compactAt', 'contextBase', 'contextPercent', 'contextTokens', 'core', 'coreBase', 'costUsd', 'effort', 'files', 'head', 'kind', 'last', 'limitUsd', 'model', 'monthUsd', 'name', 'names', 'nextUsd', 'note', 'owes', 'paused', 'pending', 'phase', 'root', 'sessionId', 'task', 'waits', 'warmMin', 'warmth', 'work'])
+    expect(Object.keys(kept.at(-1)?.row ?? {}).sort()).toEqual(['action', 'asks', 'behind', 'branch', 'canOpen', 'commit', 'compactAt', 'contextBase', 'contextPercent', 'contextTokens', 'core', 'coreBase', 'costUsd', 'effort', 'files', 'head', 'kind', 'last', 'limitUsd', 'model', 'monthUsd', 'name', 'names', 'nextUsd', 'note', 'owes', 'paused', 'pending', 'phase', 'root', 'sessionId', 'task', 'waits', 'warmMin', 'warmth', 'work'])
   })
 
   session('a branch a member switched to reaches the drawn pane at the office’s next look, though nothing else changed (G11)', async ($, on) => {

@@ -159,14 +159,36 @@ export async function rest(): Promise<void> {
 }
 
 /**
+ * On Windows the engine hands a path of the plugin's on with the computer's own drive in front: `/home/b/x` arrives as
+ * `C:\home\b\x`. The disk of these tests knows it as the plugin wrote it, so that drive comes off again. The first
+ * drive that is seen is the computer's. A path on any other one stays as it is: a file that is written to a wrong
+ * drive must not look as if it lay in the right place.
+ */
+export function withoutDrive(): (path: string) => string {
+  let own: string | undefined
+
+  return path => {
+    const drive = /^([A-Za-z]):[\\/]/.exec(path)?.[1]?.toUpperCase()
+
+    if (drive === undefined) return path
+
+    own ??= drive
+
+    return drive === own ? path.slice(2).replace(/\\/g, '/') : path
+  }
+}
+
+/**
  * Registers the engine's side on `on` and answers the machine behind it. Call it before the first call on `$`.
  * `files` is the disk at the start, `env` the process environment (HOME is `/home/b` unless given; `HOME: ''` leaves it
  * unset), `store` the plugin's store rows. Children stay at work until the office ends them, unless a test scripts
- * them with `sys.onSpawn`; `claude --version` and `claude agents --json` answer like the CLI.
+ * them with `sys.onSpawn`; `claude --version` and `claude agents --json` answer like the CLI. `ownDrive`: the paths of
+ * this test have no drive, and on Windows the engine puts the computer's in front of them (`withoutDrive`).
  */
-export function machine(on: On, init: { files?: Record<string, string>; repos?: string[]; env?: Record<string, string>; store?: Record<string, unknown>; sessionId?: string; cwd?: string } = {}): Machine {
+export function machine(on: On, init: { files?: Record<string, string>; repos?: string[]; env?: Record<string, string>; store?: Record<string, unknown>; sessionId?: string; cwd?: string; ownDrive?: true } = {}): Machine {
   const sys = fakeSys({ ...(init.files === undefined ? {} : { files: init.files }), now: NOON, home: HOME })
   const git = fakeGit(sys)
+  const at = init.ownDrive === true ? withoutDrive() : (path: string): string => path
 
   for (const top of init.repos ?? []) git.repo(top)
 
@@ -250,7 +272,7 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
   on('fs.read', async (_, e) => {
     tick('fs.read', e.path)
 
-    const text = e.as === 'text' ? await sys.read(e.path) : undefined
+    const text = e.as === 'text' ? await sys.read(at(e.path)) : undefined
 
     return text === undefined ? { deny: `ENOENT: no such file or directory, open '${e.path}'` } : { value: text }
   })
@@ -259,14 +281,14 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
 
     if (m.diskFull) return { deny: `ENOSPC: no space left on device, write '${e.path}'` }
 
-    await sys.write(e.path, e.text)
+    await sys.write(at(e.path), e.text)
 
     return { value: undefined }
   })
   on('fs.remove', async (_, e) => {
     tick('fs.remove', e.path)
 
-    return (await sys.remove(e.path)) ? { value: undefined } : { deny: `ENOENT: no such file or directory, unlink '${e.path}'` }
+    return (await sys.remove(at(e.path))) ? { value: undefined } : { deny: `ENOENT: no such file or directory, unlink '${e.path}'` }
   })
   on('fs.rename', async (_, e) => {
     tick('fs.rename', e.to)
@@ -274,7 +296,7 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
     if (m.diskFull) return { deny: `ENOSPC: no space left on device, rename '${e.from}'` }
 
     try {
-      await sys.rename(e.from, e.to)
+      await sys.rename(at(e.from), at(e.to))
 
       return { value: undefined }
     } catch (error) {
@@ -284,20 +306,21 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
   on('fs.list', async (_, e) => {
     tick('fs.list', e.path)
 
-    if ((await sys.real(e.path))?.kind !== 'dir') return { deny: `$.fs.list(${e.path}) failed: ENOENT` }
+    if ((await sys.real(at(e.path)))?.kind !== 'dir') return { deny: `$.fs.list(${e.path}) failed: ENOENT` }
 
-    return { value: (await sys.list(e.path)).map(entry => ({ ...entry, isLink: false })) }
+    return { value: (await sys.list(at(e.path))).map(entry => ({ ...entry, isLink: false })) }
   })
   on('fs.stat', async (_, e) => {
     tick('fs.stat', e.path)
 
-    const found = await sys.real(e.path)
+    const found = await sys.real(at(e.path))
 
     if (found === undefined) return { deny: `$.fs.stat(${e.path}) failed: ENOENT` }
 
     const size = found.kind === 'file' ? ((await sys.read(found.path)) ?? '').length : 0
 
-    return { value: { kind: found.kind, size, mtimeMs: 0, isLink: found.path !== e.path, ...(e.resolve ? { realPath: found.path } : {}) } }
+    // What is no link is the path as it was asked for, its drive included.
+    return { value: { kind: found.kind, size, mtimeMs: 0, isLink: found.path !== at(e.path), ...(e.resolve ? { realPath: found.path === at(e.path) ? e.path : found.path } : {}) } }
   })
 
   // ---- $.store (where an older Crew kept the registry), $.env

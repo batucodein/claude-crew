@@ -222,6 +222,7 @@ function seatRow(input: PlanInput, seat: string, office: string): SeatRow {
     // Not working (a run, one that is not settled yet, a compaction), not at its limit, and no window of its own.
     canOpen: member !== undefined && runtime.running[seat] === undefined && host.inflight[seat] === undefined && !host.compacting.includes(seat) && !atLimit(crew, host, seat) && runtime.windows[seat] === undefined,
     compactAt: member === undefined ? (crew.manager.compactAt ?? null) : (settings?.compactAt ?? null),
+    ...(member === undefined ? { asks: crew.manager.ask !== false } : {}),
   }
 }
 

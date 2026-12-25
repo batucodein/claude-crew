@@ -4,6 +4,8 @@
 // lets through, from the same text and with the same splitting (`words`, `after`), so what the question shows is what
 // runs.
 
+import { baseWords } from './behind'
+import { parseSet } from './config'
 import { clip, firstLine, oneLine, words } from './text'
 import { MANAGER } from './types'
 
@@ -90,11 +92,14 @@ export function commandFailed(error: unknown, way = ''): string {
 /**
  * A command the tool ran leaves one transcript line of Crew's: the command and the first line of its answer, each cut to
  * 200 characters. What a member may do from now on is said whole, a member on each line of the answer: 400 characters.
+ * `whole`: no question stood before the command, so this line is the only place where the boss reads what ran, and
+ * nothing of it is cut off.
  */
-export function ranLine(shown: string, answer: string): string {
+export function ranLine(shown: string, answer: string, whole = false): string {
   const said = /^(?:allow|deny) /.test(shown) ? oneLine(answer.split('\n').filter(line => line.trim() !== '').join(' · '), 400) : firstLine(answer, 200)
 
-  return `manager ran /crew ${clip(shown, 200)} · ${said}`
+  // The words are all there; a run of blanks in a text could push what follows onto a row of its own, as if it were another line.
+  return `manager ran /crew ${whole ? shown.replace(/ {2,}/g, ' ') : clip(shown, 200)} · ${said}`
 }
 
 /** What the tool ran that leaves no transcript line: lists that change nothing, which the manager tells the boss in its own words. */
@@ -124,6 +129,7 @@ export const FORMS = [
   'allow <name[,name]|all> <item …> [/ <name> <item …>] (a name with a space in quotes: "mcp:claude.ai Gmail")',
   'set <name> key=value …',
   'set <name> base=<branch>',
+  'set manager ask=on|off',
   'fetch [on|off]',
   'sync <name> [later|done|off]',
   'pause all',
@@ -205,11 +211,38 @@ function joined(parts: string[]): string {
   return parts.map(shownWord).join(' ')
 }
 
-export type CommandGroup = 'now' | 'ask'
+/**
+ * When a command is put to the boss before it runs. `now`: never. `ask`: unless he turned the questions off (`/crew set
+ * manager ask=off`). `always`: whatever he set.
+ */
+export type CommandGroup = 'now' | 'ask' | 'always'
+
+/**
+ * The commands of the group `always`: those that delete what no other command brings back (`back` takes a change to Crew
+ * out of every crew of the computer), and those that give a member more than it has or take a brake off. A member's
+ * report can come in with his prompt, so a sentence of it must not be enough for one of them.
+ */
+export const ALWAYS_ASK: readonly string[] = ['fire', 'clear', 'uninstruct', 'back', 'allow', 'limit', 'budget']
+
+/** What still asks once he turned the questions off, as the question before it and the answer to it say it. */
+export const STILL_ASK = `${ALWAYS_ASK.slice(0, -1).join(', ')} and ${ALWAYS_ASK.at(-1)} still ask`
+
+/**
+ * What `set` may set without a question once he turned the questions off. Every other setting gives something, as
+ * `allow` and `limit` do (`limit`, `tools`, `mode`, and the older `push`, `mcp` and `user`), and asks as they do; so
+ * does one that is added later, until it is named here.
+ */
+const GIVES_NOTHING: ReadonlySet<string> = new Set(['model', 'effort', 'autocompact', 'compactAt', 'paused'])
+
+/** Whether a command is put to the boss before it runs. `ask`: `crew.manager.ask`, false where he turned the questions off. */
+export function asksFirst(group: CommandGroup, ask: false | undefined): boolean {
+  return group === 'always' || (group === 'ask' && ask !== false)
+}
 
 /**
  * What the tool does with one command: answer the list of forms, answer a refusal, or run `args` (the text after
- * `/crew`, as the wiring's shared function takes it) at once or after the boss said `Run` to `Run /crew <shown>?`.
+ * `/crew`, as the wiring's shared function takes it) at once or after the boss said yes to its question
+ * (`Run /crew <shown>?`, or the one the command has when he types it).
  */
 export type CommandRead = { kind: 'forms'; text: string } | { kind: 'refused'; text: string } | { kind: 'command'; sub: string; shown: string; group: CommandGroup; args: string }
 
@@ -241,8 +274,17 @@ function headOf(sub: string, rest: string[]): string[] | undefined {
   return undefined
 }
 
+/** The words after `set <name>`: what gives a member something always asks. Words that cannot be read set nothing, and the answer says why. */
+function setGroup(settings: string[]): CommandGroup {
+  if (baseWords(settings) !== undefined) return 'ask'
+
+  const read = parseSet(settings)
+
+  return 'error' in read || Object.keys(read.patch).every(key => GIVES_NOTHING.has(key)) ? 'ask' : 'always'
+}
+
 /**
- * Which forms run without a question: those that lose no conversation, open no door, remove no brake and start no
+ * Which forms never ask: those that lose no conversation, open no door, remove no brake and start no
  * paid work, each with exactly the words its form names. `deny` is one, whatever stands behind it: it can only take
  * away (`denied` in src/core/permissions.ts), and `allow` always asks. Every other form asks; so does `pause all`, whose undo also
  * releases the members the boss paused himself.
@@ -251,8 +293,9 @@ function groupOf(sub: string, rest: string[]): CommandGroup {
   if (sub === 'status' || sub === 'spend' || sub === 'changes' || sub === 'permissions' || sub === 'catalog' || sub === 'deny') return 'now'
   if (sub === 'pause') return rest.length === 1 && rest[0] !== 'all' ? 'now' : 'ask'
   if (sub === 'stop' || sub === 'close') return rest.length === 1 ? 'now' : 'ask'
+  if (sub === 'set') return setGroup(rest.slice(1))
 
-  return 'ask'
+  return ALWAYS_ASK.includes(sub) ? 'always' : 'ask'
 }
 
 /**

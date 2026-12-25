@@ -23,6 +23,9 @@ import {
   nameFromPath,
   newCrew,
   normalizeCrew,
+  setAsk,
+  setCompactAt,
+  setLimit,
   openWork,
   parseAgents,
   parseSet,
@@ -1096,8 +1099,8 @@ test('commands: the words of /crew set become a patch', () => {
 
 test('commands: words of /crew set that make no patch', () => {
   expect(parseSet([])).toEqual({ error: 'Nothing to set. Example: model=opus effort=high' })
-  expect(parseSet(['speed=fast'])).toEqual({ error: 'Unknown setting "speed". Settings: model, effort, mode, tools, autocompact, limit, compactat, paused. What a member may do: /crew allow, /crew deny.' })
-  expect(parseSet(['opus'])).toEqual({ error: 'Unknown setting "opus". Settings: model, effort, mode, tools, autocompact, limit, compactat, paused. What a member may do: /crew allow, /crew deny.' })
+  expect(parseSet(['speed=fast'])).toEqual({ error: 'Unknown setting "speed". Settings: model, effort, mode, tools, autocompact, limit, compactat, paused; of the manager: compactat, ask. What a member may do: /crew allow, /crew deny.' })
+  expect(parseSet(['opus'])).toEqual({ error: 'Unknown setting "opus". Settings: model, effort, mode, tools, autocompact, limit, compactat, paused; of the manager: compactat, ask. What a member may do: /crew allow, /crew deny.' })
   expect(errorOf(parseSet(['constructor=x']))).toMatch(/^Unknown setting "constructor"/)
   expect(errorOf(parseSet(['=opus']))).toMatch(/^Unknown setting ""/)
   expect(parseSet(['model'])).toEqual({ error: 'model needs a value.' })
@@ -2005,4 +2008,35 @@ test('a window that may push lets git ask the boss, who sits there; one that may
 
   expect(envOf(crew)).toEqual({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'push.default', GIT_CONFIG_VALUE_0: 'nothing' })
   expect(envOf(shop())).toEqual({ ...UNASKED, ...NO_PUSH })
+})
+
+test('`ask` stands beside the patch: the manager’s own switch; `default` is on, as a crew starts', () => {
+  expect(parseSet(['ask=on'])).toEqual({ patch: {}, ask: true })
+  expect(parseSet(['ask', 'off'])).toEqual({ patch: {}, ask: false })
+  expect(parseSet(['ask=default'])).toEqual({ patch: {}, ask: true })
+  expect(parseSet(['ask=off', 'compactat=40'])).toEqual({ patch: { compactAt: 40 }, ask: false })
+  expect(parseSet(['ask=maybe'])).toEqual({ error: 'ask is on or off.' })
+  expect(parseSet(['ask'])).toEqual({ error: 'ask needs a value.' })
+})
+
+test('`crew.manager.ask` is in the file only where it is off; what cannot be read there is on: a brake with a wrong value holds', () => {
+  const crew = shop()
+  const read = (ask: unknown): unknown => normalizeCrew({ ...crew, manager: { ...crew.manager, ask } })?.manager
+
+  expect('ask' in crew.manager).toBe(false)
+  expect(setAsk(crew, false).manager).toEqual({ ...crew.manager, ask: false })
+  expect(setAsk(setAsk(crew, false), true)).toEqual(crew)
+  for (const off of [false, 'off', ' OFF ', 'no', 'false', '0']) expect([off, read(off)]).toEqual([off, { ...crew.manager, ask: false }])
+  for (const on of [undefined, null, true, 'on', 'yes', 'default', 'of', 'never', '', 0, 1, {}, [false]]) expect([on, read(on)]).toEqual([on, crew.manager])
+  // The other settings of the seat stay, whichever is changed.
+  const full = setAsk({ ...crew, manager: { ...crew.manager, limit: 5, compactAt: 40 } }, false)
+
+  expect(normalizeCrew(JSON.parse(JSON.stringify(full)))?.manager).toEqual({ ...crew.manager, limit: 5, compactAt: 40, ask: false })
+
+  const off = setAsk(crew, false)
+  const limited = setLimit(off, 'manager', '7')
+  const compacted = setCompactAt(off, 'manager', '50')
+
+  expect('crew' in limited && limited.crew.manager).toEqual({ ...crew.manager, limit: 7, ask: false })
+  expect('manager' in compacted && compacted.manager).toEqual({ ...crew.manager, compactAt: 50, ask: false })
 })

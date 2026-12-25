@@ -10,8 +10,9 @@ import type { Ask } from '../core/asks'
 import type { BehindFacts, BehindSeat } from '../core/behind'
 import { DUST, WARM_MS, atLimit, contextPercent, lastOf, leftOf, limitLine, limitNote, monthTotals, nextPromptUsd, periodOf, spendText, taskOf, turnRecord, unseenOf } from '../core/books'
 import { directoryText, renderCard } from '../core/cards'
+import { STILL_ASK } from '../core/commands'
 import { draftOf } from '../core/draft'
-import { DEV_JOB, WISH_TITLE, addBring, addDev, addMember, budgetOf, changeRights, closeWork, devOf, effective, findMember, isOpenWork, launchArgv, launchKey, limitOf, listedOff, newCrew, openWork, parseSet, raiseBudget, relPath, removeMember, rightsOf, setBase, setCompactAt, setLimit, setMember, teamOf, windowArgv, wishName, workOf, worktreeOf } from '../core/config'
+import { DEV_JOB, WISH_TITLE, addBring, addDev, addMember, budgetOf, changeRights, closeWork, devOf, effective, findMember, isOpenWork, launchArgv, launchKey, limitOf, listedOff, newCrew, openWork, parseSet, raiseBudget, relPath, removeMember, rightsOf, setAsk, setBase, setCompactAt, setLimit, setMember, teamOf, windowArgv, wishName, workOf, worktreeOf } from '../core/config'
 import type { Kit } from '../core/config'
 import { COPY_GONE, REPO_GONE, branchPrefix, copyDoc, lacksText, sortUntracked } from '../core/copies'
 import {
@@ -6136,9 +6137,16 @@ export function createOffice(deps: HostDeps): Office {
       if ('error' in parsed) return parsed.error
 
       const { compactAt, ...rest } = parsed.patch
+      const { ask } = parsed
       const others = Object.keys(rest).length > 0
-      // The manager's seat has one setting here: when its own conversation is compacted (design E11).
-      const changed = name === MANAGER && compactAt !== undefined && !others ? setCompactAt(team, MANAGER, compactAt === null ? 'none' : String(compactAt)) : setMember(team, name, parsed.patch)
+
+      if (ask !== undefined && name !== MANAGER) return "ask is the manager's: /crew set manager ask=on|off"
+      if (name === MANAGER && others) return 'nothing set: the manager takes compactat= and ask= · its spend limit: /crew limit manager <usd|none>'
+
+      // The manager's seat has two settings here: when its own conversation is compacted (design E11), and whether the
+      // commands it runs for the boss are put to him first.
+      const compacted = name === MANAGER && compactAt !== undefined ? setCompactAt(team, MANAGER, compactAt === null ? 'none' : String(compactAt)) : team
+      const changed = name !== MANAGER ? setMember(team, name, parsed.patch) : 'error' in compacted || ask === undefined ? compacted : setAsk(compacted, ask)
 
       if ('error' in changed) return changed.error
 
@@ -6155,7 +6163,11 @@ export function createOffice(deps: HostDeps): Office {
       if (is !== undefined && rights.length > 0) clearRefused(name, rows => foldRefused(rowsLeft(rows, { items: switched.flatMap(one => (one.verb === 'deny' ? one.items : [])), everything: false }), [], rightsOf(changed, is), now))
       await save()
 
-      if (name === MANAGER) return `${name}: compact at ${changed.manager.compactAt === undefined ? 'default' : `${changed.manager.compactAt}%`}`
+      if (name === MANAGER) {
+        const at = compactAt === undefined ? [] : [`compact at ${changed.manager.compactAt === undefined ? 'default' : `${changed.manager.compactAt}%`}`]
+
+        return `${name}: ${[...at, ...(ask === undefined ? [] : [ask ? 'ask on' : `ask off · ${STILL_ASK}`])].join(' · ')}`
+      }
 
       // Its window starts with the same flags as its runs.
       await syncScripts(name)
@@ -6355,6 +6367,10 @@ export function createOffice(deps: HostDeps): Office {
 
     await act(async team => {
       const parsed = baseWords(words) === undefined ? parseSet(words) : { error: '' }
+
+      // The one question in which he gives the others up says so.
+      if (name === MANAGER && 'ask' in parsed && parsed.ask === false) lines = [`its commands then run without this question · ${STILL_ASK}`]
+
       const was = findMember(team, name)
       const changed = 'error' in parsed ? parsed : setMember(team, name, parsed.patch)
       const is = 'error' in changed ? undefined : findMember(changed, name)
@@ -6400,8 +6416,10 @@ export function createOffice(deps: HostDeps): Office {
     return act(async team => {
       const rows = model ? plainRights(view().rights) : view().rights
 
-      if (name === '') return teamText(rows, { service: hiredRights(team, 'service'), custom: hiredRights(team, 'custom') })
-      if (name === MANAGER) return 'the manager is your own session: it has what you have'
+      const unasked = team.manager.ask === false ? `ask off · ${STILL_ASK}` : ''
+
+      if (name === '') return [...(unasked === '' ? [] : [`${MANAGER} · ${unasked}`]), teamText(rows, { service: hiredRights(team, 'service'), custom: hiredRights(team, 'custom') })].join('\n')
+      if (name === MANAGER) return ['the manager is your own session: it has what you have', unasked].filter(part => part !== '').join(' · ')
 
       const member = findMember(team, name)
       const row = rows.find(one => one.name === name)

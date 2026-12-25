@@ -5,6 +5,7 @@ import type { Child, Chunk } from '../src/core/types'
 import { sysOf, takeSeatEnv } from '../src/io/sys'
 import { fakeSys } from './helpers/fakesys'
 import type { SpawnReq, SpawnRequest } from './helpers/fakesys'
+import { withoutDrive } from './helpers/kit'
 
 async function drain(child: Child): Promise<Chunk[]> {
   const chunks: Chunk[] = []
@@ -1121,4 +1122,23 @@ test('sysOf: Claude Code’s own folder and file, by CLAUDE_CONFIG_DIR, else by 
   expect(await of({ HOME: '/Users/b', CLAUDE_CONFIG_DIR: '/cfg' })).toEqual({ folder: '/cfg', file: '/cfg/.claude.json' })
   expect(await of({ HOME: '/Users/b', CLAUDE_CONFIG_DIR: '' })).toEqual({ folder: '/Users/b/.claude', file: '/Users/b/.claude.json' })
   expect(await of({})).toBeUndefined()
+})
+
+describe('a path as the engine hands it on when the tests run on Windows', () => {
+  test('the computer’s own drive comes off, in either letter case; a path with none stays', () => {
+    const at = withoutDrive()
+
+    expect(at('/home/b/crew/shop/crew.json')).toBe('/home/b/crew/shop/crew.json')
+    expect(at('D:\\home\\b\\crew\\shop\\crew.json')).toBe('/home/b/crew/shop/crew.json')
+    expect(at('d:/home/b/a file.md')).toBe('/home/b/a file.md')
+    expect(at('D:')).toBe('D:')
+  })
+
+  test('a path on another drive stays: a file written there does not pass for the one that was meant', () => {
+    const at = withoutDrive()
+
+    at('C:\\home\\b\\x')
+    expect(at('E:\\home\\b\\x')).toBe('E:\\home\\b\\x')
+    expect(at('C:\\home\\b\\y')).toBe('/home/b/y')
+  })
 })

@@ -4,7 +4,7 @@ import type { EngineInterface, Register, Timer, TurnUsage } from 'claude-code'
 import { ASK_ENDED, NO_AGAIN, NO_TERMINAL, askFailure, askLabels, clearAsk, commandAnswer, commandAsk, compactAsk, dismissed, dropAsk, ownAsk, syncLabels, syncPicked, unasked } from '../src/core/asks'
 import type { Ask } from '../src/core/asks'
 import { DUST, contextPercent } from '../src/core/books'
-import { CHANGE_REFUSALS, COMMAND_REFUSALS, TYPED_BY_BOSS, after, bringFile, commandFailed, modelsOwnCall, ranLine, readCommand, silentRun, typedByPerson } from '../src/core/commands'
+import { CHANGE_REFUSALS, COMMAND_REFUSALS, TYPED_BY_BOSS, after, asksFirst, bringFile, commandFailed, modelsOwnCall, ranLine, readCommand, silentRun, typedByPerson } from '../src/core/commands'
 import type { CommandRead, NotHis } from '../src/core/commands'
 import { limitOf, remoteEnv } from '../src/core/config'
 import { CLOSING_WORD, COPY_SESSION, DEV_TOOLS, LIMIT_CUT, MANAGER_TOOLS, MEMBER_TOOLS, NESTED_SESSION, NOT_SENT, managerRules } from '../src/core/frames'
@@ -69,7 +69,7 @@ const HAND_MS = 500
 const TOOL = `mcp__${PLUGIN}__`
 
 // What the pane draws. The office replaces `view` whenever something changes; `pane` is where the boss is in it.
-const viewAtom = atom({ plugin: 'crew', key: 'view' } as const, null as View | null, { shape: 'view-14' })
+const viewAtom = atom({ plugin: 'crew', key: 'view' } as const, null as View | null, { shape: 'view-15' })
 const paneAtom = atom({ plugin: 'crew', key: 'pane' } as const, { tab: 'team', seat: '', work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } as PaneUi, { shape: 'pane-7' })
 // What the boss can give a member, as the office last read it for the pane; null until they open a list of it.
 const gearAtom = atom({ plugin: 'crew', key: 'gear' } as const, null as GearRow[] | null, { shape: 'gear-1' })
@@ -584,6 +584,17 @@ async function dropQuestion(office: Office, what: 'instruction' | 'hook', word: 
   const instruction = harness.instructions.find(one => one.id === id)
 
   return instruction === undefined ? undefined : dropAsk('instruction', instruction.id, `${whomText(instruction.for)} · ${clip(oneLine(instruction.text), 200)}`)
+}
+
+/**
+ * The question of a command that deletes something of a member's or of the boss's, the same whether he types it or the
+ * manager runs it for him. Undefined: this session knows nothing of that name. (Typed, the command's own answer says so.
+ * The tool then puts the general question: what another terminal wrote a moment ago is not known here yet.)
+ */
+async function deleteAsk(office: Office, sub: string, name: string): Promise<Ask | undefined> {
+  if (sub === 'uninstruct') return dropQuestion(office, 'instruction', name)
+
+  return sub === 'clear' && name !== MANAGER && office.view().rows.some(row => row.name === name) ? clearAsk(name) : undefined
 }
 
 /**
@@ -1827,11 +1838,12 @@ function stillAsking(st: State, turn: number): boolean {
 }
 
 /**
- * One `/crew` command in an office (PROTOCOL 10), as the boss typed it or as the manager's tool `command` runs it once
- * he said `Run`: one function of the text after `/crew`, so both split it the same way (`words`, and `after` for the
+ * One `/crew` command in an office (PROTOCOL 10), as the boss typed it or as the manager's tool `command` runs it for
+ * him: one function of the text after `/crew`, so both split it the same way (`words`, and `after` for the
  * commands that keep the rest of the line as typed), call the same office function and answer the same text. Undefined:
- * the pane was opened and nothing is printed. `init` and `open` are the typed hook's alone. `model`: the manager's model
- * reads the answer, and what a member's model wrote as the name of a thing it was refused is not in it.
+ * the pane was opened and nothing is printed. `init` and `open` are the typed hook's alone. `model`: the tool runs it,
+ * and has put every question before (`commandCall`), so none is put here; its model reads the answer, and what a member's
+ * model wrote as the name of a thing it was refused is not in it.
  */
 async function crewCommand($: EngineInterface, st: State, office: Office, args: string, model = false): Promise<string | undefined> {
   const [sub = '', ...rest] = words(args)
@@ -1917,7 +1929,8 @@ async function crewCommand($: EngineInterface, st: State, office: Office, args: 
 
     // What deletes something asks, as the pane's button does. A name that is no member's is the office's to answer.
     case 'clear': {
-      const no = !model && name !== MANAGER && office.view().rows.some(row => row.name === name) ? await sure($, st, clearAsk(name), `${name}: not cleared`) : undefined
+      const ask = model ? undefined : await deleteAsk(office, sub, name)
+      const no = ask === undefined ? undefined : await sure($, st, ask, `${name}: not cleared`)
 
       return no ?? (await office.clear(name))
     }
@@ -1943,7 +1956,7 @@ async function crewCommand($: EngineInterface, st: State, office: Office, args: 
       return office.instructions()
 
     case 'uninstruct': {
-      const ask = model ? undefined : await dropQuestion(office, 'instruction', name)
+      const ask = model ? undefined : await deleteAsk(office, sub, name)
       const no = ask === undefined ? undefined : await sure($, st, ask, `instruction ${name} is not dropped`)
 
       return no ?? (await office.uninstruct(name))
@@ -1980,13 +1993,14 @@ async function crewCommand($: EngineInterface, st: State, office: Office, args: 
 
 /**
  * A command the tool lets through runs: its answer is the tool's result, and the boss reads one line of Crew's in the
- * transcript (none for the lists that change nothing: `silentRun`).
+ * transcript (none for the lists that change nothing: `silentRun`). `question`: he said yes to one before it, and
+ * `asked` is what an `allow` named there.
  */
-async function ranForBoss($: EngineInterface, st: State, office: Office, read: Extract<CommandRead, { kind: 'command' }>, asked?: AllowAsked): Promise<string> {
+async function ranForBoss($: EngineInterface, st: State, office: Office, read: Extract<CommandRead, { kind: 'command' }>, question: boolean, asked?: AllowAsked): Promise<string> {
   // `allow` gives what stood in the question, not what the same words would stand for by now.
   const answer = asked === undefined ? ((await crewCommand($, st, office, read.args, true)) ?? '') : await office.allowAsked(asked)
 
-  if (!silentRun(read.sub)) $.ui.log(ranLine(read.shown, answer))
+  if (!silentRun(read.sub)) $.ui.log(ranLine(read.shown, answer, !question))
 
   return answer
 }
@@ -2015,8 +2029,10 @@ function hisTurn(st: State, agentId: string | undefined, raisedBy: string): { of
  * The manager's tool `command` (PROTOCOL 10 Commands through the manager): one `/crew` command for the boss. Open
  * only on his word (`hisTurn`). Then the command is read (src/core/commands.ts):
  * the forms that change nothing that matters run at once; every other one is put to him first, `Run /crew <command>?`,
- * one question at a time, and none after a no until his next prompt. A command that ran after its question is run
- * only while the turn that asked is still running.
+ * one question at a time, and none after a no until his next prompt. Where he turned the questions off, only what
+ * deletes or gives something is (`asksFirst`). What deletes something has the question it has when it is typed. A
+ * command that waited in line, for its question or behind another one, runs only while the turn that called it is still
+ * running.
  */
 async function commandCall($: EngineInterface, st: State, e: object & { agentId?: string | undefined }, raisedBy: string): Promise<string> {
   const proof = hisTurn(st, e.agentId, raisedBy)
@@ -2027,7 +2043,7 @@ async function commandCall($: EngineInterface, st: State, e: object & { agentId?
   const read = readCommand(crewInput(e).command)
 
   if (read.kind !== 'command') return read.text
-  if (read.group === 'now') return ranForBoss($, st, office, read)
+  if (read.group === 'now') return ranForBoss($, st, office, read, false)
   if (st.saidNo) return NO_AGAIN
 
   // In line behind the questions of this turn that are still open: the boss answers one at a time.
@@ -2052,22 +2068,29 @@ async function commandCall($: EngineInterface, st: State, e: object & { agentId?
 
     if (!stillAsking(st, turn)) return ASK_ENDED
     if (st.saidNo) return NO_AGAIN
+    // Looked up here, behind the commands before it: one of them may have turned the questions on or off.
+    if (!asksFirst(read.group, office.input().crew.manager.ask)) return await ranForBoss($, st, office, read, false)
     // A `-p` run has nobody to ask (measured: the question rejects at once there); it is known from the session's start.
     if (!st.interactive) return unasked(NO_TERMINAL, read.shown)
 
     // What `allow` would open stands under the question. One that would change nothing, or that names what is not
     // there, is answered as the command would answer it, and nothing is asked.
-    // Under `set` it says the same of a setting that opens something. `fire` has a question of its own, the one it has typed.
+    // Under `set` it says the same of a setting that opens something. What deletes has a question of its own, the one it has typed.
     const [, name = '', ...rest] = words(read.args)
     const leaving = read.sub === 'fire' ? await office.fire(name) : undefined
 
     if (leaving !== undefined && 'said' in leaving) return leaving.said
 
     // He said yes to it before, and something was in use then: it is only finished.
-    if (leaving !== undefined && leaving.ask === undefined) return await firing($, st, name, leaving.go, true)
+    if (leaving !== undefined && leaving.ask === undefined) {
+      const answer = await firing($, st, name, leaving.go, true)
 
-    const own = leaving?.ask
+      $.ui.log(ranLine(read.shown, answer, true))
 
+      return answer
+    }
+
+    const own = leaving?.ask ?? (await deleteAsk(office, read.sub, name))
     const facts = read.sub === 'allow' ? await office.allowFacts(words(read.args).slice(1)) : { lines: read.sub === 'set' ? await office.setFacts(name, rest) : await office.changeFacts(read.sub) }
 
     if ('error' in facts) return facts.error
@@ -2105,7 +2128,7 @@ async function commandCall($: EngineInterface, st: State, e: object & { agentId?
       return answer
     }
 
-    return await ranForBoss($, st, office, read, 'asked' in facts ? facts.asked : undefined)
+    return await ranForBoss($, st, office, read, true, 'asked' in facts ? facts.asked : undefined)
   } finally {
     answered()
   }

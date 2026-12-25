@@ -279,6 +279,8 @@ describe('what a change must not do in silence', () => {
     expect(calls.test("import { changesFiles, guardTool } from '../src/core/guard'")).toBe(false)
     // Who may start a change, what brings one into an open crew, and what says whose the running turn is.
     for (const line of ['  const proof = hisTurn(st, e.agentId, by)', '    const verdict = kit === undefined ? undefined : judgePlugin(kit, e, $.plugin.root)', '      : createChanger(deps.change, {', '  await noteTurn($, was => withTurn(was, undefined))']) expect(calls.test(line)).toBe(true)
+    // Whether a command of the manager's is put to the owner first: the test for it, what runs without it, and the setting.
+    for (const line of ['    if (!asksFirst(read.group, office.input().crew.manager.ask)) return NO', '    return await ranForBoss($, st, office, read, false)', '      const changed = setAsk(team, ask)', '    const own = leaving?.ask ?? (await deleteAsk(office, read.sub, name))', '    manager: { sessionId, ...askOf(manager.ask) },']) expect(calls.test(line)).toBe(true)
     for (const file of ['src/core/guard.ts', 'src/core/permissions.ts', 'src/core/remote.ts', 'src/core/shapes.ts', 'src/core/kit.ts', 'src/io/kit.ts', 'src/member/kit.ts', 'src/core/window.ts', 'src/io/window.ts', 'src/core/golive.ts', 'src/host/change.ts']) expect(SAFETY_FILES).toContain(file)
     expect(FIXED_PATHS).toEqual(['.claude-plugin', 'hooks/hooks.json'])
   })

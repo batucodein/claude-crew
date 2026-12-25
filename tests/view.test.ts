@@ -360,7 +360,11 @@ describe('buildView', () => {
       action: '',
       canOpen: false,
       compactAt: null,
+      asks: true,
     })
+    // He turned the questions off that stand before a command it runs for him. Of a member there is no such setting.
+    expect(row(tweak(w, d => void (d.crew.manager.ask = false)), MANAGER).asks).toBe(false)
+    expect('asks' in row(w, 'orders')).toBe(false)
   })
 
   test('model and effort are the effective settings; a flag left out reads "default"', () => {

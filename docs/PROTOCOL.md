@@ -96,7 +96,8 @@ review: the manager's sixth tool, which runs the boss's `/crew` commands for him
 - The manager has a sixth tool, `command`: it runs one `/crew` command for the boss, and only in a turn that a
   prompt of his own started. `status`, `spend`, a pause or a stop of one member and `close` run at once; every other
   command it runs first asks him `Run /crew …?`; `init`, `open`, `delete`, the three hook commands and `compact
-  manager` are typed by him alone (10 Commands through the manager; 6, 7, 9, 15, 16).
+  manager` are typed by him alone (10 Commands through the manager; 6, 7, 9, 15, 16). `/crew set manager ask=off` turns
+  those questions off, but for what deletes something or gives rights or money (10, *Turned off*).
 - The last line of the manager's rules names the tool (7).
 - A `/crew` command that the boss did not type (a schedule, a task's notification, another session, a channel or
   another plugin raised it) is not run (10).
@@ -1444,8 +1445,8 @@ not name them in a command at all (the Read tool reads them): deny "That file is
 the team with /crew." A bare word that names one counts as naming it (`jq . crew.json`, `cat harness.json` typed in the
 office folder). (Otherwise a model could give itself `readRepos`, raise a budget, change a member's permission mode or the
 `claude` path with no word of the boss's. What of that a `/crew` command does, the manager's model reaches through
-its tool `command` alone, where the boss says yes to the exact line that runs: section 10, Commands through the
-manager. The file rules here are the same with that tool as without it.)
+its tool `command` alone, where the boss says yes to the exact line that runs, and with the questions off still to every
+line that gives a right, a permission mode, a limit or a budget: section 10, Commands through the manager. The file rules here are the same with that tool as without it.)
 The registry (`<home>/.crew`, section 2) it may read, and not change by a file tool or a command: deny "That is the
 team's office or the crew tool itself; use the crew tools." (Its rows say which session holds which seat. A search of
 the boss's home folder passes over them.)
@@ -1455,8 +1456,8 @@ pointed at one of them by its own path, reading ones included (Read, Grep and Gl
 denial: an instruction is the boss's voice to a seat, and a hook is a command of his that runs around a seat's tool
 calls; neither is a model's to look up or to change, and the lines hold what a command of his wrote. (What the
 manager's model can come to read of them is the answer of `instructions`, through its tool `command` and only after
-the boss chose `Run` for that line; of the hooks nothing, since `hook`, `hooks` and `unhook` are typed by him alone:
-section 10.) The limit: only a plain path is
+the boss chose `Run` for that line, unless he turned the questions off (`ask=off`); of the hooks nothing, since `hook`,
+`hooks` and `unhook` are typed by him alone: section 10.) The limit: only a plain path is
 closed. A search that starts in a folder above the file (`Grep path=<office>`, or a command that names no file,
 `grep -r x .`) is judged as it always was and may show a line of it; closing that would refuse the manager a search
 of its own office. A member needs no rule of its own: all three lie in the office, outside its zone. The same holds for what a session started in the office would load or run: the launcher
@@ -1497,7 +1498,8 @@ text (section 16, Failing closed by kind).
   answer is the tool's result, which the manager's model reads, below, Commands through the manager): `/crew` (open the pane) ·
   `init <product> [folder]` · `open [product|folder]` (section 1) · `delete <product|folder>` (section 20) ·
   `hire <path> [name]` · `hire --custom <name> <job…>` · `fire <name>` (section 20) · `bring <member> [file]` (section 13) ·
-  `set <name> model=… effort=… mode=… tools=… autocompact=… limit=… compactat=…` · `allow <who> <item …>` ·
+  `set <name> model=… effort=… mode=… tools=… autocompact=… limit=… compactat=…` ·
+  `set manager compactat=… ask=on|off` · `allow <who> <item …>` ·
   `deny <who> <item …>` · `permissions [name]` · `catalog [word]` (section 19) ·
   `set <name> base=<branch>` (below, The command for the base) · `fetch [on|off]` (below, The fetch) ·
   `sync <name> [later|done|off]` (below, A sync of a member's core) ·
@@ -1520,7 +1522,11 @@ text (section 16, Failing closed by kind).
   that cannot be shown is a no, with the reason behind it. `compact` and `sync` typed as
   commands do not ask: typing the name is the confirmation. `set <name> compactat=<n|default>` answers `orders:
   compact at 40%` or `orders: compact at default` (the words `compact` and `autocompact` mean the engine's own flag);
-  a value outside 10 to 95: `compactAt is a whole percentage from 10 to 95, or default.` `stop` on a member whose
+  a value outside 10 to 95: `compactAt is a whole percentage from 10 to 95, or default.` `set manager ask=off`
+  answers `manager: ask off · fire, clear, uninstruct, back, allow, limit and budget still ask`, `ask=on` and `ask=default`
+  `manager: ask on` (below, Commands through the manager, *Turned off*). The manager's seat takes these two and no other
+  setting: `nothing set: the manager takes compactat= and ask= · its spend limit: /crew limit manager <usd|none>`, and a
+  member has no `ask`: `ask is the manager's: /crew set manager ask=on|off`. `stop` on a member whose
   window is open answers `<name>: paused; its window stays open` (its runs are stopped; the window is the boss's own
   to close), else `<name>: stopped and paused`. `run` also ends the wait for a window that was asked for and never
   reported.
@@ -1559,7 +1565,8 @@ text (section 16, Failing closed by kind).
   - *The tool.* `command` is the manager's; a member has no such tool. It has one field, `command`: one command as
     the boss types it after `/crew`, on one line (`limit orders 5`). A leading word `/crew` is dropped. Its
     description tells the model, on one line of fewer than 60 words: that it runs one `/crew` command for the boss,
-    only in a turn his prompt started; that `help` lists the forms; that a change first asks him to confirm; to
+    only in a turn his prompt started; that `help` lists the forms; that a change first asks him to confirm, and after
+    `set manager ask=off` only one that deletes something or gives rights or money; to
     write full paths; and to put no quotes around the text of an instruction or of a job. The field's description,
     fewer than 25 words, gives the form with one example.
   - *It runs what the typed command runs.* The typed command and the tool call one function of the text after
@@ -1624,14 +1631,16 @@ text (section 16, Failing closed by kind).
     | `compact manager` | `NOT RUN: your own conversation cannot be compacted from inside its turn. The boss types /crew compact manager.` | The office refuses it while a turn runs anyway |
     | The empty command | The list of forms | The pane is opened by him |
 
-  - *Two groups.* The group is read from the same first word and words that the shared function runs, and it is
+  - *Three groups.* The group is read from the same first word and words that the shared function runs, and it is
     settled before anything runs. Only the forms of the left column run without a question; every other word the
-    function knows asks.
+    function knows asks. The right column asks also where the boss turned the questions off (*Turned off*, below).
 
-    | Runs at once | Asks first |
-    |---|---|
-    | `status`, `spend`, `changes`, `permissions`, `catalog`, `deny`, `pause <name>`, `stop <name>`, `close <work>` | `allow`, `hire`, `fire`, `bring`, `set`, `fetch`, `sync`, `pause all`, `resume`, `run`, `talk`, `compact`, `clear`, `budget`, `limit`, `instruct`, `instructions`, `uninstruct`, `back`, `now` |
+    | Runs at once | Asks first | Always asks |
+    |---|---|---|
+    | `status`, `spend`, `changes`, `permissions`, `catalog`, `deny`, `pause <name>`, `stop <name>`, `close <work>` | `hire`, `bring`, `set <name>` with `model`, `effort`, `autocompact`, `compactat`, `paused` or `base`, `set manager`, `fetch`, `sync`, `pause all`, `resume`, `run`, `talk`, `compact`, `instruct`, `instructions`, `now` | `fire`, `clear`, `uninstruct`, `back`; `allow`, `limit`, `budget`; `set <name>` with any other setting (`limit`, `tools`, `mode`, `push`, `mcp`, `user`), alone or beside one of the middle column |
 
+    A setting that is added later stands in the right column until it is named among those of the middle one. Words
+    behind `set` that cannot be read set nothing, whatever the group: the answer says why.
     The left column loses no conversation, opens no door, removes no brake and starts no paid work: `status` and
     `spend` the model could already read, `close` it could already do with its `work` tool, and a pause or a stop
     of one member is undone with one `resume`. `permissions` and `catalog` name what there is and open nothing, and
@@ -1651,8 +1660,13 @@ text (section 16, Failing closed by kind).
     `bring <name> <file>`, the words before the rest joined the same way, then the rest of the line as the office
     gets it. Under the question for `allow` stand the office's own lines about it: what each member may do then, what is
     given along and why, and what it costs. An `allow` the office would refuse anyway puts no question; the refusal is
-    the answer. `fire` puts the question it puts when it is typed (section 20), with `Cancel` and `Fire`; where the table
-    below says `Run`, it is `Fire` for it.
+    the answer. What deletes something puts the question it puts when it is typed, through the same function: `fire` that
+    of section 20 with `Cancel` and `Fire`, `clear` that of the pane's button with `Cancel` and `Clear`, `uninstruct`
+    `Drop instruction 3? Are you sure?` with the instruction under it, `Cancel` and `Drop`; where the table
+    below says `Run`, it is that label for them. For a name this session knows nothing of, `clear` and `uninstruct` put
+    the question `Run /crew …?`: what another terminal of the same office wrote a moment ago is not known here yet, and
+    the command would find it. Under the question for `set manager ask=off` stands what it gives up: `its
+    commands then run without this question · fire, clear, uninstruct, back, allow, limit and budget still ask`.
 
     ```
     Run /crew allow orders pr mcp:github?
@@ -1679,32 +1693,54 @@ text (section 16, Failing closed by kind).
     its mark as the boss's still holds (the mod compares a count of the main loop's turn starts). Otherwise:
     `NOT RUN: the turn that asked has ended.`
   - *After a no.* Once he answered `Cancel`, or the question was rejected for any reason, no further question of
-    this tool is put until his next prompt: a new turn, or a prompt he types into this one (section 6). A call that would ask answers `NOT
-    RUN: the boss said no to a crew command. Wait for his next prompt.` Calls of the left column still run. A text
+    this tool is put until his next prompt: a new turn, or a prompt he types into this one (section 6). A call of the
+    middle or the right column answers `NOT
+    RUN: the boss said no to a crew command. Wait for his next prompt.`, with the questions off too: the safe side. Calls
+    of the left column still run. A text
     he typed himself is not a no in this sense.
   - *One question at a time.* A second call that would ask waits until the first is answered and then puts its own
-    question: a chain, not a refusal. The chain belongs to the turn: it is dropped when the main loop's turn
+    question: a chain, not a refusal. A call of the middle column stands in the same line with the questions off. The
+    chain belongs to the turn: it is dropped when the main loop's turn
     completes, and a call that comes back after its turn ended answers as "After `Run`" says. The pane's own
-    questions (`compact`, `clear`, `sync`) are not counted.
+    questions (`compact`, `clear`, `sync`) are not counted. (The engine starts the calls of one step one after the other,
+    in the order the model sent them, since the tool does not say that it may run beside itself. So `resume all` and
+    `pause orders` of one step end with orders paused. The chain is for a call that comes in while one still waits.)
+  - *Turned off.* `/crew set manager ask=off` (`crew.manager.ask`, in the file only as `false`; absent = on, so every
+    crew asks until its boss says otherwise) takes the question from the middle column: such a command runs as soon as
+    the checks above let it through and the calls before it in the line are done, also in a session without a terminal. The setting
+    is looked up at that moment, so `set manager ask=on` counts for the very next call. The right column asks all the
+    same, for two reasons:
+    - `fire`, `clear`, `uninstruct` and `back` take away what no command brings back; `back` does it in every crew of the
+      computer. The first three ask when they are typed, and no command asks less through the manager than typed.
+    - `allow`, `limit`, `budget` and the settings of `set` that do the same give rights or money. A member's report rides
+      the boss's own prompt, so a sentence of it could pass for his wish: `allow orders push`, `limit all none`.
+
+    What he gives up is that same sentence for the middle column: a hire, a base, a model, an instruction to a member, a
+    run, a sync, a member let go on that he had paused, a conversation compacted, a
+    file that git does not track (`bring`), and the two lists the guard closes to the model run or show without him, and he reads it in the transcript
+    afterwards. The setting shows in the pane (the switch `ask` of the manager's open row) and in the first line of
+    `/crew permissions`: `manager · ask off · fire, clear, uninstruct, back, allow, limit and budget still ask`. A value written by hand is read as the typed one (`"off"`, `"no"`); one that cannot be read is on: a
+    brake with a wrong value holds.
   - *The list of forms.* What `help`, the empty command and an unknown word answer: one form a line, the forms
     that run at once first, then the forms that ask, then one line that names the commands the boss types himself.
     The typed `/crew` with an unknown word keeps its own one-line list.
   - *What the boss sees.* Every command the tool ran, except the lists `status`, `spend`, `permissions` and
     `catalog`, leaves one line of the mod's own in the transcript: `manager ran /crew <as shown> · <the first line of
-    the answer>`, each of the two parts cut at 200 characters. Of `allow` and `deny` the whole answer stands there, cut
+    the answer>`, each of the two parts cut at 200 characters. Where no question stood before the command this line is
+    the only place he reads it, and the command stands there whole. Of `allow` and `deny` the whole answer stands there, cut
     at 400. A command that was not run leaves none.
   - *The tool never throws.* An error before or after the command ran is answered on one line: `crew command
     failed: <reason>`.
   - *What stays closed.* The guard's file rules are what they were (section 9): the manager's model still cannot
     write `crew.json`, `harness.json` or anything under `.crew/`, nor read the two harness files. Through the tool
-    it reads the list of instructions when the boss said `Run` to `instructions`; the hooks it cannot read at all.
+    it reads the list of instructions when the boss said `Run` to `instructions`, or turned the questions off; the hooks
+    it cannot read at all.
     No hook of the boss's applies to this tool, as to none of Crew's own (section 16), and his guards cannot be
     taken off through it. The mod does not check before the question that this office holds the books: where
     another terminal holds the office, the boss is asked, and the answer is then the office's `the office is not
     ready: …`.
-  - *Not built.* A setting that runs every command with no question (with it, a member's report that rides the
-    boss's prompt could have `allow orders push` or `limit all none` run without the boss); an answer "yes, and do not
-    ask again"; a list of commands that never ask.
+  - *Not built.* A setting that takes the question from the right column too; an answer "yes, and do not
+    ask again"; a list of the boss's own of commands that never ask.
   - *Run, measured, and not run.* The tool was run once with a real session: macOS, Claude Code 2.1.353, the
     manager on Haiku, an office with no members. Asked in plain words for a spend limit, the manager called
     `help` and then `limit manager 40`; the question came up with `Cancel` first, `Run` ran the command and left
@@ -1714,8 +1750,13 @@ text (section 16, Failing closed by kind).
     notification started (the office counts such a turn as the boss's) `status` and `limit manager 41` both
     answered `NOT RUN: this turn was not started by a prompt of the boss's.` Typed, `/crew limit manager none`
     and `/crew status` ran as before. With a guard of his on `mcp__crew__command` (`sh -c` with exit 2), the
-    call was refused with the guard's words, no question came up, and the limit stayed (section 16). Not run:
-    Windows; members (`pause`, `stop`, `hire` through the tool); a
+    call was refused with the guard's words, no question came up, and the limit stayed (section 16). With a stand-in for the
+    model (macOS, Claude Code 2.1.358, two members): the question before `ask=off` with its line, five calls of one step
+    in the order the model sent them (`resume all` before `pause orders`: orders was paused), the questions of
+    `uninstruct` and `clear` from inside the tool, `allow`, `limit` and `set orders mode=…` asked with the questions
+    off, the first line of `/crew permissions`, the switch in the pane, and `claude -p`, where `set` ran and `clear` did
+    not. Not run:
+    Windows; `stop` and `hire` through the tool; a
     turn that team mail started; a prompt folded into a running turn. A probe of one tool that puts the same
     question with the same two labels showed the rest, in a real terminal on macOS:
 
@@ -1873,7 +1914,7 @@ text (section 16, Failing closed by kind).
   - *The view.* A row has the key `head: { branch, commit } | null`. `null`: not known, or no repository. On a
     branch `commit` is `''`. On no branch `branch` is `''` and `commit` is the first 7 chars of the commit's name.
     The record's own keys (`branch`, `commit`, `files`, `names`) are unchanged beside it. The stored view is tagged
-    `view-14` (before the view's key `rights`: `view-13`; before `change`: `view-12`; before the keys `core` and
+    `view-15` (before `asks` in the manager's row: `view-14`; before the view's key `rights`: `view-13`; before `change`: `view-12`; before the keys `core` and
     `coreBase`: `view-11`; before `behind`: `view-10`; before `head`: `view-9`); a view stored under an older tag
     reads as absent. The pane's own state is tagged `pane-7` (before the names that keep their line:
     `pane-6`; before the tab `permissions`: `pane-5`).
@@ -2444,7 +2485,7 @@ text (section 16, Failing closed by kind).
   local target. `fetched` and `failed` are null for a local target, with `gone` and with `missing`. The view
   carries facts and no texts; the pane has no clock, so `daysAgo` (whole calendar days on the machine's own zone,
   0 = today) is worked out where the view is built. The stored view was tagged `view-13` for it, and one test of the
-  wiring pins the tag and the 35 keys of a row together (two of them are `core` and `coreBase`: below, A sync of
+  wiring pins the tag and the keys of a row together (two of them are `core` and `coreBase`: below, A sync of
   a member's core, The view). A look that finds nothing new stores no view.
 
   **What a look may cost.**
@@ -2722,7 +2763,8 @@ text (section 16, Failing closed by kind).
   - *With its next mail.* Nothing is started. The sync rides the next mail the member gets anyway, for the few
     tokens of its text.
 
-  Nothing of a sync starts a run that the boss did not ask for with `now`. The button asks once and offers
+  Nothing of a sync starts a run that the boss did not ask for with `now` (or that the manager's model asks for once he
+  turned its questions off: Commands through the manager, *Turned off*). The button asks once and offers
   both; a typed command is its own yes. The question, where the branch is behind and the folder stands on a
   branch: `Sync payments? It merges origin/main into crew/payments/W-3 and corrects its core.` Else: `Sync
   payments? It corrects its core for origin/main.` Behind the name of a target on a remote that was not fetched
@@ -3005,7 +3047,8 @@ text (section 16, Failing closed by kind).
   working, is at its limit or has a window; a press then answers which of them it is. The second button reads the seat's state: `retry` when it is held or
   waits out a retry, else `resume` when it is paused, else nothing when it is at its limit (the `limit` picker beside
   it is the way out), else `pause`; `retry` and `resume` do what `/crew run` does. An open manager row holds `compact
-  at`, `limit`, `[ compact ]`, a `branch` line above `context` when the office folder lies in a repository, its
+  at`, `limit`, `ask` (`on` or `off`: whether the commands its model runs for the boss ask him first, section 10),
+  `[ compact ]`, a `branch` line above `context` when the office folder lies in a repository, its
   `context` and `spent` lines (it has no record), and its `owes` and `waits` lines, or `nothing open`. A field at the end of the tab hires
   a path. The buttons `compact` and `clear` ask first: `Compact orders? Its chat history is replaced by a summary.`
   with `Cancel` and `Compact`, and `Clear orders? It forgets its chat history. Its notes, its card and its open orders
@@ -3865,7 +3908,7 @@ key). It holds what the office last found valid, and it is what every session go
 | A member's own window | The copy alone, at each prompt and for its pane. Never the boss's file |
 | A run the office started | For its instructions neither: the office puts the list into the run's mail |
 | Every session that holds a seat (the manager's terminal, a member's run, a member's own window) | The copy alone, for its hooks: looked at before each tool call (section 16) |
-| A model | Neither (section 9). The manager's model reads the answer of `instructions`, and only when the boss chose `Run` for it (section 10, Commands through the manager) |
+| A model | Neither (section 9). The manager's model reads the answer of `instructions`, and only when the boss chose `Run` for it or turned the questions off (section 10, Commands through the manager) |
 
 An office that has neither file writes neither: an empty copy is written only where a copy already stands or an id
 was once given.
@@ -3907,8 +3950,8 @@ and answers `harness.json: <what is wrong>` and changes nothing when it is not v
 A command writes the boss's file first (`v`, the instructions with their ids, the checked hooks with their ids
 when the harness has the key; one field per line) and the copy second, so a writer that dies in between leaves a file the next look reads. In a member's
 own session the three words answer what every other word does there (section 10).
-The manager's tool `command` runs the three too, each only after the boss chose `Run` for the line (section 10,
-Commands through the manager). `instructions` asks although it changes nothing: its answer shows the manager's
+The manager's tool `command` runs the three too, each only after the boss said yes to the line (section 10,
+Commands through the manager); with the questions off, `uninstruct` alone still asks. `instructions` asks although it changes nothing: its answer shows the manager's
 model the list that section 9 closes to it as a file. The text of an `instruct` reaches the office as the rest of
 the line, as it does typed, and the question shows that rest as the office gets it.
 
@@ -4581,7 +4624,7 @@ session of the delivered Crew · `already going back · removed: <note>` · `Cre
 left · `no changes` · `not taken back · <reason>`.
 
 When the manager's model runs one of the two for him (section 10, Commands through the manager), the question before it
-says what it does: `removes: <note>` for each change that goes, `puts on: <note>` for what comes in with `now`, `stops:
+(with `ask=off` there is none before `now`) says what it does: `removes: <note>` for each change that goes, `puts on: <note>` for what comes in with `now`, `stops:
 orders` for the members whose run is cut. It says nothing of that where the command would do nothing.
 
 **`/crew changes`** lists them, newest first, each with the day and time of his clock and why it is not on, then the

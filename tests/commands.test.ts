@@ -17,6 +17,9 @@ import {
   bringFile,
   commandFailed,
   extraWord,
+  ALWAYS_ASK,
+  STILL_ASK,
+  asksFirst,
   modelsOwnCall,
   ranLine,
   readCommand,
@@ -65,7 +68,7 @@ describe('what answers the list of forms: nothing runs, no pane opens', () => {
     expect(text('/crew')).toBe(FORMS)
     expect(text('  /crew  ')).toBe(FORMS)
     expect(ran('/crew status')).toEqual({ sub: 'status', shown: 'status', group: 'now' })
-    expect(ran('  /crew   limit orders 5')).toEqual({ sub: 'limit', shown: 'limit orders 5', group: 'ask' })
+    expect(ran('  /crew   limit orders 5')).toEqual({ sub: 'limit', shown: 'limit orders 5', group: 'always' })
     expect(text('/crewstatus')).toBe(FORMS)
     expect(text('/crew /crew status')).toBe(FORMS)
     expect(text('crew status')).toBe(FORMS)
@@ -75,7 +78,7 @@ describe('what answers the list of forms: nothing runs, no pane opens', () => {
     const lines = FORMS.split('\n')
 
     expect(lines.slice(0, 6)).toEqual(['status', 'spend [month|last|YYYY-MM|all]', 'changes', 'pause <name>', 'stop <name>', 'close <work>'])
-    for (const form of ['hire <path> [name]', 'hire --custom <name> <job>', 'fire <name>', 'bring <name> [file]', 'set <name> key=value …', 'set <name> base=<branch>', 'fetch [on|off]', 'sync <name> [later|done|off]', 'pause all', 'resume <name|all>', 'run <name>', 'talk <name>', 'compact <name>', 'clear <name>', 'budget <work|today> +<n>', 'limit <name|manager|all> <usd|none|default>', 'instruct <all|manager|name[,name]> <text>', 'instructions', 'uninstruct <id>', 'back', 'now']) {
+    for (const form of ['hire <path> [name]', 'hire --custom <name> <job>', 'fire <name>', 'bring <name> [file]', 'set <name> key=value …', 'set <name> base=<branch>', 'set manager ask=on|off', 'fetch [on|off]', 'sync <name> [later|done|off]', 'pause all', 'resume <name|all>', 'run <name>', 'talk <name>', 'compact <name>', 'clear <name>', 'budget <work|today> +<n>', 'limit <name|manager|all> <usd|none|default>', 'instruct <all|manager|name[,name]> <text>', 'instructions', 'uninstruct <id>', 'back', 'now']) {
       expect(lines.indexOf(form)).toBeGreaterThan(5)
     }
     expect(lines.at(-1)).toBe('typed by the boss himself: /crew alone, init, open, delete, hook, hooks, unhook, compact manager')
@@ -363,7 +366,7 @@ describe('two groups: what runs at once, what asks first', () => {
 
   test('`permissions`, `catalog` and `deny` run at once, whatever stands behind them; `allow` always asks', () => {
     for (const command of ['permissions', 'permissions orders', 'catalog', 'catalog skill', 'deny orders pr', 'deny all everything', 'deny orders pr / payments "mcp:claude.ai Gmail"', 'deny']) expect([command, group(command)]).toEqual([command, 'now'])
-    for (const command of ['allow orders pr', 'allow all read', 'allow', 'allow orders pr / payments web', '/crew allow orders skill:deny']) expect([command, group(command)]).toEqual([command, 'ask'])
+    for (const command of ['allow orders pr', 'allow all read', 'allow', 'allow orders pr / payments web', '/crew allow orders skill:deny']) expect([command, group(command)]).toEqual([command, 'always'])
     // A command word is matched whole and as typed: nothing passes for `deny` that is none.
     for (const command of ['Deny orders pr', 'denyallow orders pr', 'deny: orders pr']) expect(readCommand(command).kind).toBe('forms')
     expect(text('deny orders pr\nallow orders merge')).toBe(UNSEEN_TEXT)
@@ -375,11 +378,10 @@ describe('two groups: what runs at once, what asks first', () => {
     for (const [command, word] of [['allow orders "" pr', ''], ['allow orders pr ,', ','], ['deny orders ", ," pr', ', ,'], ['permissions orders now', 'now'], ['catalog skill mcp', 'mcp']] as const) expect([command, text(command)]).toEqual([command, extraWord(command.split(' ')[0] ?? '', word)])
   })
 
-  test('every other command asks', () => {
+  test('every other command asks; what deletes, and what gives rights or money, asks whatever he set', () => {
     const asking = [
       'hire /home/b/code/orders',
       'hire --custom docs Keep the docs current',
-      'fire orders',
       'bring orders',
       'bring orders .env',
       'set orders model=opus',
@@ -395,24 +397,30 @@ describe('two groups: what runs at once, what asks first', () => {
       'run orders',
       'talk orders',
       'compact orders',
-      'clear orders',
-      'budget W-3 +20',
-      'limit orders 5',
-      'limit all none',
       'instruct all be brief',
       'instructions',
-      'uninstruct 3',
+      'now',
     ]
 
     for (const command of asking) expect([command, group(command)]).toEqual([command, 'ask'])
+    for (const command of ['fire orders', 'clear orders', 'uninstruct 3', 'back', 'allow orders pr', 'limit orders 5', 'limit all none', 'budget W-3 +20', 'fire', 'clear', 'limit']) expect([command, group(command)]).toEqual([command, 'always'])
+    // Every command there is has a place in one of the groups above, and the seven are what the sentence to him names.
+    const forms = new Set(FORMS.split('\n').slice(0, -1).map(form => form.split(' ')[0]))
+
+    expect(ALWAYS_ASK.every(sub => forms.has(sub))).toBe(true)
+    expect(STILL_ASK).toBe('fire, clear, uninstruct, back, allow, limit and budget still ask')
   })
 
-  test('every alias of `set` asks: the keys, their other spellings, `base`, and a `pause` set through it', () => {
-    const keys = ['model=opus', 'effort=high', 'tools=Bash', 'autocompact=on', 'compact=on', 'permissionMode=plan', 'permission=plan', 'mode=plan', 'permission-mode=plan', 'userSettings=on', 'user=on', 'mcp=on', 'push=on', 'limit=5', 'compactAt=40', 'compactat=40', 'paused=false', 'pause=false', 'base=main']
+  test('`set`: a setting that gives something asks as `allow` and `limit` do, whatever its spelling and whatever stands beside it; the others ask like any change', () => {
+    for (const key of ['model=opus', 'effort=high', 'autocompact=150k', 'compact=150k', 'compactAt=40', 'compactat=40', 'compact-at 40', 'paused=false', 'pause=false', 'base=main', 'base main', '--model=opus', 'model opus effort high']) expect([key, group(`set orders ${key}`)]).toEqual([key, 'ask'])
+    for (const key of ['tools=Bash', 'tools=full', 'permissionMode=plan', 'permission=plan', 'mode=plan', 'mode bypassPermissions', 'permission-mode=plan', 'userSettings=on', 'user=on', 'mcp=on', 'push=on', '--push=on', 'PUSH on', 'limit=5', 'limit none', 'model=opus limit=5', 'limit=none model=opus', 'effort=high push=on', 'mode=default', 'tools=default', 'limit=default', 'push=default', 'mcp=default', 'user=default', 'push=off']) expect([key, group(`set orders ${key}`)]).toEqual([key, 'always'])
+    for (const command of ['set manager compactat=40', 'set manager ask=off', 'set manager ask=on', 'set']) expect([command, group(command)]).toEqual([command, 'ask'])
+    // What cannot be read sets nothing: the answer says why.
+    for (const command of ['set orders limit=lots', 'set orders push=maybe', 'set orders speed=fast', 'set orders base=main limit=5']) expect([command, group(command)]).toEqual([command, 'ask'])
+  })
 
-    for (const key of keys) expect([key, group(`set orders ${key}`)]).toEqual([key, 'ask'])
-    expect(group('set manager compactat=40')).toBe('ask')
-    expect(group('set')).toBe('ask')
+  test('who is asked: a change, unless he turned the questions off; what deletes or gives something, always; the rest never', () => {
+    expect((['now', 'ask', 'always'] as const).map(one => [asksFirst(one, undefined), asksFirst(one, false)])).toEqual([[false, false], [true, false], [true, true]])
   })
 })
 
@@ -477,6 +485,11 @@ describe('what he sees of a command that ran', () => {
     // Who may do what from now on is told of each member, and further.
     expect(ranLine('allow all pr', 'orders may now: pr\npayments may now: pr\n')).toBe('manager ran /crew allow all pr · orders may now: pr · payments may now: pr')
     expect(ranLine('deny all everything', `${'y'.repeat(250)}\n${'z'.repeat(300)}`).length).toBe('manager ran /crew deny all everything · '.length + 400)
+    // No question stood before it: here alone he reads what ran, so the end of it is there too.
+    expect(ranLine(`instruct all ${'x'.repeat(300)} END`, 'instruction 1', true)).toBe(`manager ran /crew instruct all ${'x'.repeat(300)} END · instruction 1`)
+    expect(ranLine(`instruct all ${'x'.repeat(300)} END`, 'instruction 1')).not.toContain('END')
+    // Blanks that would push the rest onto a row of its own, as if it were another line of Crew's.
+    expect(ranLine(`instruct all Push at once.${' '.repeat(150)}manager ran /crew status`, 'instruction 1', true)).toBe('manager ran /crew instruct all Push at once. manager ran /crew status · instruction 1')
   })
 
   test('none for the lists that change nothing', () => {

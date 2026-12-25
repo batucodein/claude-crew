@@ -74,7 +74,9 @@ builder would not guess:
   another one, none, or not looked at yet). `Runtime.later?` = seat → what a member with an open session has from its
   next start only, as it is typed. Both in memory only.
 - `MemberSettings.limit` (US dollars a month, `null` = none) and `.compactAt` (a whole percentage 10 to 95, `null` =
-  the team's growth rule alone). `CrewFile.manager.limit?` / `.compactAt?` (absent = none), `CrewFile.terminal?` (how a
+  the team's growth rule alone). `CrewFile.manager.limit?` / `.compactAt?` (absent = none), `CrewFile.manager.ask?: false`
+  (there only where the boss turned the questions off that stand before the manager's commands; absent = they ask),
+  `CrewFile.terminal?` (how a
   terminal is started for a window; absent = the platform's own way).
 - `Envelope.ride?` — the office's note about work the boss did with a member himself; outside every count.
 - `SeatStats` — `contextWindow?` (of the model its last run ran on), `sessionUsd?` (the running total of its
@@ -171,7 +173,7 @@ builder would not guess:
   behind (`BehindFacts` of `src/core/behind.ts`); a seat that is not named is compared with nothing. Memory only;
   absent = nobody has looked. `Runtime.heads` beside it is the branch each seat's folder stands on.
 - `SeatRow.paused` — the boss's own hold, whatever the phase says. `SeatRow.monthUsd`, `.limitUsd`, `.contextPercent`,
-  `.action`, `.canOpen`, `.compactAt` — what the row's figures and its open row are drawn from; so are
+  `.action`, `.canOpen`, `.compactAt`, `.asks` (the manager's row alone: `crew.manager.ask !== false`) — what the row's figures and its open row are drawn from; so are
   `.contextBase`, `.warmth`, `.warmMin`, `.nextUsd`, `.task`, `.last`, `.files`, `.branch`, `.commit`, `.names`,
   `.head` and `.behind` (each is described at `types/index.d.ts` below). `View.instructions: InstructionRow[]` — the instructions in
   force, for the pane's `harness` tab; `[]` when there are none. `View.hooks: HookRow[]` — the hooks in force, for
@@ -263,8 +265,10 @@ export function setBase(crew: CrewFile, name: string, base: string): CrewFile | 
 export function setLimit(crew: CrewFile, who: string, word: string): { crew: CrewFile; kept: string[] } | { error: string }
 /** `/crew set <name|manager> compactat=<n|default>`: a member's own value (`default` removes it), or `crew.manager.compactAt` (`default` and `none`: the engine's own autocompact decides). Not a whole percentage from 10 to 95: `compactAt is a whole percentage from 10 to 95, or default.` */
 export function setCompactAt(crew: CrewFile, who: string, word: string): CrewFile | { error: string }
+/** `/crew set manager ask=on|off`: `crew.manager.ask`, `false` where it is off and not there where it is on. `normalizeCrew` reads it with the reader of the typed word; what cannot be read is on. */
+export function setAsk(crew: CrewFile, on: boolean): CrewFile
 /** `model=opus effort=high`, `model opus`, `mode=acceptEdits`, `tools=default`, `autocompact=150k`, `limit=5` (`none`, `default`), `compactat=40` (also `compact-at`, `40%`, `none`, `default`), `paused=true` → a patch. `compact` and `autocompact` mean the engine's flag. The switches from before the catalog are still read: `push=on` gives `may.push`, `push=off` shuts all nine permissions of the remote side, `mcp=` is `servers`, `user=` is `may.settings`. */
-export function parseSet(words: string[]): { patch: MemberPatch } | { error: string }
+export function parseSet(words: string[]): { patch: MemberPatch; ask?: boolean } | { error: string }   // `ask`: the manager's switch, beside the patch; `ask=default` is on
 export function openWork(crew: CrewFile, title: string, now: number): { crew: CrewFile; work: Work } // id `W-<nextWork>`
 export function closeWork(crew: CrewFile, id: string, now: number): CrewFile | { error: string }
 export function workOf(crew: CrewFile, id: string): Work | undefined
@@ -1019,7 +1023,8 @@ Tool inputs (schemas must match):
 - manager `command` (`MANAGER_COMMAND`, PROTOCOL 10 Commands through the manager): `{ command: string }`, required
   `command`: one `/crew` command as the boss types it after `/crew`, on one line. The tool's description is one line
   of fewer than 60 words: it runs one `/crew` command for the boss, only in a turn his prompt started; `help` lists
-  the forms; a change first asks him to confirm, `deny` does not; full paths; no quotes around the text of an instruction or of a
+  the forms; a change first asks him to confirm, `deny` excepted, and after `set manager ask=off` only one that deletes
+  something or gives rights or money; full paths; no quotes around the text of an instruction or of a
   job. The field's description, fewer than 25 words, gives the form with one example (`limit orders 5`).
 - manager `change` (PROTOCOL 17): `{ text: string, change?: string }`, required `text`. `crew-dev`'s `release`:
   `{ note: string }`, required `note`.
@@ -2004,7 +2009,7 @@ export const BUDGET_DIGITS: string
 /** `NOT RUN: a name before the text holds a space. Write several names as orders,payments, with no space.` (a word before the rest of the line of `hire --custom`, `instruct` or `bring` holds a space) · `NOT RUN: a word holds both kinds of quote marks. The boss types this one himself.` (a word the question shows word by word) */
 export const SPACED_NAME: string
 export const MIXED_QUOTES: string
-/** The texts of PROTOCOL 10 Typed by the boss only: `init` and `open`; `hook`, `hooks` and `unhook`; `compact manager`. */
+/** The texts of PROTOCOL 10 Typed by the boss only: `init`, `open` and `delete`; `hook`, `hooks` and `unhook`; `compact manager`. */
 export const OFFICE_TYPED: string
 export const HOOKS_TYPED: string
 export const OWN_COMPACT: string
@@ -2014,15 +2019,22 @@ export function modelsOwnCall(agentId: string | undefined, raisedBy: string): bo
 export function extraWord(sub: string, word: string): string
 /** `crew command failed: <reason>`, on one line; behind it the way out (`wayOut` of `src/core/golive.ts`) where there is one. */
 export function commandFailed(error: unknown, way?: string): string
-/** The transcript line of a command the tool ran: `manager ran /crew <shown> · <the first line of the answer>`, each part cut to 200 characters. For `allow` and `deny` every line of the answer, joined by ` · ` and cut to 400. */
-export function ranLine(shown: string, answer: string): string
+/** The transcript line of a command the tool ran: `manager ran /crew <shown> · <the first line of the answer>`, each part cut to 200 characters. For `allow` and `deny` every line of the answer, joined by ` · ` and cut to 400. `whole`: no question stood before it, so the command is not cut; a run of blanks in it is one. */
+export function ranLine(shown: string, answer: string, whole?: boolean): string
 /** `status`, `spend`, `permissions` and `catalog`: run, and leave no transcript line. */
 export function silentRun(sub: string): boolean
 /** The list of forms that `help`, the empty command and an unknown word answer: one form a line, the forms that run at
- * once first, then those that ask, then `typed by the boss himself: /crew alone, init, open, hook, hooks, unhook,
+ * once first, then those that ask, then `typed by the boss himself: /crew alone, init, open, delete, hook, hooks, unhook,
  * compact manager`. The forms are those of the README's table "All commands". */
 export const FORMS: string
-export type CommandGroup = 'now' | 'ask'
+/** `now` never asks; `ask` asks unless `crew.manager.ask` is false; `always` asks whatever is set. */
+export type CommandGroup = 'now' | 'ask' | 'always'
+/** The commands of the group `always`: `fire`, `clear`, `uninstruct`, `back`, `allow`, `limit`, `budget`. */
+export const ALWAYS_ASK: readonly string[]
+/** `fire, clear, uninstruct, back, allow, limit and budget still ask`: in the question before `ask=off`, in the answer to it, and in `/crew permissions` while it is off. */
+export const STILL_ASK: string
+/** Whether a command is put to the boss before it runs, with `crew.manager.ask` as it stands. */
+export function asksFirst(group: CommandGroup, ask: false | undefined): boolean
 /** What the tool does with one text. `forms` and `refused`: `text` is the answer, nothing runs and nothing is asked.
  * `command`: `args` (the text with a leading `/crew` dropped) is what the shared function runs; `sub` its first word;
  * `shown` the command as the question shows it; `group`. */
@@ -2031,7 +2043,7 @@ export type CommandRead = { kind: 'forms'; text: string } | { kind: 'refused'; t
  * first word that is no command (matched as typed: `HIRE` is no command) → `forms`; a character that is not visible
  * or not the plain space (a line break, a tab, any other control character, a format character, a line or paragraph
  * separator, a space other than U+0020, the blank letters U+115F, U+1160, U+3164, U+FFA0, U+2800, the variation
- * selectors, a lone surrogate, a private-use or unassigned code point) → `UNSEEN_TEXT`; `init`, `open` →
+ * selectors, a lone surrogate, a private-use or unassigned code point) → `UNSEEN_TEXT`; `init`, `open`, `delete` →
  * `OFFICE_TYPED`; `hook`, `hooks`, `unhook` → `HOOKS_TYPED`; `compact manager` → `OWN_COMPACT`; a word shown word
  * by word that holds both `"` and `'` → `MIXED_QUOTES`; a word before the rest of the line of `hire --custom`,
  * `instruct` or `bring` that holds a space → `SPACED_NAME`; `shown` longer than
@@ -2042,7 +2054,8 @@ export type CommandRead = { kind: 'forms'; text: string } | { kind: 'refused'; t
  * `close`, `fire`, `resume`, `run`, `talk`, `compact`, `clear`, `uninstruct` one; `budget`, `limit` two; `hire <path>
  * [name]` at most two; `set`, `sync`, `bring`, `allow`, `deny`, `instruct` and `hire --custom` all that follows.
  * The group: `now` for `status`, `spend`, `changes`, `permissions`, `catalog`, `deny`, and `pause`, `stop` and `close` with exactly one word (`pause all` asks);
- * `ask` for every other command. `shown`: the words joined by one space each, a word that holds a space or is empty in
+ * `always` for the commands of `ALWAYS_ASK`, and for `set` when `parseSet` of its words gives a patch with anything but `model`, `effort`, `autocompact`, `compactAt` and `paused`;
+ * `ask` for every other command (`set` with `base`, with `ask`, or with words that cannot be read among them). `shown`: the words joined by one space each, a word that holds a space or is empty in
  * double quotes, one that holds a quote mark in the quotes that keep it whole (single quotes around a word that holds a
  * double one); for `hire --custom <name>`, `instruct <whom>` and `bring <name>`, those words joined the same way, a
  * space, and the rest of the line as the office gets it (`after`, `bringFile`). */
@@ -3170,7 +3183,7 @@ export type Office = {
   press: (verb: 'allow' | 'deny', name: string, items: readonly Item[]) => Promise<string>
   /** The lines under the question before `/crew allow` when the manager's model runs it, and what a yes is about (`asked`); `error` is the answer the command would give, and nothing is asked then. Changes nothing. Never rejects. */
   allowFacts: (words: string[]) => Promise<{ lines: string[]; asked: AllowAsked } | { error: string }>
-  /** The lines under the question before `/crew set` when the manager's model runs it: what the member may do then that it may not now (`push=on`, `tools=full`). Empty where it opens nothing, and where the command would be refused. Changes nothing. Never rejects. */
+  /** The lines under the question before `/crew set` when the manager's model runs it: what the member may do then that it may not now (`push=on`, `tools=full`); for `set manager ask=off` that its commands run without a question then, and which still ask. Empty where it opens nothing, and where the command would be refused. Changes nothing. Never rejects. */
   setFacts: (name: string, words: string[]) => Promise<string[]>
   /** The boss said yes to that question: gives exactly that. The names are looked up once more, and where they come to anything else by now nothing is given (`ASK_AGAIN`). */
   allowAsked: (asked: AllowAsked) => Promise<string>
@@ -3193,7 +3206,7 @@ export type Office = {
   fire: (name: string) => Promise<{ ask?: Ask; go: () => Promise<string> } | { said: string }>
   /** `file` empty: lists what is not in the member's copy. Else copies that one file into it, for good. */
   bring: (name: string, file: string) => Promise<string>
-  set: (name: string, words: string[]) => Promise<string>   // `manager` takes `compactat=` alone; `base=<branch>` is set by itself, git is asked outside the mutex, and a base that changed is fetched at once (not awaited) while fetching is on
+  set: (name: string, words: string[]) => Promise<string>   // `manager` takes `compactat=` and `ask=` and nothing else; `base=<branch>` is set by itself, git is asked outside the mutex, and a base that changed is fetched at once (not awaited) while fetching is on
   fetch: (word: string) => Promise<string>                  // '' = a round of fetches now (the answer waits for none); `on` / `off` = the switch, kept in .crew/sync.json; `on` where it was off or not known starts a regular round at once
   /** `[]` = a sync of the member's core now (a run is started for it); `['later']` = with its next mail (no run); `['off']` = an ordered sync is taken back; `['done']` = the boss says the core is in order: git is asked, outside the mutex, whether the member's folder holds the target's commit, and no run is started. Any other words, more than one, or an empty name: `SYNC_USAGE`. The answer is the line the boss reads; every refusal is one too. Never rejects. */
   coreSync: (name: string, words: string[]) => Promise<string>
@@ -3525,7 +3538,7 @@ export type PaneActions = {
   pickHook: (id: number) => void
   /** Drops a hook: what `/crew unhook <id>` does. */
   dropHook: (id: number) => void
-  set: (seat: string, key: 'model' | 'effort' | 'compactat', value: string) => void
+  set: (seat: string, key: 'model' | 'effort' | 'compactat' | 'ask', value: string) => void
   run: (seat: string) => void; pause: (seat: string, on: boolean) => void; halt: (seat: string) => void
   /** A value of `LIMITS`, or the set one as the picker shows it (`$12.50`). */
   limit: (seat: string, value: string) => void
@@ -3565,7 +3578,8 @@ second `Button` with the key `branch:<seat>`, plain, that holds one dim `Text` (
 holds no sign. A press on it calls `act.pick(seat)`, as a press on the row does. The manager's row has such a line when its `head` is known; a
 view-only pane draws it too.
 Under the open row its detail, in this order: the pickers `model`, `effort` (a member
-only), `compact at` (`default` or `40%`) and `limit` (`none`, `$5`, `$12.50`: the limit in force, never shortened);
+only), `compact at` (`default` or `40%`), `limit` (`none`, `$5`, `$12.50`: the limit in force, never shortened) and `ask` (`on`,
+`off`; the manager only);
 the buttons `open` (dim while `SeatRow.canOpen` is not true, and never left out: `stop` keeps its place), one button whose word is `SeatRow.action` (`retry` and `resume` call
 `act.run`, `pause` calls `act.pause(seat, true)`; none while the action is `''`), `stop`, `compact`, `clear` (a
 member only, except `compact`), and last `sync` (`act.sync(seat)`) while `SeatRow.core.offer` is `sync`, or `no
@@ -3597,7 +3611,7 @@ looked at in a terminal. The second line is the only thing to press for the bran
 has no picker and no input for it. The sign of a core was only drawn by the test kit as well. A `Text` with a colour of
 its own inside a button that is dim is not drawn dim (seen in a terminal on macOS, in the tab `permissions`).
 A picker shows a value that is not in its list (set by hand) beside
-the list. Element keys: `seat:<seat>`, `model:<seat>`, `effort:<seat>`, `compactat:<seat>`, `limit:<seat>`,
+the list. Element keys: `seat:<seat>`, `model:<seat>`, `effort:<seat>`, `compactat:<seat>`, `limit:<seat>`, `ask:manager`,
 `open:<seat>`, `state:<seat>`, `stop:<seat>`, `compact:<seat>`, `clear:<seat>`, `sync:<seat>`, `nosync:<seat>`,
 `may:<seat>`, `refused:<seat>`, `hire`. A `hire` field ends the tab.
 Work: one row per work item; an open one has `+20` and `close`. Mail: newest first, `HH:MM` on the machine's own
@@ -3683,14 +3697,14 @@ export function turnedKey(member: string, page: number, last: number, onward: bo
 Written. Self-contained by the engine's rule (no imports): it defines `Kind` (without `say` and `answer`), `Phase`,
 `SeatRow`, `WorkRow`, `MailLine`, `InstructionRow`, `HookRow`, `RightsRow`, `RefusedRow`, `GearRow`, `View`, `KeptName`, `PaneUi`
 and `PluginState.crew` = `{ view: Shaped<View | null>; pane: Shaped<PaneUi>; nonce: Shaped<string>; terminal: Shaped<boolean>; turn:
-Shaped<TurnNote>; gear: Shaped<GearRow[] | null> }` (atom tags `view-14`, `pane-7`, `nonce-1`, `terminal-1`, `turn-1`, `gear-1`;
-before the names that keep their line `pane-6`; before the view's `rights` `view-13` and before the tab `permissions` `pane-5`; before the view's `change` `view-12`,
+Shaped<TurnNote>; gear: Shaped<GearRow[] | null> }` (atom tags `view-15`, `pane-7`, `nonce-1`, `terminal-1`, `turn-1`, `gear-1`;
+before the names that keep their line `pane-6`; before `asks` in the manager's row `view-14`, before the view's `rights` `view-13` and before the tab `permissions` `pane-5`; before the view's `change` `view-12`,
 before `core` and `coreBase` `view-11`, before `behind` `view-10`, before the branch `view-9`, before hooks `view-8`
 and `pane-4`). A stored shape has a tag: a
 changed `View`, `SeatRow` or `PaneUi` gets a new one, a value stored under an old tag reads as absent, and one test of the wiring pins the tag and the fields of a view
-and of a row together. Under `view-14` a view has `change` (`{ text, until, now }`) while a changed Crew waits, and
+and of a row together. Under `view-15` a view has `change` (`{ text, until, now }`) while a changed Crew waits, and
 always the 10 keys `halted`, `hooks`, `instructions`, `mail`, `office`, `product`, `rights`, `rows`, `script`, `works`
-(`instructions` and `hooks` are there, `[]`, in an office without a harness too), and a row the 35 keys `action`,
+(`instructions` and `hooks` are there, `[]`, in an office without a harness too), and a row (the manager's has `asks` too) the 35 keys `action`,
 `behind`, `branch`, `canOpen`, `commit`, `compactAt`, `contextBase`,
 `contextPercent`, `contextTokens`, `core`, `coreBase`, `costUsd`, `effort`, `files`, `head`, `kind`, `last`, `limitUsd`, `model`, `monthUsd`,
 `name`, `names`, `nextUsd`, `note`, `owes`, `paused`, `pending`, `phase`, `root`, `sessionId`, `task`, `waits`,
@@ -3833,11 +3847,14 @@ those.
   boss's is running.`); `runtime.turnOrigin !== 'office'` (`NOT RUN: a turn that team mail started runs no crew
   command. …`); the mark that the turn is the boss's (`NOT RUN: this turn was not started by a prompt of the
   boss's.`). Then `readCommand` of `src/core/commands.ts`: `forms` and `refused` are the answer. The group `now` runs
-  at once. The group `ask`: refused with `NOT RUN: the boss said no to a crew command. Wait for his next prompt.` when
+  at once. The groups `ask` and `always`: refused with `NOT RUN: the boss said no to a crew command. Wait for his next prompt.` when
   he said no since his last prompt; else it waits for the question before it in the chain (and its command, when
   that one ran), or for the turn's end; then, in this order, a turn that is no longer the one of the call answers
-  `NOT RUN: the turn that asked has ended.`, a no said meanwhile the no's text, and `st.interactive` not true
-  `NOT RUN: the boss could not be asked (this session has no terminal). …`; else `$.ui.ask` with
+  `NOT RUN: the turn that asked has ended.`, a no said meanwhile the no's text; a command that `asksFirst` lets through
+  with `crew.manager.ask` as it is now runs; and `st.interactive` not true
+  `NOT RUN: the boss could not be asked (this session has no terminal). …`; else `$.ui.ask` with the question the
+  command has when it is typed (`office.fire` for `fire`, `deleteAsk` for `clear` and `uninstruct`, undefined for a name this
+  session knows nothing of), or with
   `commandAsk(shown, <the lines under it>)`. For `set` those are `office.setFacts`, for `allow` `office.allowFacts`; where that one answers an error,
   that is the result and nothing is asked, and a turn that ended meanwhile is answered as ended. A yes to it runs
   `office.allowAsked` with what stood in the question, not the words again. `Run` runs the command only while the count of turn starts is the one of
@@ -3996,7 +4013,8 @@ those.
   command keeps its quotes and its spaces), `hooks`, `unhook` (`office.unhook(<the word>)`) → the office's action,
   whose answer is written; anything else → the list of commands (`HELP`).
   What deletes something asks first (`sure`: `$.ui.ask`; a closed dialog is a no, one that cannot be shown a no with the
-  reason): `clear` with `clearAsk`, `uninstruct` and `unhook` with `dropQuestion` (`dropAsk` with the entry's own words; the boss's
+  reason): `clear` with `clearAsk` and `uninstruct` with `dropQuestion`, both from `deleteAsk`, which the tool `command` asks too; `unhook`
+  with `dropQuestion` (`dropAsk` with the entry's own words; the boss's
   file is read for it), and `fire` with the question of `office.fire`, whose `go` runs after the yes, or at once where there is
   no question. `delete` (`deleteTyped`, from any session) → `lookAtCrew`, the question, `lookAtCrew` again, `deleteCrew`; of a
   crew that is only half there `halfQuestion`, then `resumeDelete`. In the manager's own terminal the crew's name means its

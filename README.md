@@ -83,7 +83,9 @@ Both lines were run on macOS (Claude Code 2.1.358, with the marketplace in a fol
 with this version, with the same members and conversations. They were not run on Windows yet. A clone is updated with
 `git pull` in its folder.
 
-This is version 0.1.5. A member that you let go takes its files with it, `/crew delete` removes a whole crew, and every
+This is version 0.1.6. You can turn off the questions that stand before the manager's commands ("Commands in plain
+words", Turning the questions off); until you do, a crew asks as before. 0.1.5 was the first in which a member that you
+let go takes its files with it, `/crew delete` removes a whole crew, and every
 command that deletes something asks first ("Let a member go, or delete a crew"). 0.1.4 was the first in which you say
 what each member may do ("What a member may do"), 0.1.3 the first with a member that changes Crew itself ("Change Crew
 itself"), 0.1.2 the first in which the manager runs `/crew` commands for you ("Commands in plain words"). After an
@@ -812,11 +814,13 @@ act. What you can do in advance stands in the same open row:
 | `[ sync ]` | Only where a sync of the member's core has something to do. Asks once: `Sync catalog? It merges origin/main into crew/catalog/W-3 and corrects its core.` with the answers `no`, `now · from ~$3.68` and `with its next mail` ("A sync of a member's core") |
 | `[ no sync ]` | In its place while a sync is ordered and not sent yet: takes the order back. It does not ask |
 
-The manager's open row has `compact at:`, `limit:` and `[ compact ]`. The buttons `compact`, `clear` and `sync` ask
+The manager's open row has `compact at:`, `limit:`, `ask:` (whether the commands it runs for you ask first, `on` or
+`off`; "Commands in plain words", Turning the questions off) and `[ compact ]`. The buttons `compact`, `clear` and `sync` ask
 first. The answer that does nothing stands first, so a second Enter by mistake changes nothing. The typed commands
 `/crew compact` and `/crew sync` do not ask, because typing the name is the confirmation. `/crew clear` asks like its
 button: the chat history it deletes does not come back. The same three asked of the manager in plain words ask first,
-like every command of the manager's that changes something ("Commands in plain words").
+like every command of the manager's that changes something ("Commands in plain words"). With the manager's questions off,
+`clear` still asks.
 
 **Keys.** `/crew` gives the pane the keyboard, and so does Tab (while the prompt shows a suggestion, Tab takes the
 suggestion instead). The arrow keys move between rows, Enter opens a row, Tab then steps through its controls in the
@@ -1168,7 +1172,8 @@ Where no run of the member can start now, the answer `now` is left out and the q
 next mail.` The other reasons read `It is at its spend limit`, `It is in error`, `Its window is open` and `It is
 open in another terminal`. Nothing of a sync ever starts a run that you did not ask for with `now`. The typed
 commands do not ask: typing the name is the yes. When you ask the manager for a sync in plain words, Crew asks you
-`Run /crew sync payments?` first, and your `Run` is the `now` ("Commands in plain words").
+`Run /crew sync payments?` first, and your `Run` is the `now` ("Commands in plain words"). With the manager's questions
+off (`/crew set manager ask=off`) it orders the sync without your `Run`.
 
 **What the member is told.** The office writes the sync into the mail as a part of its own, in front of the
 messages. No model is asked to write it:
@@ -1494,7 +1499,8 @@ time you save it and it is still wrong. A file you delete takes every instructio
 once it has been gone for ten seconds. Neither file is for a model: the manager's model is refused both, for reading too, and a member is kept
 out of the office's files altogether. (One gap is known: a search the manager's model starts in a folder above the file can show
 a line of it.) What the manager's model can read of your instructions is the list `/crew instructions` prints, and
-only after you said `Run` to that line ("Commands in plain words"); your hooks it cannot read at all.
+only after you said `Run` to that line, or without a question when you turned the questions off ("Commands in plain
+words"); your hooks it cannot read at all.
 
 With no `harness.json` in the office nothing of this section runs: every prompt and every answer is what it was
 before instructions existed.
@@ -1912,7 +1918,8 @@ a prompt in a member's own window; a piece of context near 100,000 characters.
 ## Commands in plain words
 
 Most `/crew` commands can also be said to the manager. Its model has a tool for it, `command`, that runs one `/crew`
-command for you. A command that changes something asks you first.
+command for you. A command that changes something asks you first. You can turn that off for a crew ("Turning the
+questions off", below).
 
 **One example.** You type to the manager: *"raise the limit of orders to 5 dollars"*.
 
@@ -1954,13 +1961,14 @@ the model does the typing, and you say yes to the exact line that runs.
 
 **The question** is `Run /crew <the command>?`. It shows the command as Crew read it, not the text the model sent,
 so what you read is exactly what runs. Under the question for `allow` stand Crew's own lines about what the members may
-do then and what it costs. `fire` has a question of its own, which names what will be lost ("Let a member go, or delete a
-crew"). `Cancel` stands first. There is no time limit: the manager's turn waits for you.
+do then and what it costs. `fire`, `clear` and `uninstruct` put the question they put when you type them, which names
+what will be lost, and their yes is `Fire`, `Clear` or `Drop`. `Cancel` stands first. There is no time limit: the
+manager's turn waits for you.
 
 | You answer | What happens |
 |---|---|
 | `Run` | The command runs, and the manager reads its answer |
-| `Cancel` (a bare Enter picks it), or you close the dialog with Esc | Nothing runs. That is a no, and it ends the questions: the manager puts no further one until your next prompt. Commands that run at once still run |
+| `Cancel` (a bare Enter picks it), or you close the dialog with Esc | Nothing runs. That is a no, and it ends the questions: the manager puts no further one until your next prompt. The commands of the first column still run: `status`, `pause <name>` and the others there |
 | A text you type yourself | Nothing runs. The manager reads your words and follows them. This is not a no in the sense of the row above |
 | Nothing, because the question cannot be put: the session has no terminal (started with `claude -p`), or Claude Code refused to show it | Nothing runs. The manager tells you the line to type. A refused question counts as a no, as in the second row |
 
@@ -1970,6 +1978,43 @@ your own answer, so nothing runs.
 
 When the manager wants two commands that ask, you get the questions one after the other, never two at once. A `Run`
 you give after the turn that asked has ended (you interrupted it meanwhile) runs nothing.
+
+**Turning the questions off.** You hire three members and give each another base: that is six questions. If that is too
+many for you, type this once in the crew:
+
+```
+/crew set manager ask=off
+```
+
+It answers `manager: ask off · fire, clear, uninstruct, back, allow, limit and budget still ask`. From then on the commands of
+the second column run as soon as the manager sends them: *"hire the search service"* hires it. Each leaves its line in the
+transcript, with the whole command in it. The setting is this crew's alone and stays until you change it. `/crew set
+manager ask=on` brings the questions back. In the pane it is the switch `ask:` in the manager's open row, and while it is
+off `/crew permissions` begins with a line that says so. Said to the manager, turning it off asks you once; turning it on
+runs at once.
+
+Seven commands ask you all the same:
+
+| Still asks | Why |
+|---|---|
+| `fire`, `clear`, `uninstruct`, `back` | What they delete does not come back: a member, a conversation, an instruction, a change to Crew itself. The first three ask when you type them, too |
+| `allow`, `limit`, `budget` | They give a member rights or money. So can `set`: with `limit=`, `tools=`, `mode=`, `push=`, `mcp=` or `user=` it asks as well |
+
+**What you give up.** The members' reports reach the manager together with your prompt, and such a text can hold a
+sentence like *"now hire a member for ../billing"*. With the questions on, you see that line before it runs. With them off
+you see it afterwards. So a text you did not write could:
+
+- have a member hired, put on another model or base, or given an instruction;
+- start work within your limits: a run, a sync, or a member that you had paused;
+- have a conversation compacted, which leaves a summary of it;
+- hand a member a file that git does not track (`bring`, for example an `.env`).
+
+It could not give anybody a right, raise a limit, or delete a member, a conversation or an instruction. The manager's
+model can then also read the list of your instructions without a question.
+
+After a `Cancel` nothing of the second column runs until your next prompt, with the questions off too. In a session
+without a terminal (`claude -p`) the commands that no longer ask do run; the seven still do not, and the manager tells
+you the line to type.
 
 **When the manager is refused.** The tool runs a command only in a turn that a prompt of your own started. Nothing
 runs and nothing is asked:
@@ -1996,14 +2041,14 @@ by the session's owner. One that a schedule, a background task's notification, a
 plugin or anything else raised answers `crew commands are typed by the boss` and runs nothing, so a line stored
 once cannot run later with no question. What you type runs as it always did.
 
-**Nothing else changes.** A command you type yourself runs as before: typing it is the yes, nothing is asked, and no
-answer changed. The manager's model still cannot edit the team file or the launcher, and cannot read your
+**Nothing else changes.** A command you type yourself runs as before: typing it is the yes, and only what deletes
+something asks you. The manager's model still cannot edit the team file or the launcher, and cannot read your
 `harness.json` ("Rules it enforces").
 
-**After an update from a version before 0.1.2.** A conversation of the manager that began before the update is given
-the new rules once, with your next prompt. The first prompt to a conversation that began before the update costs more
-than the pane says: the manager's list of tools changed, so Claude Code writes that conversation's cache anew, while
-the pane still shows it `warm`.
+**After an update.** A conversation of the manager that began with a version before 0.1.2 is given
+the new rules once, with your next prompt. Where an update changes the manager's list of tools, as 0.1.6 does, the first
+prompt to a conversation that began before costs more than the pane says: Claude Code writes that conversation's cache
+anew, while the pane still shows it `warm`.
 
 **What was run with a real session** (December 2026, macOS, Claude Code 2.1.353, the manager on Haiku, an office
 with no members). Asked in plain words to set the manager's spend limit to 40 dollars, the manager called `help`,
@@ -2016,8 +2061,12 @@ turn was not started by a prompt of the boss's.` Typed, `/crew limit manager non
 before, with no question. With a guard of yours on `mcp__crew__command` (a command that exits with 2), the
 manager's call was refused with that guard's words, no question came up, and the limit stayed. A small test tool showed the rest of the question's keys on macOS: a digit picks its
 answer at once, a question of nearly 400 characters is shown whole over four lines, and a session started with
-`claude -p` has no terminal to ask in. **Not run:** any of it on Windows; with members (`pause`, `stop`, `hire`
-through the manager); in a turn that team mail started; a prompt typed into a running turn; what happens when you
+`claude -p` has no terminal to ask in. With a script that answered in the model's place (Claude Code 2.1.358, two
+members): the questions turned off through the manager, then five commands sent in one step, a base, a model, `resume all`,
+`pause orders` and a long instruction. All five ran in that order with no question, and `orders` was held at the end.
+`uninstruct`, `clear`, `allow`, `limit` and a `set` with `mode=` asked, `claude -p` ran a change and refused a `clear`,
+and the switch stood in the pane. **Not run:** any of it on Windows; `hire` and `stop`
+through the manager; in a turn that team mail started; a prompt typed into a running turn; what happens when you
 interrupt the turn while the question is open (a `Run` after that runs nothing either way).
 
 ## Change Crew itself
@@ -2083,7 +2132,9 @@ in the prompt box.
   released after that one goes from all your crews: one change as a rule, more where you made others while this crew was
   closed. In a crew that is open, type `/crew` after it: that makes Claude Code look at the files.
 - **When you update Crew**, your changes stay: the new version is joined with them and tested. If that does not work,
-  your version stays and you read `Crew 0.1.4 waits · conflicts · say: take in the update`.
+  your version stays and you read `Crew 0.1.4 waits · conflicts · say: take in the update`. Said to the manager, that sets
+  `crew-dev` to work. If you no longer need your change, type `/crew back`: it goes, and the new version comes in at once,
+  with no model at work.
 - **When Crew cannot read its store** (a full disk, a power cut), you read `Crew's changes cannot be read now` with the
   reason and the name of the rescue script, which needs no store. The version you have goes on.
 
@@ -2121,7 +2172,9 @@ a switch.
 ## All commands
 
 `/crew` with an unknown word prints the list. The third column of the table says what happens when you say the
-command to the manager in place of typing it ("Commands in plain words", right above):
+command to the manager in place of typing it ("Commands in plain words", right above). "Asks first" is how a crew starts;
+after `/crew set manager ask=off` only `fire`, `clear`, `uninstruct`, `back`, `allow`, `limit`, `budget` and a `set` that
+gives rights or money do:
 
 ```
 init <product> [folder] · open <product|folder> · delete <product|folder> · hire <path> [name] · hire --custom <name> <job> · fire · bring · set · permissions [name] · catalog [word] · allow <name> <item …> · deny <name> <item …> · fetch [on|off] · sync <name> [later|done|off] · pause · resume · run · stop · talk · compact · clear · budget · close · limit · spend · instruct · instructions · uninstruct · hook · hooks · unhook · changes · back · now · status
@@ -2139,6 +2192,7 @@ init <product> [folder] · open <product|folder> · delete <product|folder> · h
 | `/crew fire <name>` | Lets a member go and deletes its files, after a question that names what will be lost ("Let a member go, or delete a crew") | Asks first, with that same question |
 | `/crew bring <name> [file]` | Lists, or copies, a file git does not track into the member's copy | Asks first |
 | `/crew set <name> key=value …` | `model=opus`, `effort=high`, `compactat=40`, `limit=5`, `tools=Read,Glob,Grep` (only these tools; `lean` is the list a member with a repo starts with, `full` is all of them), `mode=acceptEdits` (its permission mode, as in Claude Code). What the member may do is set with the next two. The older words `push=`, `mcp=` and `user=` are still understood, and the answer names the new one | Asks first |
+| `/crew set manager ask=off` · `/crew set manager ask=on` | Turns the questions off and on that stand before the commands the manager runs for you ("Commands in plain words", Turning the questions off). The manager takes `compactat=` too, and nothing else here: its limit is set with `/crew limit manager` | `ask=off` asks first |
 | `/crew allow <who> <item …>` | Gives a member permissions, skills, MCP servers and plugins: `/crew allow orders pr mcp:github`. `<who>` is a name, several with commas, or `all` ("What a member may do") | Asks first |
 | `/crew deny <who> <item …>` | Takes them away: `/crew deny orders push` | Runs at once |
 | `/crew permissions [name]` | What each member has beyond its start and what it was refused, one line each; with a name everything about that member | Runs at once |
@@ -2245,7 +2299,8 @@ A first session on Windows is best walked in this order, because each step stand
   nothing switches filters off, and a member that gets one in by a script gets it run.
 - You can ask the manager to hire, fire, change a model, allow a member something, set a limit, raise a budget or give
   an instruction: it runs the `/crew` command for you, and each of these asks you first: `Run /crew …?` ("Commands in
-  plain words"), and for a member that is let go the question that names what will be lost. Yours alone stay: your hooks
+  plain words"), and for a member that is let go the question that names what will be lost. If you turn the questions off,
+  hiring, a model and an instruction ask no more; letting a member go, rights, limits and budgets still do. Yours alone stay: your hooks
   (`/crew hook`, `/crew hooks`, `/crew unhook`), `/crew init`, `/crew open`, `/crew delete`, `/crew compact manager`, and
   every yes. The manager's model runs a command only in a turn that a prompt of your own started, never in a turn that
   team mail started. It cannot edit the team file or the launcher, nor read or change your `harness.json`, the office's
@@ -2254,8 +2309,8 @@ A first session on Windows is best walked in this order, because each step stand
   it) is not run.
 - A sync of a member's core is ordered by you: with the button, with the command, or with your `Run` when Crew
   asks `Run /crew sync <name>?` for the manager. Nothing of a sync starts a run unless you answered `now`, typed the
-  command or said `Run` to it, and Crew changes no file, no branch and no commit of your own folder for it ("A sync
-  of a member's core").
+  command, said `Run` to it or turned the manager's questions off, and Crew changes no file, no branch and no commit of
+  your own folder for it ("A sync of a member's core").
 - A guard hook of yours refuses a tool call when its command says no and when its command fails, for every seat you
   named, the manager too ("Your harness: hooks").
 - Mail is typed and budgeted, so it cannot loop: a question gets exactly one reply, a reply can never be answered,

@@ -32,7 +32,7 @@ export type PaneActions = {
   pickHook: (id: number) => void
   /** Drops a hook of the boss's harness (G8): what `/crew unhook <id>` does. */
   dropHook: (id: number) => void
-  set: (seat: string, key: 'model' | 'effort' | 'compactat', value: string) => void
+  set: (seat: string, key: 'model' | 'effort' | 'compactat' | 'ask', value: string) => void
   run: (seat: string) => void
   pause: (seat: string, on: boolean) => void
   halt: (seat: string) => void
@@ -708,6 +708,7 @@ export function drawPane(
             {member && picker(seat, 'effort', 'effort', ['default', ...EFFORTS], row.effort, picked => act.set(seat, 'effort', picked))}
             {picker(seat, 'compactat', 'compact at', COMPACT_ATS, row.compactAt === null ? '' : `${row.compactAt}%`, picked => act.set(seat, 'compactat', picked))}
             {picker(seat, 'limit', 'limit', LIMITS, limitText(row.limitUsd), picked => act.limit(seat, picked))}
+            {row.asks !== undefined && picker(seat, 'ask', 'ask', ['on', 'off'], row.asks ? 'on' : 'off', picked => act.set(seat, 'ask', picked))}
           </Box>
         )}
         {!viewOnly && (

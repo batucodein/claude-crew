@@ -121,6 +121,8 @@ export type SeatRow = {
   canOpen: boolean
   /** Its `compact at` setting, a whole percentage; null = default. */
   compactAt: number | null
+  /** The manager's row alone: whether a command that its model runs and that changes something is put to the boss first (`/crew set manager ask=on|off`). */
+  asks?: boolean
 }
 
 export type WorkRow = {
