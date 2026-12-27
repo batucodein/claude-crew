@@ -21,7 +21,7 @@ function desk(rights: RightsRow[]) {
   const kept: GearRow[][] = []
   const hands: (Hand | undefined)[] = []
   const memo: RightsPort['memo'] = {}
-  const at = { ui: { tab: 'permissions', seat: '', work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } as PaneUi, rights, office: true, gearFails: false }
+  const at = { ui: { tab: 'permissions', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } as PaneUi, rights, office: true, gearFails: false }
   const office = {
     press: async (verb: 'allow' | 'deny', name: string, items: readonly Item[]) => (calls.push([verb, name, ...items.map(itemWord)]), verb === 'allow' ? 'given' : 'taken'),
     gear: async () => {
@@ -206,16 +206,16 @@ describe('where the boss is in the tab', () => {
       return d.hands.at(-1)
     }
 
-    // From the team's tab: the member's name, so that the next Enter switches nothing.
+    // From the team's tab: the member's name, so that the next Enter switches nothing. It is brought into view as well, for a click.
     d.at.ui = { ...d.at.ui, tab: 'team', seat: 'orders' }
-    expect(handed(() => d.acts().showRights('orders'))).toEqual({ key: 'rights:orders:open' })
-    expect(handed(() => d.acts().pickRights('payments'))).toEqual({ key: 'rights:payments:open' })
-    // Nothing above a row that closes changes.
-    expect(handed(() => d.acts().pickRights('payments'))).toBeUndefined()
-    expect(handed(() => d.acts().pickRights('payments'))).toEqual({ key: 'rights:payments:open' })
+    expect(handed(() => d.acts().showRights('orders'))).toEqual({ key: 'title:rights:orders', show: 'center' })
+    expect(handed(() => d.acts().pickRights('payments'))).toEqual({ key: 'title:rights:payments', show: 'center' })
+    // From there a second press closes it, and the keyboard is back on the row.
+    expect(handed(() => d.acts().pickRights('payments'))).toEqual({ key: 'rights:payments' })
+    expect(handed(() => d.acts().pickRights('payments'))).toEqual({ key: 'title:rights:payments', show: 'center' })
     // A list that opens is brought to the top of the pane; one that closes gives its names back to the entry above.
-    expect(handed(() => d.acts().pickGear('skill'))).toEqual({ key: 'add:payments:skill:open', top: true })
-    expect(handed(() => d.acts().pickGear('mcp'))).toEqual({ key: 'add:payments:mcp:open', top: true })
+    expect(handed(() => d.acts().pickGear('skill'))).toEqual({ key: 'add:payments:skill:open', show: 'start' })
+    expect(handed(() => d.acts().pickGear('mcp'))).toEqual({ key: 'add:payments:mcp:open', show: 'start' })
     expect(handed(() => d.acts().pickGear('mcp'))).toEqual({ key: 'add:payments:mcp' })
     d.acts().pickGear('skill')
     // `more` can be pressed through to the last page, and `back` to the first one.

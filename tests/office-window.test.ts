@@ -8,6 +8,7 @@ import { loadHost, readOutbox, readSpend, saveCrew } from '../src/io/office'
 import { appendWindow, writeBeat } from '../src/io/window'
 import { fakeSys } from './helpers/fakesys'
 import { DAY, HOME, MINUTE, NOON, OFFICE, PLUGIN_ROOT, SECOND, latch, simOf as wired } from './helpers/sim'
+import { asksModels } from './helpers/models'
 import type { Sim } from './helpers/sim'
 import { SLOW } from './helpers/slow'
 
@@ -33,7 +34,7 @@ function machine(sim: Sim, uname = 'Darwin 25.2.0', code = 0): Ran[] {
     if (argv[0] === 'uname') return { code: 0, stdout: `${uname}\n`, stderr: '' }
     if (argv[0] === 'chmod') return { code: 0, stdout: '', stderr: '' }
     // git is the fake repo's to answer (a hire makes a copy of the boss's repo).
-    if (argv[0] === 'claude' || argv[0] === 'git' || argv[0] === 'ps' || argv[0] === 'kill' || argv.includes('--version') || argv.includes('agents')) return undefined
+    if (argv[0] === 'claude' || argv[0] === 'git' || argv[0] === 'ps' || argv[0] === 'kill' || argv.includes('--version') || argv.includes('agents') || asksModels(argv)) return undefined
 
     ran.push({ argv, cwd: opts?.cwd, timeoutMs: opts?.timeoutMs })
 
@@ -208,7 +209,7 @@ describe('/crew talk <name>: the office opens a member’s window', () => {
     await order(sim)
     await sim.settle()
     expect(sim.sys.spawned).toEqual([])
-    expect(sim.row('orders')).toMatchObject({ phase: 'elsewhere', note: '1 waiting' })
+    expect(sim.row('orders')).toMatchObject({ phase: 'elsewhere', note: 'window opening · 1 waiting' })
 
     expect(await sim.office.run('orders')).toBe('orders: running')
     await sim.settle()
@@ -335,7 +336,7 @@ describe('an open window is known by its beat', () => {
 
     expect(sim.sys.spawned).toEqual([])
     expect(agents).toBe(asked)
-    expect(sim.row('orders')).toMatchObject({ phase: 'elsewhere', note: '1 waiting', pending: 1 })
+    expect(sim.row('orders')).toMatchObject({ phase: 'elsewhere', note: 'window open · 1 waiting', pending: 1 })
     expect(sim.shown.lines).toEqual([])
 
     // The console is closed without a word: 90 s later the window is forgotten by itself.

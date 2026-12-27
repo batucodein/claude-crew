@@ -245,6 +245,13 @@ function readCompactAt(value: unknown): Read<number | null> {
   return Number.isInteger(percent) && percent >= 10 && percent <= 95 ? { value: percent } : { error: COMPACT_AT_ERROR }
 }
 
+/** Why a typed amount cannot be the value of this setting, in the words of its command; undefined where it can. */
+export function amountRefusal(key: 'limit' | 'compactat', text: string): string | undefined {
+  const read = key === 'limit' ? readLimit(text) : readCompactAt(text)
+
+  return 'error' in read ? read.error : undefined
+}
+
 /** What the member may do: the catalog's ids with a yes or a no. An id or a value that is none is left out: the start of its kind holds. */
 function readMay(value: unknown): Read<Partial<Record<PermissionId, boolean>>> {
   if (says(value, 'default')) return RESET
@@ -931,10 +938,14 @@ export function lostRights(raw: unknown): { name: string; words: string[] }[] | 
   })
 }
 
+/** What a member falls back to for a setting it has no value of its own for: the defaults of its kind are the product team's; the member that changes Crew falls back to what it came with. */
+export function defaultsOf(crew: Pick<CrewFile, 'defaults'>, member: Pick<Member, 'dev' | 'kind'>): MemberSettings {
+  return member.dev === true ? { ...SERVICE_DEFAULTS, ...DEV_SETTINGS } : crew.defaults[member.kind]
+}
+
 /** The settings a member's next run starts with: its own overrides over the defaults of its kind. */
 export function effective(crew: CrewFile, member: Member): MemberSettings {
-  // The defaults of a kind are the product team's; the member that changes Crew falls back to what it came with.
-  const base = member.dev === true ? { ...SERVICE_DEFAULTS, ...DEV_SETTINGS } : crew.defaults[member.kind]
+  const base = defaultsOf(crew, member)
   const own = member.settings
 
   // `null` is a value of its own ("leave the flag out"); only a missing override falls through to the default.

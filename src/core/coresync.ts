@@ -914,8 +914,8 @@ function behindLine(count: number, c: CoreCase): string {
 }
 
 /**
- * What a seat's row says of its core: the state with its number and the target's name, the sign of the second line,
- * the text of the line `core` in the open row, the button that is offered, and the question of the button `sync`.
+ * What a seat's row says of its core: the state with its number and the target's name, the sign in its row,
+ * the text of the line `core` in its details, the button that is offered, and the question of the button `sync`.
  * Null: no line, no sign, no button.
  */
 export function coreRow(c: CoreCase): SeatRow['core'] {
@@ -956,7 +956,7 @@ export function coreRow(c: CoreCase): SeatRow['core'] {
 }
 
 /**
- * The line `base` of an open row: how the owner's local base lies to its target, where the two differ. `pull`: his
+ * The line `base` of a seat's details: how the owner's local base lies to its target, where the two differ. `pull`: his
  * folder, where the local base is behind and that folder has the branch checked out; '' otherwise. Null: no line.
  *
  * `main · 3 behind origin/main · pull in C:\code\payments` · `main · 2 ahead of origin/main` · `main · 3 behind, 2

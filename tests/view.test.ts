@@ -122,7 +122,7 @@ describe('phaseOf: a member', () => {
 
     // Open in a terminal with nothing waiting is nobody's business.
     expect(phase(open, 'orders')).toEqual({ phase: 'idle', note: '' })
-    expect(phase(order(open, 'orders'), 'orders')).toEqual({ phase: 'elsewhere', note: '1 waiting' })
+    expect(phase(order(open, 'orders'), 'orders')).toEqual({ phase: 'elsewhere', note: 'session open · 1 waiting' })
   })
 
   test('queued: mail that will wake it, not running yet', () => {
@@ -315,6 +315,7 @@ describe('buildView', () => {
       action: 'pause',
       canOpen: true,
       compactAt: null,
+      choices: { model: { own: '', base: 'sonnet' }, effort: { own: '', base: 'medium' }, compactAt: { own: '', base: '30k growth' }, limit: { own: '', base: 'none' } },
     })
   })
 
@@ -360,11 +361,54 @@ describe('buildView', () => {
       action: '',
       canOpen: false,
       compactAt: null,
+      choices: { model: { own: '', base: '' }, effort: { own: '', base: '' }, compactAt: { own: '', base: '' }, limit: { own: '', base: 'none' } },
       asks: true,
     })
     // He turned the questions off that stand before a command it runs for him. Of a member there is no such setting.
     expect(row(tweak(w, d => void (d.crew.manager.ask = false)), MANAGER).asks).toBe(false)
     expect('asks' in row(w, 'orders')).toBe(false)
+  })
+
+  test('what the pickers show: the values a seat has of its own, and beside each what the default is now', () => {
+    const own = setMember(newWorld(), 'orders', { settings: { model: 'opus', effort: 'high', compactAt: 40, limit: 12.5 } })
+
+    expect(row(own, 'orders').choices).toEqual({ model: { own: 'opus', base: 'sonnet' }, effort: { own: 'high', base: 'medium' }, compactAt: { own: '40%', base: '30k growth' }, limit: { own: '$12.50', base: 'none' } })
+    // `none` is a value of its own: the flag is left out, no percentage, no limit.
+    expect(row(setMember(newWorld(), 'orders', { settings: { model: null, effort: null, compactAt: null, limit: null } }), 'orders').choices).toMatchObject({ model: { own: 'none' }, effort: { own: 'none' }, compactAt: { own: 'none' }, limit: { own: 'none' } })
+
+    // The team’s defaults changed (`/crew limit all 5`, crew.json): every member that has no value of its own shows the new one.
+    const team = tweak(newWorld(), d => {
+      d.crew.defaults.service = { ...d.crew.defaults.service, model: null, effort: null, compactAt: 60, limit: 5 }
+      d.crew.policy.compactAboveTokens = 45_000
+    })
+
+    expect(row(team, 'orders').choices).toEqual({ model: { own: '', base: '' }, effort: { own: '', base: '' }, compactAt: { own: '', base: '60%' }, limit: { own: '', base: '$5' } })
+    expect(row(tweak(newWorld(), d => void (d.crew.policy.compactAboveTokens = 45_000)), 'orders').choices.compactAt.base).toBe('45k growth')
+  })
+
+  test('the member that changes Crew falls back to what it came with, not to the team’s defaults; the manager has two pickers', () => {
+    const w = tweak(newWorld(), d => {
+      const dev = d.crew.members.find(member => member.name === 'orders')
+
+      if (dev !== undefined) Object.assign(dev, { kind: 'custom', dev: true })
+      d.crew.defaults.custom = { ...d.crew.defaults.custom, model: 'haiku', limit: 5 }
+      d.crew.manager = { ...d.crew.manager, compactAt: 70, limit: 20 }
+    })
+
+    expect(row(w, 'orders').choices).toMatchObject({ model: { own: '', base: 'opus' }, effort: { own: '', base: 'high' }, limit: { own: '', base: 'none' } })
+    expect(row(w, MANAGER).choices).toEqual({ model: { own: '', base: '' }, effort: { own: '', base: '' }, compactAt: { own: '70%', base: '' }, limit: { own: '$20', base: 'none' } })
+  })
+
+  test('the month’s sum holds every seat of the books, also one that is gone; the names of the models are Claude Code’s own', () => {
+    const w = tweak(newWorld(), d => {
+      d.host.spend.seats = { [MANAGER]: 2.5, orders: 0.42, gone: 1 }
+      d.runtime.models = { at: 1, names: [{ word: 'sonnet', name: 'sonnet 5.6', listed: true }] }
+    })
+
+    expect(Math.round(view(w).monthUsd * 100)).toBe(392)
+    expect(view(newWorld()).monthUsd).toBe(0)
+    expect(view(w).models).toEqual([{ word: 'sonnet', name: 'sonnet 5.6', listed: true }])
+    expect(view(newWorld()).models).toEqual([])
   })
 
   test('model and effort are the effective settings; a flag left out reads "default"', () => {
@@ -906,4 +950,15 @@ describe('statusLine', () => {
 
     expect(statusLine(view(w))).toBe('/home/b/crew/shop/crew.json cannot be read')
   })
+})
+
+test('a member that ran since Claude Code was asked shows in the pickers what its word stands for now', () => {
+  const w = tweak(newWorld(), d => {
+    const member = d.crew.members.find(one => one.name === 'orders')
+
+    d.runtime.models = { at: 1, names: [{ word: 'sonnet', name: 'sonnet 5.6', listed: true }] }
+    if (member !== undefined) d.host.seats.orders = { ...(d.host.seats.orders as SeatStats), lastRequestAt: 2, model: 'claude-sonnet-5-7', launchKey: launchKey(effective(d.crew, member)) }
+  })
+
+  expect(view(w).models).toEqual([{ word: 'sonnet', name: 'sonnet 5.7', listed: true }])
 })

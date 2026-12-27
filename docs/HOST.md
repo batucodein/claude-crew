@@ -1021,6 +1021,11 @@ pushed to the member. Its next run gets another kit, and the head of its next ma
   `… : its repository has a skill of that name`.
 - *The server of a repository*: `hostOf` of the address of a remote of its repository, asked of git beside the
   cycle, or before a start that does not know it yet, kept for ten minutes and shown from `runtime.hosts`.
+- *The names of the models* (`readModels`, PROTOCOL 10 The pickers): `askModels` of `src/io/models.ts`, beside the cycle, once `claude` is
+  found and the office holds its folder; in the office's own folder, which is there from the first moment, while `.crew` in it
+  may not be written yet. With an answer `runtime.models = { at, names }` and `ui.changed()`; without one twice more, three minutes apart. Asked
+  anew after `crew.json` was read again, which may name another `claude`. In memory only. Never throws; `asking` counts it, so
+  `settled()` waits.
 - *Refusals*, in every cycle: `readRefused` lists one folder and reads the files that changed; `foldRefused` takes the
   new lines into `seats.<name>.refused`. The boss is told `orders was refused: …` once for each member and need, until
   it is given or a day has passed. What is new since the manager was last told stands under the member's report in the
@@ -1364,7 +1369,7 @@ rejects, and only a fire waits for it: what still runs in a folder can stop its 
   `CLAUDE.local.md` and `.claude` at the office, `manager` and `members`, readRepos: crew.manager.readRepos,
   mailTurn: managerBusy && turnOrigin === 'office', sessionNames: every member's <product>-<name> }`.
 - `view()` — `buildView(input(), office, script, harness)`; before `crew.json` is read, an empty view (with
-  `rights: []`, `instructions: []` and `hooks: []`) whose `halted` says why (`starting` at first). `script` is the
+  `models: []`, `rights: []`, `instructions: []` and `hooks: []`) whose `halted` says why (`starting` at first). `script` is the
   path of a member's window script with `{name}` where the member's name goes
   (`<office>/.crew/open/{name}.command`), empty until the kind of machine is known. While the office only watches
   (`halted` is `OFFICE_ELSEWHERE`), `buildView` draws as working whoever the books name (`inflight`, `compacting`).

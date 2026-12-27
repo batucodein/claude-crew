@@ -8,7 +8,7 @@
 import { noteText, wishLine } from './change'
 import type { Change } from './change'
 import { WISH_TITLE, wishName } from './config'
-import { clip, dayMonth } from './text'
+import { dayMonth } from './text'
 import type { CrewFile, TurnNote, TypedPrompt } from './types'
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -123,16 +123,6 @@ function untilText(until: Until): string {
 /** The pane's last line and that of `/crew status` while a change waits; `until`: its end. */
 export function waitLine(step: Step, until: Until): { text: string; until: string } {
   return { text: `change · ${stepText(step)}${untilText(until)}`, until: untilText(until) }
-}
-
-/** The least of the note that a narrow pane keeps, `change · ` included; below it the line is cut at its end like any other. */
-const HEAD_LEAST = 14
-
-/** That line in so many cells: the note gives way first, since what he looks for is whom it waits for. */
-export function fitted(line: { text: string; until: string }, room: number): string {
-  const left = room - line.until.length
-
-  return left < HEAD_LEAST ? clip(line.text, room) : clip(line.text.slice(0, line.text.length - line.until.length), left) + line.until
 }
 
 export function readyLine(launcher: string): string {

@@ -4,14 +4,17 @@ import type { Engine, TestBody } from 'claude-code/testing'
 
 import { addMember, newCrew } from '../src/core/config'
 import { countWords, holdsWords, knownWords, pairWords } from '../src/core/coresync'
+import { localMonth } from '../src/core/text'
 import type { CrewFile, View } from '../src/core/types'
-import { loadCrew, loadHost, officePaths, saveCrew } from '../src/io/office'
+import { loadCrew, loadHost, newHost, officePaths, saveCrew, saveHost } from '../src/io/office'
+import { localOffset } from '../src/io/sys'
 import { createMember } from '../src/member/member'
 import { HOME, NOON, machine, rest } from './helpers/kit'
 import type { Machine } from './helpers/kit'
+import { MODELS, answerOf, asksModels } from './helpers/models'
 
 // The pane in the wiring (hooks/register.tsx; design E10 to E17 and E28): it opens by itself, a second terminal
-// draws it view only, the open row's pickers and buttons reach the office, `compact` and `clear` ask first, and so
+// draws it view only, the pickers and buttons of the details reach the office, `compact` and `clear` ask first, and so
 // does `sync` (step 7, part B), whose question has three answers; with it the command `/crew sync`. What
 // the pane draws from a view is in tests/pane.test.tsx; the office's side of each action is in the office's tests.
 
@@ -39,6 +42,7 @@ const PANE = {
 function session(name: string, body: TestBody): void {
   test(name, async ($, on) => {
     try {
+      screen = undefined
       await body($, on)
     } finally {
       await rest()
@@ -93,11 +97,58 @@ async function crew($: Engine, args: string): Promise<string> {
   return (await $.command.run({ command: 'crew', args, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 160 } })).text ?? ''
 }
 
-function pane($: Engine, surface: (typeof SURFACES)[number] = 'terminal') {
-  return $.ui.mount({ ...PANE, surface })
+/** The pane that was mounted last. */
+let screen: { find: (query: { key: string }) => Promise<unknown> } | undefined
+
+async function pane($: Engine, surface: (typeof SURFACES)[number] = 'terminal') {
+  const drawn = await $.ui.mount({ ...PANE, surface })
+
+  screen = drawn
+
+  return drawn
 }
 
 type Drawn = Awaited<ReturnType<typeof pane>>
+
+/** The keyboard of the pane as the engine has it: a request for a button is answered once that button is drawn, and the boss's own step at once. Comes back with the keys that are asked for. */
+function keyboard(on: On): string[] {
+  const asked: string[] = []
+
+  on('ui.focus', { plugin: '*' }, async (_, e) => {
+    if (e.origin.kind !== 'plugin') return {}
+
+    asked.push(String(e.element))
+
+    for (let turn = 0; turn < 200 && screen !== undefined && (await screen.find({ key: String(e.element) })) === undefined; turn += 1) await Promise.resolve()
+
+    return {}
+  })
+
+  return asked
+}
+
+const TABS = ['Button tab:team', 'Button tab:work', 'Button tab:mail', 'Button tab:rules']
+/** The controls above each of the three tabs that stand under `Rules`. */
+const RULES = [...TABS, 'Button tab:permissions', 'Button tab:instructions', 'Button tab:hooks']
+
+/** What a seat's row says, open or not, with one blank where it has more. */
+async function rowOf(drawn: Drawn, seat: string): Promise<string> {
+  return ((await drawn.find({ key: `seat:${seat}` })) ?? (await drawn.find({ key: `seat:${seat}:open` })))?.text.replace(/\s+/g, ' ') ?? ''
+}
+
+/** Goes to one of the three. */
+async function rules(drawn: Drawn, tab: 'permissions' | 'instructions' | 'hooks'): Promise<void> {
+  await drawn.press({ key: 'tab:rules' })
+  await drawn.press({ key: `tab:${tab}` })
+}
+
+/** Time enough for all three tries to put the keyboard back. One sleep begins where the one before it ends, so the clock goes on in steps. */
+async function settled(m: Machine): Promise<void> {
+  for (const ms of [10, 50, 250, 50]) {
+    await m.clock.advance(ms)
+    await m.clock.settle()
+  }
+}
 
 /** Every control of the drawn pane, top to bottom, as `<tag> <key>`. */
 async function keys(drawn: Drawn): Promise<string[]> {
@@ -202,9 +253,9 @@ describe('a second terminal that looks on (design E16, E28)', () => {
 
       expect((await drawn.find({ type: 'Text', text: /another terminal/ }))?.text).toBe('the office is running in another terminal')
       await drawn.press({ key: 'seat:orders' })
-      expect(await keys(drawn)).toEqual(['Button tab:team', 'Button tab:work', 'Button tab:mail', 'Button tab:permissions', 'Button tab:harness', 'Button seat:manager', 'Button seat:orders:open', 'Button seat:payments'])
+      expect(await keys(drawn)).toEqual([...TABS, 'Button seat:manager', 'Button seat:orders:open', 'Button seat:payments', 'Button title:seat:orders'])
       await drawn.press({ key: 'seat:manager' })
-      expect(await keys(drawn)).toEqual(['Button tab:team', 'Button tab:work', 'Button tab:mail', 'Button tab:permissions', 'Button tab:harness', 'Button seat:manager:open', 'Button seat:orders', 'Button seat:payments'])
+      expect(await keys(drawn)).toEqual([...TABS, 'Button seat:manager:open', 'Button seat:orders', 'Button seat:payments', 'Button title:seat:manager'])
       await drawn.press({ key: 'seat:manager:open' })
       await drawn.unmount()
     }
@@ -222,7 +273,7 @@ describe('a second terminal that looks on (design E16, E28)', () => {
   })
 })
 
-describe('the open row reaches the office (design E13, E15)', () => {
+describe('the details reach the office (design E13, E15)', () => {
   session('compact at and limit: a pick sets the member’s own value, and the manager’s on its row; the answer is shown', async ($, on) => {
     const m = await managed(on)
 
@@ -232,7 +283,7 @@ describe('the open row reaches the office (design E13, E15)', () => {
 
     await drawn.press({ key: 'seat:orders' })
     expect((await drawn.find({ key: 'compactat:orders' }))?.props.value).toBe('default')
-    expect((await drawn.find({ key: 'limit:orders' }))?.props.value).toBe('none')
+    expect((await drawn.find({ key: 'limit:orders' }))?.props.value).toBe('default')
 
     await drawn.select({ key: 'compactat:orders', value: '40%' })
     await drawn.select({ key: 'limit:orders', value: '$5' })
@@ -257,6 +308,114 @@ describe('the open row reaches the office (design E13, E15)', () => {
     await drawn.unmount()
   })
 
+  session('an amount that is typed: `other…` puts a field in the place of the picker; what the setting cannot have leaves it open and says why, what it can is set', async ($, on) => {
+    const asked = keyboard(on)
+    const m = await managed(on)
+
+    await boot($, m)
+    await m.clock.settle()
+
+    const drawn = await pane($)
+    // Until the keyboard is where it belongs a pick counts on that button alone.
+    const type = async (key: string, text: string): Promise<void> => {
+      await drawn.input({ key, text })
+      await settled(m)
+    }
+
+    await drawn.press({ key: 'seat:orders' })
+    await m.clock.settle()
+    asked.length = 0
+    await drawn.select({ key: 'limit:orders', value: 'other' })
+    await m.clock.settle()
+    // The keyboard goes to the field, and nothing is set yet.
+    expect(asked).toEqual(['field:limit:orders'])
+    expect(await drawn.find({ key: 'limit:orders' })).toBeUndefined()
+    expect((await memberOf(m, 'orders'))?.settings).toEqual({})
+    expect(m.toasts).toEqual([])
+
+    await type('field:limit:orders', '0,5')
+    expect(m.toasts.at(-1)).toBe('limit is US dollars a month above 0, like 5 or 12.50, or none.')
+    // What was typed stands in the field, to be corrected; also when the same comes twice, for which the engine needs another text.
+    expect((await drawn.find({ key: 'field:limit:orders' }))?.props.value).toBe('0,5')
+    await type('field:limit:orders', '0,5')
+    expect((await drawn.find({ key: 'field:limit:orders' }))?.props.value).toBe('0,5 ')
+    await type('field:limit:orders', '0,5 ')
+    expect((await drawn.find({ key: 'field:limit:orders' }))?.props.value).toBe('0,5')
+
+    asked.length = 0
+    await type('field:limit:orders', ' 12.50 ')
+    expect(m.toasts.at(-1)).toBe('orders: limit $12.50 a month · $0.00 spent')
+    expect((await memberOf(m, 'orders'))?.settings).toEqual({ limit: 12.5 })
+    // The keyboard goes to the seat's name: in the menu of the picker that comes back one more Enter would take the amount
+    // back. And the picker is a new one, since the engine goes on showing what was picked last in the old one, `other…`.
+    expect([...new Set(asked)]).toEqual(['title:seat:orders'])
+    expect(await drawn.find({ key: 'limit:orders' })).toBeUndefined()
+    expect((await drawn.find({ key: 'limit:orders:1' }))?.props.value).toBe('$12.50')
+
+    await drawn.select({ key: 'compactat:orders:1', value: 'other' })
+    // Another field, or the same one opened anew, starts empty.
+    expect((await drawn.find({ key: 'field:compactat:orders' }))?.props.value).toBeUndefined()
+    await type('field:compactat:orders', '7')
+    expect(m.toasts.at(-1)).toBe('compactAt is a whole percentage from 10 to 95, or default.')
+    await type('field:compactat:orders', '45')
+    expect((await memberOf(m, 'orders'))?.settings).toEqual({ limit: 12.5, compactAt: 45 })
+    expect((await drawn.find({ key: 'compactat:orders:2' }))?.props.value).toBe('45%')
+
+    // Left as it was: by `Cancel` and by an empty line, which lead back to the picker, and by going to another seat.
+    const toasts = m.toasts.length
+
+    asked.length = 0
+    await drawn.select({ key: 'limit:orders:2', value: 'other' })
+    await m.clock.settle()
+    await drawn.press({ key: 'cancel:orders' })
+    await settled(m)
+    expect([...new Set(asked)]).toEqual(['field:limit:orders', 'limit:orders:3'])
+    expect((await drawn.find({ key: 'limit:orders:3' }))?.props.value).toBe('$12.50')
+    await drawn.select({ key: 'limit:orders:3', value: 'other' })
+    await type('field:limit:orders', '  ')
+    expect((await drawn.find({ key: 'limit:orders:4' }))?.props.value).toBe('$12.50')
+    await drawn.select({ key: 'limit:orders:4', value: 'other' })
+    await settled(m)
+    await drawn.press({ key: 'seat:payments' })
+    expect(await drawn.find({ key: 'field:limit:payments' })).toBeUndefined()
+    expect(await drawn.find({ key: 'limit:payments:5' })).toBeDefined()
+    expect(m.toasts).toHaveLength(toasts)
+
+    await settled(m)
+    await drawn.press({ key: 'seat:manager' })
+    await settled(m)
+    await drawn.select({ key: 'limit:manager:5', value: 'other' })
+    await type('field:limit:manager', '30')
+    expect((await roster(m)).manager).toMatchObject({ limit: 30 })
+    await drawn.unmount()
+  })
+
+  session('the picker of the model writes the numbers this Claude Code has, and says what the default is', async ($, on) => {
+    const m = await managed(on)
+
+    m.sys.onExec(argv => {
+      if (argv.includes('--version')) return { code: 0, stdout: '2.1.358 (Claude Code)\n', stderr: '' }
+      if (asksModels(argv)) return { code: 0, stdout: answerOf(MODELS), stderr: '' }
+      if (argv.includes('agents')) return { code: 0, stdout: '[]', stderr: '' }
+
+      return { code: argv[0] === 'git' ? 128 : 0, stdout: '', stderr: '' }
+    })
+    await boot($, m)
+    await m.clock.settle()
+
+    const drawn = await pane($)
+    const labels = async (): Promise<string[]> => ((await drawn.find({ key: 'model:orders' }))?.props.options as { label: string }[]).map(one => one.label)
+
+    await drawn.press({ key: 'seat:orders' })
+    expect(await labels()).toEqual(['default (sonnet 5.6)', 'haiku 5.5', 'sonnet 5.6', 'opus 5.6', 'fable 5.2'])
+    await drawn.select({ key: 'model:orders', value: 'opus' })
+    await m.clock.settle()
+    // The word is what is kept: which model it stands for is Claude Code's to say.
+    expect((await memberOf(m, 'orders'))?.settings).toEqual({ model: 'opus' })
+    expect((await drawn.find({ key: 'model:orders' }))?.props.value).toBe('opus')
+    await drawn.unmount()
+  })
+
   session('`open` starts the member’s window and shows the office’s answer; while it is opening `open` is dim', async ($, on) => {
     const m = await managed(on)
     const started: { argv: string[]; cwd: string | undefined }[] = []
@@ -267,7 +426,7 @@ describe('the open row reaches the office (design E13, E15)', () => {
       if (argv[0] === 'uname') return { code: 0, stdout: 'Linux 6.8.0-45-generic\n', stderr: '' }
       // Where a seat's git folder lies (the branch it stands on now) is asked beside this, and is not what is counted.
       if (argv[0] === 'git') return { code: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git\n' }
-      if (argv[0] !== 'chmod') started.push({ argv, cwd: opts?.cwd })
+      if (argv[0] !== 'chmod' && !asksModels(argv)) started.push({ argv, cwd: opts?.cwd })
 
       return { code: 0, stdout: '', stderr: '' }
     })
@@ -277,7 +436,7 @@ describe('the open row reaches the office (design E13, E15)', () => {
     const drawn = await pane($)
 
     await drawn.press({ key: 'seat:orders' })
-    expect((await drawn.find({ key: 'open:orders' }))?.props.label).toBe('open')
+    expect((await drawn.find({ key: 'open:orders' }))?.props.label).toBe('Open')
     // The path of its window script is the last line of the row: what he starts by hand when no terminal comes.
     expect(await drawn.find({ type: 'Text', text: `${PATHS.openDir}/orders.sh` })).toBeDefined()
 
@@ -562,7 +721,7 @@ describe('a sync of a member’s core in the wiring (step 7, part B): the button
     await until(m, 'the office has looked at the core of orders', () => coreOf(views)?.state === 'behind' && baseOf(views) !== null)
   }
 
-  session('the pane draws the sign on the second line and the lines `core` and `base` in the open row, on every surface', async ($, on) => {
+  session('the pane draws the sign in the row and the lines `Core` and `Base` in the details, on every surface', async ($, on) => {
     const { m, views } = await cored(on)
 
     await looked($, m, views)
@@ -570,13 +729,14 @@ describe('a sync of a member’s core in the wiring (step 7, part B): the button
     for (const surface of SURFACES) {
       const drawn = await pane($, surface)
 
-      expect((await drawn.find({ key: 'branch:orders' }))?.text).toBe('  …/W-3 · 3 behind · core behind')
-      await drawn.press({ key: 'branch:orders' })
-      expect(await drawn.find({ type: 'Text', text: 'core     2 commits behind origin/main' })).toBeDefined()
-      expect(await drawn.find({ type: 'Text', text: `base     main · 3 behind origin/main · pull in ${SOURCE}` })).toBeDefined()
+      expect(await rowOf(drawn, 'orders')).toContain('orders idle · …/W-3 · 3 behind · core behind')
+      await drawn.press({ key: 'seat:orders' })
+      expect(await drawn.find({ type: 'Text', text: 'Core       2 commits behind origin/main' })).toBeDefined()
+      expect(await drawn.find({ type: 'Text', text: `Base       main · 3 behind origin/main · pull in ${SOURCE}` })).toBeDefined()
       expect(await keys(drawn)).toContain('Button sync:orders')
       // A seat that works in the owner's own folder has no core to judge: no sign, no line, no button.
-      expect((await drawn.find({ key: 'branch:payments' }))?.text ?? '').not.toContain('core')
+      expect(await rowOf(drawn, 'payments')).toMatch(/payments idle/)
+      expect(await rowOf(drawn, 'payments')).not.toContain('core')
       expect(await keys(drawn)).not.toContain('Button sync:payments')
       await drawn.press({ key: 'seat:orders:open' })
       await drawn.unmount()
@@ -621,8 +781,8 @@ describe('a sync of a member’s core in the wiring (step 7, part B): the button
     expect(m.sys.spawned).toEqual([])
 
     await drawn.redraw()
-    expect((await drawn.find({ key: 'branch:orders' }))?.text).toBe('  …/W-3 · 3 behind · sync ordered')
-    expect(await drawn.find({ type: 'Text', text: 'core     sync ordered' })).toBeDefined()
+    expect(await rowOf(drawn, 'orders')).toContain('…/W-3 · 3 behind · sync ordered')
+    expect(await drawn.find({ type: 'Text', text: 'Core       sync ordered' })).toBeDefined()
     expect(await keys(drawn)).not.toContain('Button sync:orders')
     expect(await keys(drawn)).toContain('Button nosync:orders')
 
@@ -656,7 +816,7 @@ describe('a sync of a member’s core in the wiring (step 7, part B): the button
     expect(m.sys.spawned.map(run => [run.env.CREW_SEAT, run.input.includes('[crew] The boss asks for a sync. Do this first.'), run.input.includes(`git merge ${THEIRS}`)])).toEqual([['orders', true, true]])
     expect(await order(m)).toMatchObject({ state: 'sent', how: 'now', commit: THEIRS, branch: 'crew/orders/W-3' })
     await drawn.redraw()
-    expect((await drawn.find({ key: 'branch:orders' }))?.text).toBe('  …/W-3 · 3 behind · syncing')
+    expect(await rowOf(drawn, 'orders')).toMatch(/3 behind · syncing/)
     expect(await keys(drawn)).not.toContain('Button sync:orders')
     expect(await keys(drawn)).not.toContain('Button nosync:orders')
     await drawn.unmount()
@@ -818,10 +978,10 @@ describe('a sync of a member’s core in the wiring (step 7, part B): the button
     const drawn = await pane($)
 
     expect((await drawn.find({ type: 'Text', text: /another terminal/ }))?.text).toBe('the office is running in another terminal')
-    expect((await drawn.find({ key: 'branch:orders' }))?.text).toBe('  …/W-3 · 3 behind · core behind')
-    await drawn.press({ key: 'branch:orders' })
-    expect(await drawn.find({ type: 'Text', text: 'core     2 commits behind origin/main' })).toBeDefined()
-    expect(await drawn.find({ type: 'Text', text: `base     main · 3 behind origin/main · pull in ${SOURCE}` })).toBeDefined()
+    expect(await rowOf(drawn, 'orders')).toContain('…/W-3 · 3 behind · core behind')
+    await drawn.press({ key: 'seat:orders' })
+    expect(await drawn.find({ type: 'Text', text: 'Core       2 commits behind origin/main' })).toBeDefined()
+    expect(await drawn.find({ type: 'Text', text: `Base       main · 3 behind origin/main · pull in ${SOURCE}` })).toBeDefined()
     // The row still says what the office that holds the folder would offer; a pane that only looks offers nothing.
     expect(coreOf(views)?.offer).toBe('sync')
     expect((await keys(drawn)).filter(key => key.includes('sync'))).toEqual([])
@@ -853,21 +1013,9 @@ describe('a sync of a member’s core in the wiring (step 7, part B): the button
 
 // Where the keyboard of a real pane stands was looked at in real sessions; here is what the engine is asked for.
 describe('the keyboard after a press (PROTOCOL 10 Pane)', () => {
-  /** Every request to move the keyboard of the pane, by the key it names. The test engine has no window to scroll: what is asked of it is in tests/rights.test.ts. */
-  function moves(on: On): string[] {
-    const asked: string[] = []
-
-    on('ui.focus', { plugin: '*' }, (_, e) => {
-      asked.push(String(e.element))
-
-      return {}
-    })
-
-    return asked
-  }
-
-  session('a row that opens under another open one, in each tab: the keyboard is handed to it by the key that only the next drawing has; a row that closes asks for nothing', async ($, on) => {
-    const asked = moves(on)
+  session('a row that opens hands the keyboard to the name at the top of its details, in each tab; one that closes takes it back: always by a key that only the next drawing has', async ($, on) => {
+    // The test engine has no window to scroll: what is asked of it is in tests/rights.test.ts.
+    const asked = keyboard(on)
     const m = await managed(on)
 
     await boot($, m)
@@ -882,28 +1030,32 @@ describe('the keyboard after a press (PROTOCOL 10 Pane)', () => {
 
       asked.length = 0
       await drawn.press({ key })
-      await m.clock.settle()
+      await settled(m)
       // The engine would look a key that is drawn already up in the old drawing.
       for (const one of asked) expect([before.includes(`Button ${one}`), (await keys(drawn)).includes(`Button ${one}`)]).toEqual([false, true])
 
-      return [...asked]
+      return [...new Set(asked)]
     }
 
-    expect(await press('seat:orders')).toEqual(['seat:orders:open'])
-    expect(await press('seat:payments')).toEqual(['seat:payments:open'])
-    expect(await press('seat:payments:open')).toEqual([])
-    // `may` leads to the member's name in the other tab, where Enter closes the entry and switches nothing.
+    expect(await press('seat:orders')).toEqual(['title:seat:orders'])
+    expect(await press('seat:payments')).toEqual(['title:seat:payments'])
+    // The name closes what it stands over, as the row does.
+    expect(await press('title:seat:payments')).toEqual(['seat:payments'])
+    await press('seat:payments')
+    expect(await press('seat:payments:open')).toEqual(['seat:payments'])
+    // `May` leads to the member's name in the other tab, where Enter closes the entry and switches nothing.
     await press('seat:orders')
-    expect(await press('may:orders')).toEqual(['rights:orders:open'])
-    expect(await press('rights:payments')).toEqual(['rights:payments:open'])
+    expect(await press('may:orders')).toEqual(['title:rights:orders'])
+    expect(await press('rights:payments')).toEqual(['title:rights:payments'])
     expect(await press('add:payments:skill')).toEqual(['add:payments:skill:open'])
     expect(await press('add:payments:skill:open')).toEqual(['add:payments:skill'])
     expect(await press('right:payments:push')).toEqual([])
-    await press('tab:harness')
-    expect(await press('instruction:1')).toEqual(['instruction:1:open'])
-    expect(await press('instruction:2')).toEqual(['instruction:2:open'])
-    expect(await press('hook:1')).toEqual(['hook:1:open'])
-    expect(await press('hook:1:open')).toEqual([])
+    await press('tab:instructions')
+    expect(await press('instruction:1')).toEqual(['title:instruction:1'])
+    expect(await press('instruction:2')).toEqual(['title:instruction:2'])
+    await press('tab:hooks')
+    expect(await press('hook:1')).toEqual(['title:hook:1'])
+    expect(await press('hook:1:open')).toEqual(['hook:1'])
     await drawn.unmount()
   })
 
@@ -938,8 +1090,268 @@ describe('the keyboard after a press (PROTOCOL 10 Pane)', () => {
   })
 })
 
+// The engine keeps the keyboard by its place among the buttons, and the seats change theirs without a press.
+describe('the keyboard stays on its button (PROTOCOL 10 Pane)', () => {
+  /** What the engine was asked for, and the boss's own steps through the pane. */
+  function watched($: Engine, on: On): { asked: string[]; step: (element: string) => Promise<unknown> } {
+    return { asked: keyboard(on), step: element => $.ui.focus({ component: 'Pane', requestId: 'crew', plugin: 'crew', element, origin: { kind: 'person' } }) }
+  }
+
+  /** `orders` and `payments` have both spent what a limit of a dollar reaches. */
+  async function spenders(on: On): Promise<Machine> {
+    const m = await managed(on)
+
+    await saveHost(m.sys, OFFICE, { ...newHost(), spend: { month: localMonth(NOON, localOffset(NOON)), seats: { orders: 2, payments: 2 } } })
+
+    return m
+  }
+
+  session('a seat above gets buttons, or a row goes up: the button the keyboard was on is asked for by its own key, and nothing while no button moved', async ($, on) => {
+    const { asked, step } = watched($, on)
+    const m = await spenders(on)
+
+    await boot($, m)
+    await m.clock.settle()
+
+    const drawn = await pane($)
+
+    // In a session that starts the keyboard is on nothing of the pane, and nobody moves it.
+    await settled(m)
+    expect(asked).toEqual([])
+
+    await step('seat:manager')
+    await settled(m)
+    asked.length = 0
+    // `payments` reaches its limit: it goes to the top, and two buttons stand under it.
+    await crew($, 'limit payments 1')
+    await settled(m)
+    expect((await keys(drawn)).slice(4, 8)).toEqual(['Button seat:payments', 'Button raise:payments', 'Button card-open:payments', 'Button seat:manager'])
+    expect([...new Set(asked)]).toEqual(['seat:manager'])
+
+    // A drawing with the same buttons moves nothing.
+    asked.length = 0
+    await crew($, 'limit payments 1.5')
+    await settled(m)
+    expect(asked).toEqual([])
+    await drawn.unmount()
+  })
+
+  session('`Raise to …` on one of two seats at their limit: the keyboard goes to that seat’s row, so a second Enter does not raise the other one', async ($, on) => {
+    const { asked, step } = watched($, on)
+    const m = await spenders(on)
+
+    await boot($, m)
+    await m.clock.settle()
+    await crew($, 'limit orders 1')
+    await crew($, 'limit payments 1')
+    await m.clock.settle()
+
+    const drawn = await pane($)
+    const before = await keys(drawn)
+
+    await step('raise:orders')
+    await settled(m)
+    asked.length = 0
+    await drawn.press({ key: 'raise:orders' })
+    await settled(m)
+    expect((await roster(m)).members.slice(0, 2).map(one => [one.name, one.settings.limit])).toEqual([['orders', 5], ['payments', 1]])
+
+    const now = await keys(drawn)
+
+    // Where the button was, the same button of the other seat stands now.
+    expect(now[before.indexOf('Button raise:orders')]).toBe('Button raise:payments')
+    expect([...new Set(asked)]).toEqual(['seat:orders'])
+    await drawn.unmount()
+  })
+
+  session('for a third of a second after its button has moved nothing counts but that button: a second Enter that comes at once does not raise the other seat', async ($, on) => {
+    const { step } = watched($, on)
+    const m = await spenders(on)
+    const limits = async (): Promise<unknown[]> => (await roster(m)).members.slice(0, 2).map(one => one.settings.limit)
+
+    await boot($, m)
+    await m.clock.settle()
+    await crew($, 'limit orders 1')
+    await crew($, 'limit payments 1')
+    await m.clock.settle()
+
+    const drawn = await pane($)
+
+    await step('raise:orders')
+    await settled(m)
+    await drawn.press({ key: 'raise:orders' })
+    await m.clock.settle()
+    expect(await limits()).toEqual([5, 1])
+
+    // `payments` stands where `orders` was, and the engine still has the keyboard at that place.
+    await drawn.press({ key: 'raise:payments' })
+    await m.clock.settle()
+    expect(await limits()).toEqual([5, 1])
+    // A pick is no other way in.
+    await drawn.select({ key: 'limit:payments', value: '$50' }).catch(() => undefined)
+    expect(await limits()).toEqual([5, 1])
+
+    // The keyboard is back on its button, and every press counts again, one with the mouse too.
+    await settled(m)
+    await drawn.press({ key: 'raise:payments' })
+    await m.clock.settle()
+    expect(await limits()).toEqual([5, 5])
+    await drawn.unmount()
+  })
+
+  session('an engine that refuses the keyboard shuts no button: after the tries every press counts again', async ($, on) => {
+    on('ui.focus', { plugin: '*' }, (_, e) => (e.origin.kind === 'plugin' ? { deny: 'that site does not hold the keyboard' } : {}))
+
+    const m = await spenders(on)
+
+    await boot($, m)
+    await m.clock.settle()
+
+    const drawn = await pane($)
+
+    await $.ui.focus({ component: 'Pane', requestId: 'crew', plugin: 'crew', element: 'seat:manager', origin: { kind: 'person' } })
+    await crew($, 'limit payments 1')
+    await settled(m)
+    await drawn.press({ key: 'raise:payments' })
+    await m.clock.settle()
+    expect((await roster(m)).members[1]?.settings.limit).toBe(5)
+    await drawn.unmount()
+  })
+
+  session('new code under a pane that has the keyboard, on nobody knows which button: it goes to the tab `Team`, which does nothing by itself', async ($, on) => {
+    const { asked } = watched($, on)
+
+    // What tells this process's office from another one is there before this code has begun: an office was open here.
+    on('state.get', { plugin: 'crew', key: 'nonce' }, () => ({ value: { value: { shape: 'nonce-1', value: `${SID}:1` }, version: 1 } }))
+
+    const m = await spenders(on)
+
+    await boot($, m)
+    await m.clock.settle()
+
+    const drawn = await pane($)
+
+    await settled(m)
+    expect([...new Set(asked)]).toEqual(['tab:team'])
+    await drawn.unmount()
+  })
+
+  session('the boss’s own step is what counts, also between two drawings; a pane that lost the keyboard is left alone', async ($, on) => {
+    const { asked, step } = watched($, on)
+    const m = await spenders(on)
+
+    await boot($, m)
+    await m.clock.settle()
+
+    const drawn = await pane($)
+
+    await step('seat:manager')
+    await crew($, 'limit payments 1')
+    await step('seat:orders')
+    await settled(m)
+    expect(asked.at(-1)).toBe('seat:orders')
+    await drawn.unmount()
+
+    // Esc: the engine draws the pane once more without the keyboard, and starts anew when it comes back.
+    const away = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
+
+    asked.length = 0
+    await crew($, 'limit payments none')
+    await settled(m)
+    expect(asked).toEqual([])
+    await away.unmount()
+  })
+
+  session('the keyboard stays on a picker and in the field `Hire` too: another seat that needs the boss does not take it away', async ($, on) => {
+    const { asked, step } = watched($, on)
+    const m = await spenders(on)
+
+    await boot($, m)
+    await m.clock.settle()
+
+    const drawn = await pane($)
+
+    await drawn.press({ key: 'seat:orders' })
+
+    for (const [key, limit] of [['effort:orders', '1'], ['hire', 'none']] as const) {
+      await step(key)
+      await settled(m)
+      asked.length = 0
+      await crew($, `limit payments ${limit}`)
+      await settled(m)
+      expect([...new Set(asked)]).toEqual([key])
+    }
+
+    await drawn.unmount()
+  })
+
+  session('the keyboard is put back three times, the last time a quarter of a second after the drawing: a busy computer has not drawn it before', async ($, on) => {
+    const { asked, step } = watched($, on)
+    const m = await spenders(on)
+
+    await boot($, m)
+    await m.clock.settle()
+
+    const drawn = await pane($)
+
+    await step('seat:manager')
+    await settled(m)
+    asked.length = 0
+    await crew($, 'limit payments 1')
+
+    // One sleep begins where the one before it ends, so the clock goes on in small steps.
+    const at: number[] = []
+
+    for (let ms = 10; ms <= 400; ms += 10) {
+      const before = asked.length
+
+      await m.clock.advance(10)
+      await m.clock.settle()
+      if (asked.length > before) at.push(ms)
+    }
+
+    expect(at).toHaveLength(3)
+    expect(at.at(-1)).toBeGreaterThanOrEqual(300)
+    expect([...new Set(asked)]).toEqual(['seat:manager'])
+    await drawn.unmount()
+  })
+
+  session('while a step of the boss is under way the keyboard is not put back: it would undo the step', async ($, on) => {
+    const asked: string[] = []
+    let over = (): void => undefined
+
+    on('ui.focus', { plugin: '*' }, async (_, e) => {
+      if (e.origin.kind === 'plugin') asked.push(String(e.element))
+      else if (e.element === 'seat:orders') await new Promise<void>(resolve => (over = resolve))
+
+      return {}
+    })
+
+    const m = await spenders(on)
+    const step = (element: string): Promise<unknown> => $.ui.focus({ component: 'Pane', requestId: 'crew', plugin: 'crew', element, origin: { kind: 'person' } })
+
+    await boot($, m)
+    await m.clock.settle()
+
+    const drawn = await pane($)
+
+    await step('seat:manager')
+    await settled(m)
+    asked.length = 0
+
+    const tab = step('seat:orders')
+
+    await crew($, 'limit payments 1')
+    await settled(m)
+    expect(asked).toEqual([])
+    over()
+    await tab
+    await drawn.unmount()
+  })
+})
+
 describe('the stored tags (design E17)', () => {
-  session('where the boss is in the pane is kept under the tag pane-7: a fourth tab, and the instruction whose row is open', async ($, on) => {
+  session('where the boss is in the pane is kept under the tag pane-8: a fourth tab, and the instruction whose row is open', async ($, on) => {
     const kept: { shape: string; value: Record<string, unknown> }[] = []
 
     on('state.set', { plugin: 'crew', key: 'pane' }, (_, e, next) => {
@@ -957,8 +1369,8 @@ describe('the stored tags (design E17)', () => {
     await drawn.press({ key: 'seat:orders' })
     await drawn.press({ key: 'tab:mail' })
     expect(kept).toEqual([
-      { shape: 'pane-7', value: { tab: 'team', seat: 'orders', work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } },
-      { shape: 'pane-7', value: { tab: 'mail', seat: 'orders', work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } },
+      { shape: 'pane-8', value: { tab: 'team', seat: 'orders', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } },
+      { shape: 'pane-8', value: { tab: 'mail', seat: 'orders', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } },
     ])
     await drawn.unmount()
   })
@@ -968,14 +1380,13 @@ describe('the stored tags (design E17)', () => {
 // The harness tab in the wiring (G7)
 // ---------------------------------------------------------------------------------------------------------------
 
-describe('the harness tab (G7)', () => {
+describe('the tabs `Instructions` and `Hooks` (G7, G8)', () => {
   const FILE = `${OFFICE}/harness.json`
   const COPY = `${OFFICE}/.crew/harness.json`
   const HELD = {
     [FILE]: '{"v":1,"instructions":[{"id":1,"for":"all","text":"Never push."},{"id":2,"for":["orders","ghost"],"text":"Answer the boss in Turkish."}]}\n',
     [COPY]: '{"v":1,"nextInstruction":3,"instructions":[{"id":1,"for":"all","text":"Never push."},{"id":2,"for":["orders","ghost"],"text":"Answer the boss in Turkish."}]}\n',
   }
-  const TABS = ['Button tab:team', 'Button tab:work', 'Button tab:mail', 'Button tab:permissions', 'Button tab:harness']
   const rowsOf = async (drawn: Drawn): Promise<string[]> => (await drawn.findAll({ type: 'Button' })).filter(one => String(one.key).startsWith('instruction:')).map(one => String(one.text).replace(/ +/g, ' ').trim())
 
   session('the manager’s pane: a row for each instruction; `drop` on an open row does what `/crew uninstruct <id>` does, and the answer is shown', async ($, on) => {
@@ -988,12 +1399,12 @@ describe('the harness tab (G7)', () => {
 
     const drawn = await pane($)
 
-    await drawn.press({ key: 'tab:harness' })
+    await rules(drawn, 'instructions')
     expect(await rowsOf(drawn)).toEqual(['1 all Never push.', '2 orders Answer the boss in Turkish.'])
-    expect(await keys(drawn)).toEqual([...TABS, 'Button instruction:1', 'Button instruction:2'])
+    expect(await keys(drawn)).toEqual([...RULES, 'Button instruction:1', 'Button instruction:2'])
 
     await drawn.press({ key: 'instruction:1' })
-    expect(await keys(drawn)).toEqual([...TABS, 'Button instruction:1:open', 'Button drop:1', 'Button instruction:2'])
+    expect(await keys(drawn)).toEqual([...RULES, 'Button instruction:1:open', 'Button instruction:2', 'Button title:instruction:1', 'Button drop:1'])
     await drawn.press({ key: 'drop:1' })
     // He closes the question: nothing goes, and nothing is said, as with the pane's other buttons.
     await until(m, 'he is asked', () => m.dialogs.length === 1)
@@ -1008,11 +1419,11 @@ describe('the harness tab (G7)', () => {
     expect(JSON.parse(m.sys.files.get(FILE) ?? '')).toEqual({ v: 1, instructions: [{ id: 2, for: ['orders'], text: 'Answer the boss in Turkish.' }] })
     expect(await crew($, 'instructions')).toBe('2 · orders · Answer the boss in Turkish.')
     expect(await rowsOf(drawn)).toEqual(['2 orders Answer the boss in Turkish.'])
-    expect(await keys(drawn)).toEqual([...TABS, 'Button instruction:2'])
+    expect(await keys(drawn)).toEqual([...RULES, 'Button instruction:2'])
     await drawn.unmount()
   })
 
-  session('which instruction is open is kept with the tab, under the tag pane-7; a second press closes it', async ($, on) => {
+  session('which instruction is open is kept with the tab, under the tag pane-8; a second press closes it', async ($, on) => {
     const kept: { shape: string; value: Record<string, unknown> }[] = []
 
     on('state.set', { plugin: 'crew', key: 'pane' }, (_, e, next) => {
@@ -1029,13 +1440,14 @@ describe('the harness tab (G7)', () => {
 
     const drawn = await pane($)
 
-    await drawn.press({ key: 'tab:harness' })
+    await rules(drawn, 'instructions')
     await drawn.press({ key: 'instruction:2' })
     await drawn.press({ key: 'instruction:2:open' })
     expect(kept).toEqual([
-      { shape: 'pane-7', value: { tab: 'harness', seat: '', work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } },
-      { shape: 'pane-7', value: { tab: 'harness', seat: '', work: '', instruction: 2, hook: 0, member: '', list: '', page: 0, kept: [] } },
-      { shape: 'pane-7', value: { tab: 'harness', seat: '', work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } },
+      { shape: 'pane-8', value: { tab: 'permissions', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } },
+      { shape: 'pane-8', value: { tab: 'instructions', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } },
+      { shape: 'pane-8', value: { tab: 'instructions', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 2, hook: 0, member: '', list: '', page: 0, kept: [] } },
+      { shape: 'pane-8', value: { tab: 'instructions', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } },
     ])
     await drawn.unmount()
   })
@@ -1048,9 +1460,9 @@ describe('the harness tab (G7)', () => {
 
     const drawn = await pane($)
 
-    await drawn.press({ key: 'tab:harness' })
+    await rules(drawn, 'instructions')
     expect((await drawn.find({ type: 'Text', text: 'no instructions' }))?.text).toBe('no instructions')
-    expect(await keys(drawn)).toEqual(TABS)
+    expect(await keys(drawn)).toEqual(RULES)
     expect([...m.sys.files.keys()].filter(path => path.includes('harness'))).toEqual([])
     await drawn.unmount()
   })
@@ -1067,11 +1479,11 @@ describe('the harness tab (G7)', () => {
     for (const surface of SURFACES) {
       const drawn = await pane($, surface)
 
-      await drawn.press({ key: 'tab:harness' })
+      await rules(drawn, 'instructions')
       expect(await rowsOf(drawn)).toEqual(['1 all Never push.', '2 orders, ghost (no such seat) Answer the boss in Turkish.'])
       await drawn.press({ key: 'instruction:2' })
       expect((await drawn.find({ type: 'Text', text: /^Answer the boss in Turkish\.$/ }))?.text).toBe('Answer the boss in Turkish.')
-      expect(await keys(drawn)).toEqual([...TABS, 'Button instruction:1', 'Button instruction:2:open'])
+      expect(await keys(drawn)).toEqual([...RULES, 'Button instruction:1', 'Button instruction:2:open', 'Button title:instruction:2'])
       await drawn.press({ key: 'instruction:2:open' })
       await drawn.press({ key: 'tab:team' })
       await drawn.unmount()
@@ -1088,7 +1500,7 @@ describe('the harness tab (G7)', () => {
     [COPY]: '{"v":1,"nextInstruction":2,"instructions":[{"id":1,"for":"all","text":"Never push."}],"nextHook":2,"hooks":[{"id":1,"for":["orders"],"kind":"guard","when":"before","tool":"Bash","match":"git commit","run":["node","check-commit.js"]}]}\n',
   }
 
-  session('the manager’s pane: a row for each hook after the instructions; `drop` on an open hook does what `/crew unhook <id>` does, and the answer is shown (G8)', async ($, on) => {
+  session('the manager’s pane: a row for each hook in a tab of their own; `drop` on an open hook does what `/crew unhook <id>` does, and the answer is shown (G8)', async ($, on) => {
     const m = await managed(on)
 
     await boot($, m)
@@ -1099,14 +1511,14 @@ describe('the harness tab (G7)', () => {
 
     const drawn = await pane($)
 
-    await drawn.press({ key: 'tab:harness' })
-    expect(await rowsOf(drawn)).toEqual(['1 all Never push.'])
+    await rules(drawn, 'hooks')
+    expect(await rowsOf(drawn)).toEqual([])
     expect(await HOOK_ROWS(drawn)).toEqual(['1 orders guard before Bash node check-commit.js', '2 all help after * node log.js'])
-    expect(await keys(drawn)).toEqual([...TABS, 'Button instruction:1', 'Button hook:1', 'Button hook:2'])
+    expect(await keys(drawn)).toEqual([...RULES, 'Button hook:1', 'Button hook:2'])
 
     // The hook with the id 1, not the instruction with the id 1.
     await drawn.press({ key: 'hook:1' })
-    expect(await keys(drawn)).toEqual([...TABS, 'Button instruction:1', 'Button hook:1:open', 'Button unhook:1', 'Button hook:2'])
+    expect(await keys(drawn)).toEqual([...RULES, 'Button hook:1:open', 'Button hook:2', 'Button title:hook:1', 'Button unhook:1'])
     await drawn.press({ key: 'unhook:1' })
     await until(m, 'he is asked', () => m.dialogs.length === 1)
     await m.clock.settle()
@@ -1120,15 +1532,15 @@ describe('the harness tab (G7)', () => {
     expect(await crew($, 'hooks')).toBe('2 · all · help after * · node log.js')
     expect(await crew($, 'instructions')).toBe('1 · all · Never push.')
     expect(await HOOK_ROWS(drawn)).toEqual(['2 all help after * node log.js'])
-    expect(await keys(drawn)).toEqual([...TABS, 'Button instruction:1', 'Button hook:2'])
+    expect(await keys(drawn)).toEqual([...RULES, 'Button hook:2'])
     await drawn.unmount()
   })
 
-  session('which hook is open is kept with the tab, under the tag pane-7; opening a hook closes an open instruction, and the other way round', async ($, on) => {
-    const kept: { shape: string; value: Record<string, unknown> }[] = []
+  session('which hook is open is kept with the tab, and so is the instruction that is open in the other one', async ($, on) => {
+    const kept: Record<string, unknown>[] = []
 
     on('state.set', { plugin: 'crew', key: 'pane' }, (_, e, next) => {
-      kept.push({ shape: e.value.shape, value: { ...e.value.value } })
+      kept.push({ ...e.value.value })
 
       return next(e)
     })
@@ -1142,19 +1554,23 @@ describe('the harness tab (G7)', () => {
 
     const drawn = await pane($)
 
-    await drawn.press({ key: 'tab:harness' })
+    await rules(drawn, 'instructions')
     await drawn.press({ key: 'instruction:1' })
+    await drawn.press({ key: 'tab:hooks' })
     await drawn.press({ key: 'hook:1' })
-    await drawn.press({ key: 'instruction:1' })
-    await drawn.press({ key: 'hook:1' })
-    await drawn.press({ key: 'hook:1:open' })
-    expect(kept).toEqual([
-      { shape: 'pane-7', value: { tab: 'harness', seat: '', work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } },
-      { shape: 'pane-7', value: { tab: 'harness', seat: '', work: '', instruction: 1, hook: 0, member: '', list: '', page: 0, kept: [] } },
-      { shape: 'pane-7', value: { tab: 'harness', seat: '', work: '', instruction: 0, hook: 1, member: '', list: '', page: 0, kept: [] } },
-      { shape: 'pane-7', value: { tab: 'harness', seat: '', work: '', instruction: 1, hook: 0, member: '', list: '', page: 0, kept: [] } },
-      { shape: 'pane-7', value: { tab: 'harness', seat: '', work: '', instruction: 0, hook: 1, member: '', list: '', page: 0, kept: [] } },
-      { shape: 'pane-7', value: { tab: 'harness', seat: '', work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } },
+    await drawn.press({ key: 'tab:instructions' })
+    expect(await keys(drawn)).toContain('Button title:instruction:1')
+    await drawn.press({ key: 'tab:hooks' })
+    await drawn.press({ key: 'title:hook:1' })
+    expect(kept.map(one => [one.tab, one.instruction, one.hook])).toEqual([
+      ['permissions', 0, 0],
+      ['instructions', 0, 0],
+      ['instructions', 1, 0],
+      ['hooks', 1, 0],
+      ['hooks', 1, 1],
+      ['instructions', 1, 1],
+      ['hooks', 1, 1],
+      ['hooks', 1, 0],
     ])
     await drawn.unmount()
   })
@@ -1168,12 +1584,12 @@ describe('the harness tab (G7)', () => {
 
     const drawn = await pane($)
 
-    await drawn.press({ key: 'tab:harness' })
+    await rules(drawn, 'hooks')
     expect(await HOOK_ROWS(drawn)).toEqual(['1 orders guard before Bash node check-commit.js'])
     await drawn.press({ key: 'hook:1' })
-    expect((await drawn.find({ type: 'Text', text: /^guard before Bash · 30s$/ }))?.text).toBe('guard before Bash · 30s')
-    expect((await drawn.find({ type: 'Text', text: /^match git commit$/ }))?.text).toBe('match git commit')
-    expect(await keys(drawn)).toEqual([...TABS, 'Button instruction:1', 'Button hook:1:open'])
+    expect(await drawn.find({ type: 'Text', text: 'Runs       guard before Bash · 30s' })).toBeDefined()
+    expect(await drawn.find({ type: 'Text', text: 'Match      git commit' })).toBeDefined()
+    expect(await keys(drawn)).toEqual([...RULES, 'Button hook:1:open', 'Button title:hook:1'])
     await drawn.press({ key: 'hook:1:open' })
     await drawn.press({ key: 'tab:team' })
     await drawn.unmount()
@@ -1190,12 +1606,11 @@ describe('the harness tab (G7)', () => {
 
     const drawn = await pane($)
 
-    await drawn.press({ key: 'tab:harness' })
-    expect(await rowsOf(drawn)).toEqual(['1 all Never push.'])
+    await rules(drawn, 'hooks')
     expect(await HOOK_ROWS(drawn)).toEqual(['1 orders guard before Bash node check-commit.js'])
     await drawn.press({ key: 'hook:1' })
     expect((await drawn.find({ type: 'Text', text: /^node check-commit\.js$/ }))?.text).toBe('node check-commit.js')
-    expect(await keys(drawn)).toEqual([...TABS, 'Button instruction:1', 'Button hook:1:open'])
+    expect(await keys(drawn)).toEqual([...RULES, 'Button hook:1:open', 'Button title:hook:1'])
     expect(m.sys.files.get(FILE)).toBe(WITH_HOOKS[FILE])
     expect(m.sys.files.get(COPY)).toBe(WITH_HOOKS[COPY])
     await drawn.unmount()
@@ -1210,11 +1625,11 @@ describe('the harness tab (G7)', () => {
 
     const drawn = await pane($)
 
-    await drawn.press({ key: 'tab:harness' })
+    await rules(drawn, 'instructions')
     expect(await rowsOf(drawn)).toEqual(['1 all Never push.', '2 orders, ghost (no such seat) Answer the boss in Turkish.'])
     await drawn.press({ key: 'instruction:1' })
     expect((await drawn.find({ type: 'Text', text: /^Never push\.$/ }))?.text).toBe('Never push.')
-    expect(await keys(drawn)).toEqual([...TABS, 'Button instruction:1:open', 'Button instruction:2'])
+    expect(await keys(drawn)).toEqual([...RULES, 'Button instruction:1:open', 'Button instruction:2', 'Button title:instruction:1'])
     expect(m.sys.files.get(FILE)).toBe(HELD[FILE])
     expect(m.sys.files.get(COPY)).toBe(HELD[COPY])
     await drawn.unmount()
@@ -1228,9 +1643,8 @@ describe('the harness tab (G7)', () => {
 // Which words a press hands to the office is in tests/rights.test.ts, with an office that writes them down; here is
 // that the pane, its state and the answer hang together in a session.
 describe('the permissions tab (PROTOCOL 19)', () => {
-  const TABS = ['Button tab:team', 'Button tab:work', 'Button tab:mail', 'Button tab:permissions', 'Button tab:harness']
 
-  session('a row for each member; an open one has its lines, a press on one is answered in a toast, and where the boss is in the tab is kept under the tag pane-7', async ($, on) => {
+  session('a row for each member; an open one has its lines, a press on one is answered in a toast, and where the boss is in the tab is kept under the tag pane-8', async ($, on) => {
     const kept: { shape: string; value: Record<string, unknown> }[] = []
 
     on('state.set', { plugin: 'crew', key: 'pane' }, (_, e, next) => {
@@ -1248,13 +1662,14 @@ describe('the permissions tab (PROTOCOL 19)', () => {
       const drawn = await pane($, surface)
 
       kept.length = 0
-      await drawn.press({ key: 'tab:permissions' })
-      expect(await keys(drawn)).toEqual([...TABS, 'Button rights:orders', 'Button rights:payments', 'Button rights:crew-dev'])
+      await rules(drawn, 'permissions')
+      expect(await keys(drawn)).toEqual([...RULES, 'Button rights:orders', 'Button rights:payments', 'Button rights:crew-dev'])
       await drawn.press({ key: 'rights:orders' })
       expect((await drawn.find({ key: 'right:orders:push' }))?.text).toBe('[ ] push its own branches, never with force')
       expect(kept.map(one => [one.shape, one.value.tab, one.value.member, one.value.list, one.value.page])).toEqual([
-        ['pane-7', 'permissions', '', '', 0],
-        ['pane-7', 'permissions', 'orders', '', 0],
+        ['pane-8', 'permissions', '', '', 0],
+        ['pane-8', 'permissions', '', '', 0],
+        ['pane-8', 'permissions', 'orders', '', 0],
       ])
 
       const toasts = m.toasts.length
@@ -1285,7 +1700,7 @@ describe('the permissions tab (PROTOCOL 19)', () => {
     const drawn = await pane($)
     const names = async (): Promise<string[]> => (await keys(drawn)).filter(key => key.startsWith('Button give:'))
 
-    await drawn.press({ key: 'tab:permissions' })
+    await rules(drawn, 'permissions')
     await drawn.press({ key: 'rights:orders' })
     await m.clock.settle()
     expect(stored).toEqual([])
@@ -1314,10 +1729,57 @@ describe('the permissions tab (PROTOCOL 19)', () => {
 
     const drawn = await pane($)
 
-    await drawn.press({ key: 'tab:permissions' })
+    await rules(drawn, 'permissions')
     await drawn.press({ key: 'rights:orders' })
-    expect(await keys(drawn)).toEqual([...TABS, 'Button rights:orders:open', 'Button rights:payments'])
+    expect(await keys(drawn)).toEqual([...RULES, 'Button rights:orders:open', 'Button rights:payments', 'Button title:rights:orders'])
     expect((await drawn.find({ type: 'Text', text: /^\[x\] run commands and programs$/ }))?.text).toBe('[x] run commands and programs')
     await drawn.unmount()
   })
+})
+
+session('the pane is laid out for the height the surface says: in a low one the seats at rest stand in columns', async ($, on) => {
+  const m = await managed(on)
+
+  await boot($, m)
+  await m.clock.settle()
+
+  for (const [bodyRows, idle] of [[40, true], [6, false]] as const) {
+    const drawn = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, bodyColumns: 60, scroll: { offset: 0, bodyRows } } })
+    const rows = (await drawn.findAll({ type: 'Button' })).filter(one => String(one.key).startsWith('seat:'))
+
+    expect(rows.map(one => one.key)).toContain('seat:orders')
+    expect(rows.every(one => one.text.includes('idle') === idle)).toBe(true)
+    await drawn.unmount()
+  }
+})
+
+session('an open instruction and an open hook stay open beside each other, and a field that was left by going to another tab is closed', async ($, on) => {
+  const m = await managed(on)
+
+  await boot($, m)
+  await crew($, 'instruct all Never push.')
+  await crew($, 'hook all guard before Bash node check.js')
+  await m.clock.settle()
+
+  const drawn = await pane($)
+
+  await rules(drawn, 'instructions')
+  await drawn.press({ key: 'instruction:1' })
+  await drawn.press({ key: 'tab:hooks' })
+  await drawn.press({ key: 'hook:1' })
+  expect(await drawn.find({ key: 'title:hook:1' })).toBeDefined()
+  await drawn.press({ key: 'tab:instructions' })
+  expect(await drawn.find({ key: 'title:instruction:1' })).toBeDefined()
+  await drawn.press({ key: 'instruction:1:open' })
+  await drawn.press({ key: 'tab:hooks' })
+  expect(await drawn.find({ key: 'title:hook:1' })).toBeDefined()
+
+  await drawn.press({ key: 'tab:team' })
+  await drawn.press({ key: 'seat:orders' })
+  await drawn.select({ key: 'limit:orders', value: 'other' })
+  expect(await drawn.find({ key: 'field:limit:orders' })).toBeDefined()
+  await drawn.press({ key: 'tab:mail' })
+  await drawn.press({ key: 'tab:team' })
+  expect(await drawn.find({ key: 'field:limit:orders' })).toBeUndefined()
+  await drawn.unmount()
 })

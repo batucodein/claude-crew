@@ -1,10 +1,10 @@
-// How far a seat is behind, as words (src/core/behind.ts): what a row says of it at a moment, the second line of a
-// seat's row at any width, the parts of the line `branch` in its open row, and the answers of `/crew fetch` and
+// How far a seat is behind, as words (src/core/behind.ts): what a row says of it at a moment, the words of a
+// seat's row at any width, the parts of the line `branch` in its details, and the answers of `/crew fetch` and
 // `/crew set <name> base=<branch>`, word for word.
 
 import { describe, expect, test } from 'claude-code/testing'
 
-import { BASE_ALONE, FETCH_NOTHING, FETCH_OFF, FETCH_ON, FETCH_USAGE, ROUND_MS, baseAnswer, baseRefusal, baseWords, behindRow, behindSeats, behindWord, branchShort, comparedParts, daysAgo, fetchingText, noAnswer, noBranch, noCopy, onRemotesWords, parseRemotes, remoteWith, secondLine, secondParts } from '../src/core/behind'
+import { BASE_ALONE, FETCH_NOTHING, FETCH_OFF, FETCH_ON, FETCH_USAGE, ROUND_MS, baseAnswer, baseRefusal, baseWords, behindRow, behindSeats, behindWord, branchShort, comparedParts, daysAgo, fetchingText, noAnswer, noBranch, noCopy, onRemotesWords, parseRemotes, remoteWith, rowParts } from '../src/core/behind'
 import type { BehindFacts } from '../src/core/behind'
 import { addMember, newCrew } from '../src/core/config'
 import type { Follows } from '../src/core/fetch'
@@ -25,6 +25,13 @@ function facts(over: Partial<BehindFacts> = {}): BehindFacts {
 
 function behind(over: Partial<Behind> = {}): Behind {
   return { state: 'number', count: 3, base: 'main', target: 'origin/main', local: false, remote: 'origin', shallow: false, fetched: { at: AT, daysAgo: 0 }, failed: null, ...over }
+}
+
+/** What `rowParts` gives, as one text. */
+function lineOf(row: Parameters<typeof rowParts>[0], room: number): string {
+  const { lead, sign } = rowParts(row, room)
+
+  return lead + sign
 }
 
 describe('what a row says of how far its seat is behind', () => {
@@ -141,7 +148,7 @@ describe('the seats that are compared with something', () => {
   })
 })
 
-describe('the second line of a seat’s row', () => {
+describe('how the branch lies, in a seat’s row', () => {
   test('the branch: a branch of the seat’s own as `…/` and the rest, any other name whole, `no branch` on none, nothing when nothing is known', () => {
     expect(branchShort('payments', { branch: 'crew/payments/W-12', commit: '' })).toBe('…/W-12')
     expect(branchShort('payments', { branch: 'crew/orders/W-12', commit: '' })).toBe('crew/orders/W-12')
@@ -168,49 +175,49 @@ describe('the second line of a seat’s row', () => {
   const row = (name: string, branch: string | null, over: SeatRow['behind']): Pick<SeatRow, 'name' | 'head' | 'behind'> => ({ name, head: branch === null ? null : { branch, commit: '' }, behind: over })
 
   test('the branch, ` · `, the number part; the branch alone when there is no number part; nothing when nothing is known', () => {
-    expect(secondLine(row('payments', 'crew/payments/W-12', behind()), 44)).toBe('…/W-12 · 3 behind')
-    expect(secondLine(row('orders', 'hotfix/login', behind({ count: 0 })), 44)).toBe('hotfix/login · up to date')
-    expect(secondLine(row('legacy', 'crew/legacy/_home', null), 44)).toBe('…/_home')
-    expect(secondLine(row('legacy', null, null), 44)).toBe('')
+    expect(lineOf(row('payments', 'crew/payments/W-12', behind()), 44)).toBe('…/W-12 · 3 behind')
+    expect(lineOf(row('orders', 'hotfix/login', behind({ count: 0 })), 44)).toBe('hotfix/login · up to date')
+    expect(lineOf(row('legacy', 'crew/legacy/_home', null), 44)).toBe('…/_home')
+    expect(lineOf(row('legacy', null, null), 44)).toBe('')
     // A repository whose branch is in no file that is read: the number alone.
-    expect(secondLine(row('tables', null, behind()), 44)).toBe('3 behind')
+    expect(lineOf(row('tables', null, behind()), 44)).toBe('3 behind')
   })
 
   test('too wide: the name is cut at its start behind `… `, down to 8 characters of it; the line is never wider than its room', () => {
     const long = row('catalog', 'feature/PAY-1482-refund-partial-captures', behind({ count: 128, local: true, target: 'main', remote: '' }))
 
-    expect(secondLine(long, 61)).toBe('feature/PAY-1482-refund-partial-captures · 128 behind · local')
-    expect(secondLine(long, 60)).toBe('… ture/PAY-1482-refund-partial-captures · 128 behind · local')
-    expect(secondLine(long, 32)).toBe('… -captures · 128 behind · local')
+    expect(lineOf(long, 61)).toBe('feature/PAY-1482-refund-partial-captures · 128 behind · local')
+    expect(lineOf(long, 60)).toBe('… ture/PAY-1482-refund-partial-captures · 128 behind · local')
+    expect(lineOf(long, 32)).toBe('… -captures · 128 behind · local')
     // 8 characters of the name, the mark, ` · ` and the number part: 31 cells is the least that holds them.
-    expect(secondLine(long, 31)).toBe('… captures · 128 behind · local')
-    for (let room = 10; room <= 70; room++) expect(secondLine(long, room).length).toBeLessThanOrEqual(room)
+    expect(lineOf(long, 31)).toBe('… captures · 128 behind · local')
+    for (let room = 10; room <= 70; room++) expect(lineOf(long, room).length).toBeLessThanOrEqual(room)
   })
 
   test('still too wide: the number part leaves, ` · local` with it, and the name gets back what then fits', () => {
     const long = row('catalog', 'feature/PAY-1482-refund-partial-captures', behind({ count: 128, local: true, target: 'main', remote: '' }))
 
-    expect(secondLine(long, 30)).toBe('… 1482-refund-partial-captures')
-    expect(secondLine(long, 30)).not.toContain('local')
-    expect(secondLine(long, 10)).toBe('… captures')
+    expect(lineOf(long, 30)).toBe('… 1482-refund-partial-captures')
+    expect(lineOf(long, 30)).not.toContain('local')
+    expect(lineOf(long, 10)).toBe('… captures')
   })
 
   test('a name written `…/` and the rest is cut like any other, and then starts with `… `', () => {
     const own = row('billing', 'crew/billing/PAY-1482-refund-partial-captures', behind({ state: 'stale', count: null }))
 
-    expect(secondLine(own, 78)).toBe('…/PAY-1482-refund-partial-captures · not fetched')
-    expect(secondLine(own, 32)).toBe('… partial-captures · not fetched')
+    expect(lineOf(own, 78)).toBe('…/PAY-1482-refund-partial-captures · not fetched')
+    expect(lineOf(own, 32)).toBe('… partial-captures · not fetched')
   })
 
   test('a short name is never cut to make room: where it does not fit beside the number part, the number part leaves', () => {
     const short = row('payments', 'crew/payments/W-12', behind({ count: 128, local: true, target: 'main', remote: '' }))
 
-    expect(secondLine(short, 27)).toBe('…/W-12 · 128 behind · local')
-    expect(secondLine(short, 26)).toBe('…/W-12')
+    expect(lineOf(short, 27)).toBe('…/W-12 · 128 behind · local')
+    expect(lineOf(short, 26)).toBe('…/W-12')
   })
 })
 
-describe('the second line with the sign of the seat’s core at its end (step 7, part B)', () => {
+describe('the same with the sign of the seat’s core at its end (step 7, part B)', () => {
   type Core = NonNullable<SeatRow['core']>
 
   const core = (over: Partial<Core> = {}): Core => ({ state: 'behind', count: 2, target: 'origin/main', local: false, sign: 'core behind', warn: true, line: '2 commits behind origin/main', offer: 'sync', ask: null, ...over })
@@ -218,24 +225,24 @@ describe('the second line with the sign of the seat’s core at its end (step 7,
   const unchecked = core({ state: 'unchecked', count: null, sign: 'core ?', line: 'never checked' })
   const ordered = core({ state: 'ordered', count: null, sign: 'sync ordered', warn: false, line: 'sync ordered', offer: 'no sync' })
   const syncing = core({ state: 'syncing', count: null, sign: 'syncing', warn: false, line: 'syncing', offer: null })
-  // The branch of the protocol's own example (docs/PROTOCOL.md, section 10, The second line).
+  // A branch with a long name, so that every step of what gives way can be seen.
   const LONG = 'crew/payments/W-12-add-refund-captures'
 
   test('the sign stands last, behind the number part: `core behind`, `core ?`, `sync ordered`, `syncing`', () => {
-    expect(secondLine(row('payments', 'crew/payments/W-12', behind(), core()), 44)).toBe('…/W-12 · 3 behind · core behind')
-    expect(secondLine(row('payments', 'crew/payments/W-12', behind(), unchecked), 44)).toBe('…/W-12 · 3 behind · core ?')
-    expect(secondLine(row('payments', 'crew/payments/W-12', behind({ count: 0 }), ordered), 44)).toBe('…/W-12 · up to date · sync ordered')
-    expect(secondLine(row('payments', 'crew/payments/W-12', behind(), syncing), 44)).toBe('…/W-12 · 3 behind · syncing')
+    expect(lineOf(row('payments', 'crew/payments/W-12', behind(), core()), 44)).toBe('…/W-12 · 3 behind · core behind')
+    expect(lineOf(row('payments', 'crew/payments/W-12', behind(), unchecked), 44)).toBe('…/W-12 · 3 behind · core ?')
+    expect(lineOf(row('payments', 'crew/payments/W-12', behind({ count: 0 }), ordered), 44)).toBe('…/W-12 · up to date · sync ordered')
+    expect(lineOf(row('payments', 'crew/payments/W-12', behind(), syncing), 44)).toBe('…/W-12 · 3 behind · syncing')
     // No number part (the count is not there): the sign stands directly behind the branch.
-    expect(secondLine(row('payments', 'crew/payments/W-12', behind({ state: 'wait', count: null }), unchecked), 44)).toBe('…/W-12 · core ?')
+    expect(lineOf(row('payments', 'crew/payments/W-12', behind({ state: 'wait', count: null }), unchecked), 44)).toBe('…/W-12 · core ?')
   })
 
   test('the line as the two texts it is drawn in: the sign is a text of its own, and `warn` says which signs stand in the warning colour', () => {
-    expect(secondParts(row('payments', 'crew/payments/W-12', behind(), core()), 44)).toEqual({ lead: '…/W-12 · 3 behind · ', sign: 'core behind', warn: true })
-    expect(secondParts(row('payments', 'crew/payments/W-12', behind(), unchecked), 44)).toEqual({ lead: '…/W-12 · 3 behind · ', sign: 'core ?', warn: true })
-    expect(secondParts(row('payments', 'crew/payments/W-12', behind(), ordered), 44)).toEqual({ lead: '…/W-12 · 3 behind · ', sign: 'sync ordered', warn: false })
-    expect(secondParts(row('payments', 'crew/payments/W-12', behind(), syncing), 44)).toEqual({ lead: '…/W-12 · 3 behind · ', sign: 'syncing', warn: false })
-    expect(secondParts(row('payments', 'crew/payments/W-12', behind({ state: 'wait', count: null }), core()), 44)).toEqual({ lead: '…/W-12 · ', sign: 'core behind', warn: true })
+    expect(rowParts(row('payments', 'crew/payments/W-12', behind(), core()), 44)).toEqual({ lead: '…/W-12 · 3 behind · ', sign: 'core behind', warn: true })
+    expect(rowParts(row('payments', 'crew/payments/W-12', behind(), unchecked), 44)).toEqual({ lead: '…/W-12 · 3 behind · ', sign: 'core ?', warn: true })
+    expect(rowParts(row('payments', 'crew/payments/W-12', behind(), ordered), 44)).toEqual({ lead: '…/W-12 · 3 behind · ', sign: 'sync ordered', warn: false })
+    expect(rowParts(row('payments', 'crew/payments/W-12', behind(), syncing), 44)).toEqual({ lead: '…/W-12 · 3 behind · ', sign: 'syncing', warn: false })
+    expect(rowParts(row('payments', 'crew/payments/W-12', behind({ state: 'wait', count: null }), core()), 44)).toEqual({ lead: '…/W-12 · ', sign: 'core behind', warn: true })
   })
 
   test('a core with no sign (up to date, not known) and a seat with no core leave the line as it was', () => {
@@ -243,37 +250,35 @@ describe('the second line with the sign of the seat’s core at its end (step 7,
     const unknown = core({ state: 'unknown', count: null, sign: '', warn: false, line: 'not known', offer: null })
 
     for (const sign of [current, unknown, null]) {
-      expect(secondParts(row('payments', 'crew/payments/W-12', behind(), sign), 44)).toEqual({ lead: '…/W-12 · 3 behind', sign: '', warn: false })
-      expect(secondParts(row('legacy', 'crew/legacy/_home', null, sign), 44)).toEqual({ lead: '…/_home', sign: '', warn: false })
-      expect(secondParts(row('legacy', null, null, sign), 44)).toEqual({ lead: '', sign: '', warn: false })
+      expect(rowParts(row('payments', 'crew/payments/W-12', behind(), sign), 44)).toEqual({ lead: '…/W-12 · 3 behind', sign: '', warn: false })
+      expect(rowParts(row('legacy', 'crew/legacy/_home', null, sign), 44)).toEqual({ lead: '…/_home', sign: '', warn: false })
+      expect(rowParts(row('legacy', null, null, sign), 44)).toEqual({ lead: '', sign: '', warn: false })
     }
   })
 
   test('the rules’ own example: 34 columns (32 cells under the name) keep the sign and give up the number, 40 columns (38 cells) keep both', () => {
     const far = row('payments', LONG, behind(), core())
 
-    expect(secondLine(far, 32)).toBe('… -refund-captures · core behind')
-    expect(secondLine(far, 38)).toBe('… nd-captures · 3 behind · core behind')
+    expect(lineOf(far, 32)).toBe('… -refund-captures · core behind')
+    expect(lineOf(far, 38)).toBe('… nd-captures · 3 behind · core behind')
   })
 
-  test('too wide, step by step: the name is cut down to 8 characters; then the number part leaves and the name gets back what fits beside the sign; then the sign leaves', () => {
+  test('too wide, step by step: the name is cut down to 8 characters; then the number part leaves and the name gets back what fits beside the sign; then the name leaves, and the sign stands alone while it fits', () => {
     const far = row('payments', LONG, behind(), core())
 
-    expect(secondLine(far, 51)).toBe('…/W-12-add-refund-captures · 3 behind · core behind')
-    expect(secondLine(far, 50)).toBe('… -12-add-refund-captures · 3 behind · core behind')
+    expect(lineOf(far, 51)).toBe('…/W-12-add-refund-captures · 3 behind · core behind')
+    expect(lineOf(far, 50)).toBe('… -12-add-refund-captures · 3 behind · core behind')
     // 8 characters of the name, the mark, the number part and the sign: 35 cells is the least that holds them.
-    expect(secondLine(far, 35)).toBe('… captures · 3 behind · core behind')
-    expect(secondParts(far, 34)).toEqual({ lead: '… dd-refund-captures · ', sign: 'core behind', warn: true })
+    expect(lineOf(far, 35)).toBe('… captures · 3 behind · core behind')
+    expect(rowParts(far, 34)).toEqual({ lead: '… dd-refund-captures · ', sign: 'core behind', warn: true })
     // 8 characters of the name, the mark and the sign: 24 cells is the least that holds them.
-    expect(secondLine(far, 24)).toBe('… captures · core behind')
-    expect(secondParts(far, 23)).toEqual({ lead: '… 2-add-refund-captures', sign: '', warn: false })
-    expect(secondLine(far, 10)).toBe('… captures')
+    expect(lineOf(far, 24)).toBe('… captures · core behind')
+    expect(rowParts(far, 23)).toEqual({ lead: '', sign: 'core behind', warn: true })
+    expect(rowParts(far, 11)).toEqual({ lead: '', sign: 'core behind', warn: true })
+    expect(lineOf(far, 10)).toBe('… captures')
 
     for (let room = 10; room <= 80; room++) {
-      const parts = secondParts(far, room)
-
-      expect(secondLine(far, room).length).toBeLessThanOrEqual(room)
-      expect(parts.lead + parts.sign).toBe(secondLine(far, room))
+      expect(lineOf(far, room).length).toBeLessThanOrEqual(room)
     }
   })
 
@@ -282,29 +287,30 @@ describe('the second line with the sign of the seat’s core at its end (step 7,
     const local = row('catalog', 'feature/PAY-1482-refund-partial-captures', behind({ count: 128, local: true, target: 'main', remote: '' }), core())
     const gone = row('search', 'crew/search/W-7', behind({ state: 'gone', count: null }), core())
 
-    expect(secondLine(stale, 57)).toBe('…/PAY-1482-refund-partial-captures · not fetched · core ?')
-    expect(secondLine(stale, 33)).toBe('… captures · not fetched · core ?')
-    expect(secondLine(stale, 32)).toBe('… fund-partial-captures · core ?')
+    expect(lineOf(stale, 57)).toBe('…/PAY-1482-refund-partial-captures · not fetched · core ?')
+    expect(lineOf(stale, 33)).toBe('… captures · not fetched · core ?')
+    expect(lineOf(stale, 32)).toBe('… fund-partial-captures · core ?')
 
-    expect(secondLine(local, 46)).toBe('… -captures · 128 behind · local · core behind')
-    expect(secondLine(local, 44)).toBe('… 1482-refund-partial-captures · core behind')
-    expect(secondLine(local, 44)).not.toContain('local')
+    expect(lineOf(local, 46)).toBe('… -captures · 128 behind · local · core behind')
+    expect(lineOf(local, 44)).toBe('… 1482-refund-partial-captures · core behind')
+    expect(lineOf(local, 44)).not.toContain('local')
 
-    // A short name is never cut to make room: the number part leaves at once, and then the sign.
-    expect(secondLine(gone, 36)).toBe('…/W-7 · gone on origin · core behind')
-    expect(secondLine(gone, 35)).toBe('…/W-7 · core behind')
-    expect(secondLine(gone, 19)).toBe('…/W-7 · core behind')
-    expect(secondLine(gone, 18)).toBe('…/W-7')
+    // A short name is never cut to make room: the number part leaves at once, and then the name.
+    expect(lineOf(gone, 36)).toBe('…/W-7 · gone on origin · core behind')
+    expect(lineOf(gone, 35)).toBe('…/W-7 · core behind')
+    expect(lineOf(gone, 19)).toBe('…/W-7 · core behind')
+    expect(lineOf(gone, 18)).toBe('core behind')
+    expect(lineOf(gone, 10)).toBe('…/W-7')
   })
 
   test('no branch is known: the number part and the sign, then the sign alone, then nothing', () => {
     const bare = row('tables', null, behind(), core())
 
-    expect(secondParts(bare, 44)).toEqual({ lead: '3 behind · ', sign: 'core behind', warn: true })
-    expect(secondParts(bare, 22)).toEqual({ lead: '3 behind · ', sign: 'core behind', warn: true })
-    expect(secondParts(bare, 21)).toEqual({ lead: '', sign: 'core behind', warn: true })
-    expect(secondParts(bare, 11)).toEqual({ lead: '', sign: 'core behind', warn: true })
-    expect(secondParts(bare, 10)).toEqual({ lead: '', sign: '', warn: false })
+    expect(rowParts(bare, 44)).toEqual({ lead: '3 behind · ', sign: 'core behind', warn: true })
+    expect(rowParts(bare, 22)).toEqual({ lead: '3 behind · ', sign: 'core behind', warn: true })
+    expect(rowParts(bare, 21)).toEqual({ lead: '', sign: 'core behind', warn: true })
+    expect(rowParts(bare, 11)).toEqual({ lead: '', sign: 'core behind', warn: true })
+    expect(rowParts(bare, 10)).toEqual({ lead: '', sign: '', warn: false })
   })
 })
 

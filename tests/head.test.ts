@@ -116,7 +116,7 @@ describe('which seats are asked', () => {
 describe('the words for the pane', () => {
   const LONG = 'crew/orders/W-12-add-discount-codes-to-checkout'
 
-  test('the line of an open row: the whole name; `none` and the short commit on no branch; no part when nothing is known', () => {
+  test('the line `branch` of a seat’s details: the whole name; `none` and the short commit on no branch; no part when nothing is known', () => {
     expect(branchParts({ branch: LONG, commit: '' }, 60)).toEqual([LONG])
     expect(branchParts({ branch: '', commit: '1a2b3c4' }, 60)).toEqual(['none', '1a2b3c4'])
     expect(branchParts(null, 60)).toEqual([])

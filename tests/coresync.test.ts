@@ -882,7 +882,7 @@ describe('whether the text of a sync can be written, and the clause that starts 
   })
 })
 
-describe('the line `base` of an open row', () => {
+describe('the line `base` of a seat’s details', () => {
   const pair = (one: [number, number], his?: string) => (w: World) => {
     answers(w, { pair: one })
     if (his !== undefined) facts(w).hisBranch = his

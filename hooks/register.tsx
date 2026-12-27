@@ -6,7 +6,7 @@ import type { Ask } from '../src/core/asks'
 import { DUST, contextPercent } from '../src/core/books'
 import { CHANGE_REFUSALS, COMMAND_REFUSALS, TYPED_BY_BOSS, after, asksFirst, bringFile, commandFailed, modelsOwnCall, ranLine, readCommand, silentRun, typedByPerson } from '../src/core/commands'
 import type { CommandRead, NotHis } from '../src/core/commands'
-import { limitOf, remoteEnv } from '../src/core/config'
+import { amountRefusal, limitOf, remoteEnv } from '../src/core/config'
 import { CLOSING_WORD, COPY_SESSION, DEV_TOOLS, LIMIT_CUT, MANAGER_TOOLS, MEMBER_TOOLS, NESTED_SESSION, NOT_SENT, managerRules } from '../src/core/frames'
 import type { ToolSpec } from '../src/core/frames'
 import type { AllowAsked } from '../src/core/gear'
@@ -49,10 +49,12 @@ import { platformOf, pluginFlag } from '../src/io/window'
 import { heldServer, judgePlugin, listedSkills, takeKit } from '../src/member/kit'
 import { createMember } from '../src/member/member'
 import type { MemberSide } from '../src/member/member'
-import { rowKey } from '../src/ui/keys'
+import { fieldKey, pickerKey, rowKey, titleKey } from '../src/ui/keys'
 import type { RowKind } from '../src/ui/keys'
 import { drawPane } from '../src/ui/pane'
 import type { PaneActions } from '../src/ui/pane'
+import { keysIn, ringIn } from '../src/ui/ring'
+import type { Ring } from '../src/ui/ring'
 import { keptFirst, rightsActs } from '../src/ui/rights'
 import type { Hand, RightsPort } from '../src/ui/rights'
 
@@ -66,11 +68,13 @@ import type { Hand, RightsPort } from '../src/ui/rights'
 const PANE = 'crew'
 /** The longest that a press in the pane waits for the drawing of the one before it. */
 const HAND_MS = 500
+/** How long the pane stays as it is before the keyboard is put back on its button. Three times, since nothing tells when a drawing is up: at once, a moment later, and for a busy computer. Too early does nothing. */
+const SETTLE_MS = [10, 50, 250] as const
 const TOOL = `mcp__${PLUGIN}__`
 
 // What the pane draws. The office replaces `view` whenever something changes; `pane` is where the boss is in it.
-const viewAtom = atom({ plugin: 'crew', key: 'view' } as const, null as View | null, { shape: 'view-15' })
-const paneAtom = atom({ plugin: 'crew', key: 'pane' } as const, { tab: 'team', seat: '', work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } as PaneUi, { shape: 'pane-7' })
+const viewAtom = atom({ plugin: 'crew', key: 'view' } as const, null as View | null, { shape: 'view-16' })
+const paneAtom = atom({ plugin: 'crew', key: 'pane' } as const, { tab: 'team', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } as PaneUi, { shape: 'pane-8' })
 // What the boss can give a member, as the office last read it for the pane; null until they open a list of it.
 const gearAtom = atom({ plugin: 'crew', key: 'gear' } as const, null as GearRow[] | null, { shape: 'gear-1' })
 // What tells this process's office from any other on the same folder (PROTOCOL 1 One office). Kept in the session's
@@ -130,6 +134,16 @@ const HELP = 'init <product> [folder] · open <product|folder> · delete <produc
 const CLOSED = 'The crew guard could not check this call; nothing was run.'
 
 /** What one loaded module holds about its session. A reload starts over with a new one. */
+/**
+ * The keyboard in the pane (src/ui/ring.ts). `on`: the button it belongs on, and the place where the engine has it; undefined
+ * while the pane does not have it, or has it on nothing of ours. `keys`: the buttons of the last drawing, in the order Tab
+ * goes through them. `lost`: this code was loaded anew under a pane that may have it on any button. `settling`: a drawing moved
+ * its button, and it is not put back for certain yet. `moving`: it is on its way, by a key the boss pressed or handed on by
+ * a press, and nobody else moves it. `drawing` counts the drawings that moved its button, `kept` is the last one after which
+ * it was put back, and `wake` calls whoever does that.
+ */
+type Keyboard = { on?: Ring; keys: string[]; lost: boolean; settling: boolean; moving: number; drawing: number; kept: number; wake: () => void }
+
 type State = {
   role: Role
   sys: Sys | undefined
@@ -218,6 +232,7 @@ type State = {
   rights: RightsPort['memo']
   /** The pane: the last press that hands the keyboard on. It is over once the button it asks for is drawn and has it. */
   handing?: Promise<void>
+  keyboard: Keyboard
   /** What Crew has under way in this session that a load of new code would cut off: commands, tool calls, questions, prompts on their way in. */
   open: number
   /** A prompt of his has entered and its turn has not begun: called when it has. */
@@ -1108,8 +1123,12 @@ function beneathStopped(st: State, id: string | undefined, failed: boolean): boo
 
 /** The start of a load of this code: whose session it is, and its office or its member's side. */
 async function begin($: EngineInterface, st: State): Promise<void> {
+  // An office was open in this session before this code was loaded: its pane may have the keyboard (`follow`).
+  if (st.sys === undefined) void read($, nonceAtom).then(nonce => void (nonce !== '' && (st.keyboard.lost = true))).catch(() => undefined)
+
   st.sys = await sysOf($)
   st.loop = ownLoop()
+  void keepKeyboard($, st).catch(() => undefined)
 
   // A run the office started names its seat in the environment; the variables are taken so no child inherits them.
   // Before anything that a slow disk can hold up: a call of such a run is never let go unjudged (`tooEarly`).
@@ -2134,8 +2153,118 @@ async function commandCall($: EngineInterface, st: State, e: object & { agentId?
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// The keyboard in the pane (src/ui/ring.ts)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The engine has the keyboard where it belongs, as far as it told; so it is where nothing is known of it. */
+function inPlace({ on, keys }: Keyboard): boolean {
+  return on === undefined || keys.indexOf(on.key) === on.at
+}
+
+/** Calls whoever puts the keyboard back, where it is not in its place. */
+function settle(keyboard: Keyboard): void {
+  if (inPlace(keyboard)) return
+
+  keyboard.settling = true
+  keyboard.drawing += 1
+  keyboard.wake()
+}
+
+/** The keyboard is on this button now; undefined: on one of the engine's own. */
+function standOn(st: State, key: string | undefined): void {
+  const { keyboard } = st
+
+  keyboard.lost = false
+  // A button that the drawing under way has no more is one of the old drawing: the keyboard then belongs on its heir.
+  keyboard.on = key === undefined ? undefined : ringIn({ key, at: keyboard.keys.indexOf(key) }, keyboard.keys)
+  settle(keyboard)
+}
+
+/**
+ * A press or a pick that met another button than the one the keyboard belongs on, while a drawing has just moved the
+ * buttons: what the boss saw there was the one before. For a third of a second nothing but that button counts, for a click
+ * neither, since its button has only just come to stand under the pointer. It could raise the limit of another seat.
+ */
+function slipped({ keyboard }: State, element: string): boolean {
+  return keyboard.on !== undefined && keyboard.on.key !== element && (keyboard.settling || !inPlace(keyboard))
+}
+
+/** Moves the keyboard to a button of the pane. A refusal means that the pane does not have it, as after a click: it is not taken from where it is. */
+async function toButton($: EngineInterface, st: State, key: string): Promise<void> {
+  st.keyboard.moving += 1
+
+  try {
+    const done = await $.ui.focus({ requestId: PANE, key })
+
+    if (done.deny === undefined) standOn(st, key)
+  } finally {
+    st.keyboard.moving -= 1
+    giveUp(st.keyboard)
+  }
+}
+
+/** The engine would not have the keyboard where it belongs, and nobody tries any more: nothing is known of it then, and every press counts again. */
+function giveUp(keyboard: Keyboard): void {
+  if (!keyboard.settling && keyboard.moving === 0 && !inPlace(keyboard)) keyboard.on = undefined
+}
+
+/** The pane is about to be drawn with these buttons: where the one the keyboard belongs on has another place now, it has to be put back. `has`: the pane has the keyboard. */
+function follow(st: State, keys: string[], has: boolean): void {
+  const { keyboard } = st
+
+  keyboard.keys = keys
+
+  // A pane that gets the keyboard back starts anew: the engine has forgotten where it was.
+  if (!has) {
+    keyboard.lost = false
+    keyboard.settling = false
+    keyboard.on = undefined
+
+    return
+  }
+
+  // On nobody knows which button: it goes to the first one, the tab `Team`, which does nothing by itself.
+  if (keyboard.lost && keyboard.on === undefined && keys[0] !== undefined) keyboard.on = { key: keys[0], at: -1 }
+
+  keyboard.lost = false
+  keyboard.on = keyboard.on === undefined ? undefined : ringIn(keyboard.on, keys)
+  settle(keyboard)
+}
+
+/**
+ * Puts the keyboard back on its button after a drawing that moved it, once no other drawing follows at once. This runs from
+ * the session's start on and only waits meanwhile: what a drawing starts itself is ended by the next drawing. It ends with
+ * the session, whose clock then answers no more.
+ */
+async function keepKeyboard($: EngineInterface, st: State): Promise<void> {
+  const { keyboard } = st
+
+  for (;;) {
+    while (keyboard.kept === keyboard.drawing) {
+      await new Promise<void>(resolve => {
+        keyboard.wake = resolve
+      })
+    }
+
+    for (const ms of SETTLE_MS) {
+      do {
+        keyboard.kept = keyboard.drawing
+        await $.clock.sleep(ms)
+      } while (keyboard.kept !== keyboard.drawing)
+
+      if (keyboard.on !== undefined && keyboard.moving === 0) await toButton($, st, keyboard.on.key).catch(() => undefined)
+    }
+
+    if (keyboard.kept !== keyboard.drawing) continue
+
+    keyboard.settling = false
+    giveUp(keyboard)
+  }
+}
+
 export const register: Register = on => {
-  const st: State = { role: 'inert', sys: undefined, loop: work => work(), office: undefined, member: undefined, hooks: undefined, hosted: false, cwd: '', mail: [], drawing: false, drawAgain: false, drawn: '', status: undefined, load: newLoad(), nonce: '', decidedFor: '', cleared: false, alone: false, worked: false, typed: [], stored: [], terminal: false, hiddenAt: undefined, meter: undefined, cut: false, costless: false, interactive: false, window: undefined, closing: undefined, his: false, turns: 0, saidNo: false, saidNoAt: 0, chain: undefined, rights: {}, open: 0, landed: undefined, midTurn: false, checks: undefined, origin: undefined, mine: undefined, starting: undefined, startedAt: 0, kit: undefined, taken: undefined, calls: { told: false, ran: new Set(), stopped: new Set(), judged: new Map() }, broken: undefined }
+  const st: State = { role: 'inert', keyboard: { keys: [], lost: false, settling: false, moving: 0, drawing: 0, kept: 0, wake: () => undefined }, sys: undefined, loop: work => work(), office: undefined, member: undefined, hooks: undefined, hosted: false, cwd: '', mail: [], drawing: false, drawAgain: false, drawn: '', status: undefined, load: newLoad(), nonce: '', decidedFor: '', cleared: false, alone: false, worked: false, typed: [], stored: [], terminal: false, hiddenAt: undefined, meter: undefined, cut: false, costless: false, interactive: false, window: undefined, closing: undefined, his: false, turns: 0, saidNo: false, saidNoAt: 0, chain: undefined, rights: {}, open: 0, landed: undefined, midTurn: false, checks: undefined, origin: undefined, mine: undefined, starting: undefined, startedAt: 0, kit: undefined, taken: undefined, calls: { told: false, ran: new Set(), stopped: new Set(), judged: new Map() }, broken: undefined }
 
   on('session.start', async ($, e, next) => {
     let over = (): void => undefined
@@ -2955,6 +3084,25 @@ export const register: Register = on => {
   // The pane
   // -------------------------------------------------------------------------------------------------------------
 
+  // Where the boss, or the engine for them, puts the keyboard.
+  on('ui.focus', { requestId: PANE }, async (_, e, next) => {
+    st.keyboard.moving += 1
+
+    try {
+      const done = await next(e)
+
+      if (done.deny === undefined) standOn(st, e.element)
+
+      return done
+    } finally {
+      st.keyboard.moving -= 1
+    }
+  })
+
+  // A press or a pick that met another button than the one that was seen (`slipped`) does nothing.
+  on('ui.press', { requestId: PANE }, (_, e, next) => (slipped(st, e.element) ? { element: e.element } : next(e)))
+  on('ui.select', { requestId: PANE }, (_, e, next) => (slipped(st, e.element) ? { element: e.element, value: e.value } : next(e)))
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const view = await read($, viewAtom)
     const ui = await read($, paneAtom)
@@ -2989,9 +3137,11 @@ export const register: Register = on => {
 
         if (to === undefined) return
 
-        await $.ui.focus({ requestId: PANE, key: to.key })
+        await toButton($, st, to.key)
 
-        if (to.top === true) await $.ui.scroll({ in: PANE, to: { key: to.key }, block: 'start' })
+        // The keyboard brings its button into view by itself; a pane without it (a click) does not. The engine keeps a button that
+        // is not drawn yet in mind, and no press waits for that.
+        if (to.show !== undefined) void $.ui.scroll({ in: PANE, to: { key: to.key }, block: to.show }).catch(() => undefined)
       }
 
       if (hand === undefined) return void go().catch(() => undefined)
@@ -3000,20 +3150,48 @@ export const register: Register = on => {
 
       st.handing = before.then(go).catch(() => undefined)
     }
-    // A row that opens closes the one that was open, which may stand above it; one that closes moves nothing above.
-    const opened = (kind: RowKind, id: string | number, open: boolean): Hand | undefined => (open ? { key: rowKey(kind, id, true) } : undefined)
+    // From a row that opens the keyboard goes to the name at the top of its details, and from there back to the row.
+    const opened = (kind: RowKind, id: string | number, open: boolean): Hand => (open ? { key: titleKey(kind, id), show: 'center' } : { key: rowKey(kind, id, false) })
     const act: PaneActions = {
-      tab: tab => moved(was => ({ ...was, tab, kept: keptFirst((st.office?.view() ?? view)?.rights.find(one => one.name === was.member)) })),
-      pick: seat => moved(was => ({ ...was, seat: was.seat === seat ? '' : seat }), now => opened('seat', seat, now.seat === seat)),
+      tab: tab => moved(was => ({ ...was, tab, typing: '', kept: keptFirst((st.office?.view() ?? view)?.rights.find(one => one.name === was.member)) })),
+      pick: seat => moved(was => ({ ...was, typing: '', seat: was.seat === seat ? '' : seat }), now => opened('seat', seat, now.seat === seat)),
       pickWork: work => moved(was => ({ ...was, work: was.work === work ? '' : work }), now => opened('work', work, now.work === work)),
-      // One row of the harness tab is open at a time, an instruction's or a hook's.
-      pickInstruction: id => moved(was => ({ ...was, instruction: was.instruction === id ? 0 : id, hook: 0 }), now => opened('instruction', id, now.instruction === id)),
+      pickInstruction: id => moved(was => ({ ...was, instruction: was.instruction === id ? 0 : id }), now => opened('instruction', id, now.instruction === id)),
       // What `/crew uninstruct <id>` does (G7).
       drop: id => void droppable('instruction', id).then(yes => yes && st.office !== undefined && tell(st.office.uninstruct(String(id)))),
-      pickHook: id => moved(was => ({ ...was, hook: was.hook === id ? 0 : id, instruction: 0 }), now => opened('hook', id, now.hook === id)),
+      pickHook: id => moved(was => ({ ...was, hook: was.hook === id ? 0 : id }), now => opened('hook', id, now.hook === id)),
       // What `/crew unhook <id>` does (G8).
       dropHook: id => void droppable('hook', id).then(yes => yes && st.office !== undefined && tell(st.office.unhook(String(id)))),
       set: (seat, key, value) => st.office !== undefined && tell(st.office.set(seat, [`${key}=${value}`])),
+      // The field stands in the place of the picker. From `Cancel` the keyboard goes back to the picker, whose menu the engine
+      // opens then: the list `other…` was picked from.
+      typing: what =>
+        moved(
+          was => ({ ...was, typing: what, amount: '', turn: was.turn + (what === '' ? 0 : 1) }),
+          now => (now.seat === '' ? undefined : what !== '' ? { key: fieldKey(now.seat, what) } : ui.typing === '' ? undefined : { key: pickerKey(now.seat, ui.typing, now.turn) }),
+        ),
+      // An amount the setting cannot have leaves the field open: what was typed is still there to be corrected.
+      typed: (seat, what, text) => {
+        const word = text.trim()
+        const no = word === '' ? undefined : amountRefusal(what, word)
+
+        if (no !== undefined) {
+          // The engine empties the field at Enter and fills it only with another text than the one it was drawn with.
+          moved(was => ({ ...was, amount: was.amount === word ? `${word} ` : word }))
+
+          return void $.ui.toast(no)
+        }
+
+        if (word === '') return act.typing('')
+
+        // The picker comes back where the field was, and the engine would open its menu there, on `default`: one more Enter
+        // would take the amount back. So the keyboard goes to the seat's name, the heir of a field that is gone.
+        moved(was => ({ ...was, typing: '' }))
+
+        if (st.office === undefined) return
+
+        tell(what === 'limit' ? st.office.limit(seat, word) : st.office.set(seat, [`compactat=${word}`]))
+      },
       run: seat => st.office !== undefined && tell(st.office.run(seat)),
       pause: (seat, held) => st.office !== undefined && tell(st.office.pause(seat, held)),
       halt: seat => st.office !== undefined && tell(st.office.halt(seat)),
@@ -3076,6 +3254,10 @@ export const register: Register = on => {
 
     // Only the session that runs the office can change the team: any other draws it view only (design E16), a
     // member's own window and a second terminal whose office looks on while another one holds the folder.
-    return drawPane($.ui.resolve(e), view ?? undefined, ui, act, e.props.bodyColumns, st.office === undefined || view?.halted === OFFICE_ELSEWHERE, gear)
+    const drawn = drawPane($.ui.resolve(e), view ?? undefined, ui, act, e.props.bodyColumns, e.props.scroll.bodyRows, st.office === undefined || view?.halted === OFFICE_ELSEWHERE, gear)
+
+    follow(st, keysIn(drawn), e.props.isFocused)
+
+    return drawn
   })
 }

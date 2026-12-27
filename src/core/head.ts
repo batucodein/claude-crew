@@ -1,5 +1,5 @@
-// The branch a seat's folder stands on now (G11), as the open row of the pane shows it (the line under a seat's row
-// is src/core/behind.ts). Pure: the text of a working tree's `HEAD` file in, the words for a row out. Reading the file and asking git where it lies is src/io/git.ts (`headsOf`).
+// The branch a seat's folder stands on now (G11), as the details of the seat show it (the words of its row are
+// src/core/behind.ts). Pure: the text of a working tree's `HEAD` file in, the words for a row out. Reading the file and asking git where it lies is src/io/git.ts (`headsOf`).
 //
 // The file is written by whoever can write the git folder: a member's model, a tool it ran, anybody on the machine.
 // So its text is taken as a stranger's: its first line only, a bounded length, and a name that is one visible line.
@@ -76,7 +76,7 @@ function endOf(text: string, max: number): string {
 }
 
 /**
- * The branch as the parts of the line `branch` in a seat's open row: the whole name, cut at its start only where it
+ * The branch as the parts of the line `branch` in a seat's details: the whole name, cut at its start only where it
  * is longer than `room`; `none` and the short commit on no branch; no part when nothing is known.
  */
 export function branchParts(head: Head | null, room: number): string[] {

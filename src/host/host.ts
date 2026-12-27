@@ -97,6 +97,7 @@ import { readGear } from '../io/gear'
 import type { SessionGear } from '../io/gear'
 import { branchOf, copyFile, copyListed, dropCopy, headsOf, isTracked, lacking, locate, makeCopy, relink, remoteOf, spelled, stateOf, treesOf, uncommitted, untrackedIn } from '../io/git'
 import { dropKit, layKit } from '../io/kit'
+import { askModels } from '../io/models'
 import type { Laid } from '../io/kit'
 import { endLeftovers } from '../io/procs'
 import { appendOutbox, appendSpend, beat, forgetSeat, harnessStamp as copyStamp, held, loadCards, loadCrew, loadHarness, loadHost, newHost, officePaths, readHarnessFile, readHookLines, readOutbox, readServiceDoc, readSpend, registerSeat, registerTeam, replaced, saveCrew, saveHarness, saveHarnessFile, saveHost, scanOutbox, serviceDocPath, unbeat } from '../io/office'
@@ -422,6 +423,9 @@ const GEAR_AGAIN_MS = 60_000
 const SCRIPT_AGAIN_MS = 60_000
 /** How long the server a repository lies on is taken as known: it changes about never. */
 const HOSTS_MS = 10 * 60_000
+/** The installed Claude Code is asked for its models this often at most until it answers, and not again before this time is over. */
+const MODELS_TRIES = 3
+const MODELS_MS = 3 * 60_000
 /** How long a refusal that was said in the transcript is not said again. */
 const REFUSED_TOLD_MS = 24 * 60 * 60_000
 /** What an older Crew gave a custom member by default, as the line at the first start names it. */
@@ -491,6 +495,9 @@ export function createOffice(deps: HostDeps): Office {
   let hostRead = false
   let claude: string[] | undefined
   let claudeTried = false
+  // What the words for the models stand for is to be asked of the installed Claude Code (`readModels`): at the start, and
+  // after crew.json was read anew, which may name another one. `asked`: how often since then; `next`: not before.
+  const models = { due: true, out: false, asked: 0, next: 0 }
   let stopped = false
   // Nobody sees this session any more (`HostDeps.hidden`), as the last cycle found it.
   let hidden = false
@@ -1421,6 +1428,36 @@ export function createOffice(deps: HostDeps): Office {
       })
   }
 
+  /**
+   * What the words for the models stand for in the installed Claude Code (src/io/models.ts), beside the cycle: the pickers
+   * show the words alone until it is there. Without an answer it is asked twice more, some minutes apart; with one it is not
+   * asked again by the clock, since a run that got another version than was said shows it by itself (`modelNames`). Never rejects.
+   */
+  async function readModels(program: string[]): Promise<void> {
+    models.out = true
+    models.asked += 1
+    models.next = now + MODELS_MS
+    asking += 1
+
+    try {
+      // The office's own folder: it is there from the first moment, while `.crew` in it may not be written yet.
+      const names = await askModels(sys, program, office)
+
+      if (names === undefined || stopped) return
+
+      models.due = false
+      runtime.models = { at: await sys.now(), names }
+      ui.changed()
+    } catch (error) {
+      sys.log(`the models could not be asked for: ${String(error)}`)
+    } finally {
+      models.out = false
+      asking -= 1
+      cleared()
+      release()
+    }
+  }
+
   /** What a member has that works only from the next start of the session it has open now; nothing with none open. The kit on disk is the next start's: every change of its rights writes it anew. */
   function laterOf(member: Member, rights: Rights): Item[] {
     const window = runtime.windows[member.name] === 'open'
@@ -1661,6 +1698,7 @@ export function createOffice(deps: HostDeps): Office {
     crewStamp = await stampOfCrew()
     // The file may name another `claude`, and the books are checked against the roster it holds (the next cycle).
     claudeTried = false
+    Object.assign(models, { due: true, asked: 0, next: 0 })
     reloaded = true
     scriptsDue = true
 
@@ -2188,6 +2226,8 @@ export function createOffice(deps: HostDeps): Office {
     }
 
     runtime.halted = claude === undefined ? 'claude not found — set claudePath in crew.json' : undefined
+
+    if (claude !== undefined && models.due && !models.out && models.asked < MODELS_TRIES && now >= models.next) void readModels(claude)
 
     // The layout of the manager's session became known or changed: a window the boss starts by double click opens in it too.
     if ((deps.fullscreen?.() === true) !== scriptLayout) scriptsDue = true
@@ -7112,7 +7152,7 @@ export function createOffice(deps: HostDeps): Office {
     // Where a member's window script lies (the pane fills in the name), once the kind of machine is known.
     const script = platform === undefined ? '' : join(paths.openDir, scriptFile('{name}', platform))
 
-    if (crew === undefined) return { product: '', office, halted: runtime.halted ?? 'starting', script, rows: [], works: [], mail: [], rights: [], instructions: [], hooks: [] }
+    if (crew === undefined) return { product: '', office, halted: runtime.halted ?? 'starting', script, rows: [], monthUsd: 0, models: [], works: [], mail: [], rights: [], instructions: [], hooks: [] }
 
     const change = changer?.view(Object.keys(runtime.running))
 

@@ -21,7 +21,8 @@ House rules for all code:
 
 ### `src/core/paths.ts`, `src/core/text.ts` — exist. Read them for the style.
 
-Two helpers of `text.ts` that the books rest on: `usd(amount)` (`$0.42`, how every amount is shown) and
+Helpers of `text.ts` that the books and the pane rest on: `usd(amount)` (`$0.42`, how every amount is shown) and
+`limitText(limitUsd)` (`none`, `$5`, `$12.50`: a limit as it is typed, never shortened), `tokensText(n)` (`200k`, `1M`) and
 `localMonth(ts, offsetMin)` (`YYYY-MM` of a moment in a zone `offsetMin` minutes east of UTC: the calendar month spend
 is counted in; the zone itself is read in `src/io/sys.ts`). `localDay(ts, offsetMin)` is `YYYY-MM-DD` on the same
 calendar, and `''` for a time that is none (0 too): the day in the block a new conversation reads (PROTOCOL 7).
@@ -173,11 +174,11 @@ builder would not guess:
   behind (`BehindFacts` of `src/core/behind.ts`); a seat that is not named is compared with nothing. Memory only;
   absent = nobody has looked. `Runtime.heads` beside it is the branch each seat's folder stands on.
 - `SeatRow.paused` — the boss's own hold, whatever the phase says. `SeatRow.monthUsd`, `.limitUsd`, `.contextPercent`,
-  `.action`, `.canOpen`, `.compactAt`, `.asks` (the manager's row alone: `crew.manager.ask !== false`) — what the row's figures and its open row are drawn from; so are
+  `.action`, `.canOpen`, `.compactAt`, `.asks` (the manager's row alone: `crew.manager.ask !== false`) — what the row and the details are drawn from; so are
   `.contextBase`, `.warmth`, `.warmMin`, `.nextUsd`, `.task`, `.last`, `.files`, `.branch`, `.commit`, `.names`,
   `.head` and `.behind` (each is described at `types/index.d.ts` below). `View.instructions: InstructionRow[]` — the instructions in
-  force, for the pane's `harness` tab; `[]` when there are none. `View.hooks: HookRow[]` — the hooks in force, for
-  the same tab; `[]` when there are none or the copy's hooks cannot be read. `View.script` — the
+  force, for the pane's tab `Instructions`; `[]` when there are none. `View.hooks: HookRow[]` — the hooks in force, for
+  the tab `Hooks`; `[]` when there are none or the copy's hooks cannot be read. `View.script` — the
   path of a member's window script with `{name}` where the name goes; `''` while the kind of machine is not known.
 
 ### `src/core/config.ts`
@@ -207,7 +208,11 @@ export function claimOf(member: Member): string
 /** Any JSON → a complete CrewFile (a missing or wrongly typed field takes its default); undefined when it is not an object with `v: 1` and a product. A product name that is no valid name is read as its nearest safe form (`safeName`). For a member with `source`, and for a custom member whose desk is its own folder, `worktree` and `root` are worked out from `office` (read with no office, such a member stays only when the file names a root). A member is dropped when it lacks name or sessionId, when its name is no seat name or is taken by an earlier member, when its `owns` names a path outside the repo, or when its root breaks a rule a hand edit could break (PROTOCOL 1 Roots). `base` is read as none when it holds anything a shell reads as more than a name; `bring` keeps only `relPath`s; `manager.limit` is kept when above 0, `manager.compactAt` when it is 10 to 95, `terminal` when it is a list of non-empty words. A work item with an unusable or repeated id is dropped. The three switches of an older file (`push`, `mcp`, `userSettings`) are read as what they gave (PROTOCOL 19, The data), as long as the entry does not hold the newer keys; the defaults' own are read only where they are a choice of the boss's. A tag that is missing, malformed or held by an earlier member is made again; `nextWork` is raised above every `W-<n>`; `dayExtra` is kept when it is 1 or more. `prices` is carried when at least one entry of it is whole (four numbers, none below 0; the key trimmed): an entry that lacks a figure is left out, never filled in, since a rate read as 0 would price a prompt at nothing. */
 export function normalizeCrew(raw: unknown, office?: string): CrewFile | undefined
 /** A member's own overrides over the defaults of its kind; `null` is a value of its own. `limit` and `compactAt` follow the same rule. */
+/** What a member falls back to for a setting it has no value of its own for: the defaults of its kind; the member that changes Crew falls back to what it came with. */
+export function defaultsOf(crew: Pick<CrewFile, 'defaults'>, member: Pick<Member, 'dev' | 'kind'>): MemberSettings
 export function effective(crew: CrewFile, member: Member): MemberSettings
+/** Why a typed amount cannot be the value of this setting, in the words of its command; undefined where it can. */
+export function amountRefusal(key: 'limit' | 'compactat', text: string): string | undefined
 /** What a member may do and what is assigned to it (PROTOCOL 19), every permission with a yes or a no: the start of its kind, the kind's default, its own. `edit`, `run`, `web` and `agents` begin with the tool list where the boss set one by hand; over a list of the member's own, what was given to everybody does not come back, and what was taken from everybody stays off. What everybody but this file reads. */
 export function rightsOf(crew: CrewFile, member: Member): Rights
 /** What a member's own tool list holds and the member may not all the same, since it was taken from everybody: for the line behind `/crew set <name> tools=…`. */
@@ -1077,11 +1082,11 @@ marked. The scheduler knows three states of mail, not two: queued, delivered, an
 export function phaseOf(input: PlanInput, seat: string): { phase: Phase; note: string }
 /** `script` is `View.script`: the path of a member's window script with `{name}` for the member's name. An office that only looks on (`runtime.halted` is `OFFICE_ELSEWHERE`) draws as working whoever the books name (`host.inflight`, `host.compacting`), with no activity note. `harness`: the office's copy of the boss's harness; `View.instructions` is `instructionRows(crew, harness)` and `View.hooks` is `hookRows(crew, harness)`, each `[]` when it is absent. */
 export function buildView(input: PlanInput, office: string, script?: string, harness?: Harness): View
-/** The pane's `harness` tab: one row `{ id, whom, text }` for each instruction of the copy, in its order; `whom` is `whomText` against the team's seats (the manager's too), so a name that is no seat reads `ghost (no such seat)`; `text` is whole. No copy, no rows; a hook is no row among them. */
+/** The pane's tab `Instructions`: one row `{ id, whom, text }` for each instruction of the copy, in its order; `whom` is `whomText` against the team's seats (the manager's too), so a name that is no seat reads `ghost (no such seat)`; `text` is whole. No copy, no rows; a hook is no row among them. */
 export function instructionRows(crew: CrewFile, harness: Harness | undefined): InstructionRow[]
-/** The pane's `permissions` tab (PROTOCOL 19): one row for each member in the order of the team, the one that changes Crew last, from `rightsOf`, `SeatStats.refused`, `Runtime.hosts` and `Runtime.later`. Plain copies. */
+/** The pane's tab `Permissions` (PROTOCOL 19): one row for each member in the order of the team, the one that changes Crew last, from `rightsOf`, `SeatStats.refused`, `Runtime.hosts` and `Runtime.later`. Plain copies. */
 export function rightsRows(input: PlanInput): RightsRow[]
-/** The `harness` tab's hook rows (PROTOCOL 16): one `HookRow` for each hook of the copy (`hooksOf`), in its order; `whom` as in an instruction's row; `match` is `''` for none; `run` is the command as one line (`commandLine`); `timeoutSec` is the seconds in force (`secondsOf`: 30 where the entry sets none). No copy, no rows; none either for a copy whose hooks cannot be read. */
+/** The rows of the tab `Hooks` (PROTOCOL 16): one `HookRow` for each hook of the copy (`hooksOf`), in its order; `whom` as in an instruction's row; `match` is `''` for none; `run` is the command as one line (`commandLine`); `timeoutSec` is the seconds in force (`secondsOf`: 30 where the entry sets none). No copy, no rows; none either for a copy whose hooks cannot be read. */
 export function hookRows(crew: CrewFile, harness: Harness | undefined): HookRow[]
 /** `office closed`: the first line of the pane in a member's own window when no office runs the team. */
 export const OFFICE_CLOSED: string
@@ -1103,9 +1108,10 @@ export function statusLine(view: View): string | undefined
 
 Phase, first match: `working` (a run is in progress; note = its activity, `compacting` for a compaction run) ·
 `needs you` at its spend limit (note `limit reached ($5.00)`) · `elsewhere` (the boss has its own window open or
-asked for it: `window open`, `window opening`, or `N waiting` when mail waits) ·
+asked for it: `window open` or `window opening`, with ` · 2 waiting` where mail waits) ·
 `needs you` (hold; an order reported blocked; a scope it is in is paused; note = why) · `retrying` (failed, note = error
-and when it tries again) · `paused` · `elsewhere` (pending mail and its session is open in a terminal) · `queued`
+and when it tries again) · `paused` · `elsewhere` (pending mail and its session is open in a terminal: `session open · 2
+waiting`) · `queued`
 (pending mail that wakes it, not running; note `cannot check sessions` while the liveness check fails) · `waiting` (open
 ask/escalate of its own; note = `on payments #or7`) · `idle`. The manager row: `working` while its turn runs (note
 `team mail` in a turn the office started), `needs you` at its limit or when items addressed to it are open, else
@@ -1129,7 +1135,22 @@ last look, and the 25 minutes are judged by the clock of this view. `SeatRow.cor
 and `coreBaseRow` of `src/core/coresync.ts` over `coreCase(input, member, <the row's nextUsd>)` for a member, and
 `null` for the manager: the same facts, the member's marks and the record of an open sync from the books, and the
 answers of the last look at its core while they are of the commits the caller's look read. A session that only
-looks builds them the same way from what `lookOn` handed it.
+looks builds them the same way from what `lookOn` handed it. `SeatRow.choices`: the seat's own settings beside `defaultsOf`; the
+default of `compactAt` is the team's rule (`policy.compactAboveTokens` as `30k growth`) or its percentage. `View.monthUsd` is the
+sum of `host.spend.seats`; `View.models` is `modelNames(crew, host, runtime.models)`.
+
+### `src/core/models.ts` (PROTOCOL 10 The pickers) — what a model's word stands for. Pure
+
+```ts
+export function modelName(id: string): string         // `claude-opus-5-6` → `opus 5.6`, `…[1m]` → `opus 5.6 1M`; '' for no such id
+export function modelsFrom(stdout: string): ModelName[] | undefined   // Claude Code's answer to the question of `src/io/models.ts`; nothing but words and names is taken out of it
+export function modelNames(crew, host, asked: Runtime['models']): ModelName[]   // that answer, and over it what a member's last run got, where that is newer and ran with the settings the member has now
+export function modelShown(word: string, names: readonly ModelName[]): string   // the name, an id by its name, else the word
+```
+
+`ModelName` = `{ word, name, listed }`; `listed`: Claude Code has it in its own list. A word that is known from a run alone has its number
+but does not make the menu shorter. No version stands in this code: what `opus` is depends on the installed Claude Code and
+on the account.
 
 ### `src/core/books.ts` (PROTOCOL 12) — the books in figures
 
@@ -1423,8 +1444,7 @@ export function arrivalContext(left: string, doc: string): string
 
 ### `src/core/head.ts` (PROTOCOL 10 The branch a seat stands on) — the branch a seat's folder stands on now, as text
 
-Pure: the text of a working tree's `HEAD` file in, the words for the open row out (the line under a seat's row is
-`secondLine` of `src/core/behind.ts`; `branchFigure` and `BRANCH_CHARS`, the figure of the one-line row, are gone).
+Pure: the text of a working tree's `HEAD` file in, the words for the line `Branch` of the details out.
 Reading the file and asking git where it lies is `headsOf` of `src/io/git.ts`. The file is written by whoever can write the git folder, so its text is taken
 as a stranger's.
 
@@ -1437,7 +1457,7 @@ export function parseHead(text: string | undefined): Head | undefined
 export function gitDirOf(stdout: string): string | undefined
 /** The seats whose folder may be a working tree, each with that folder: first the manager with the office's own, then every member of kind `service` with its `root`, in the team's order. A custom member is not listed. */
 export function headFolders(crew: CrewFile, office: string): { seat: string; folder: string }[]
-/** The branch as the parts of the line `branch` of a seat's open row: `[<the whole name>]`, cut at its start (`… ` and its end) only where it is longer than `room` (at least 4); `['none', <commit>]` on no branch (`['none']` without a commit); `[]` for null. */
+/** The branch as the parts of the line `Branch` of a seat's details: `[<the whole name>]`, cut at its start (`… ` and its end) only where it is longer than `room` (at least 4); `['none', <commit>]` on no branch (`['none']` without a commit); `[]` for null. */
 export function branchParts(head: Head | null, room: number): string[]
 ```
 
@@ -1648,9 +1668,8 @@ export function holding(hold: Hold | undefined, way: Way, now: number): { hold: 
 export type Step = { added: Change[]; removed: Change[] }
 export function isWish(title: string | undefined): boolean        // a work item about Crew itself, by its title
 export function wishOf(crew: Pick<CrewFile, 'product' | 'createdAt'>, work: string): string     // the name a release carries (`wishName`), as `Change.wish` keeps it
-/** The pane's line; `until` is its end, which `fitted` keeps where the pane is narrow. */
+/** The pane's line; `until` is its end by itself, for a pane that is too narrow for one line. */
 export function waitLine(step: Step, until: Until): { text: string; until: string }
-export function fitted(line: { text: string; until: string }, room: number): string
 /** What became of a wish: every change released for it since its newest order, newest first, and where the newest stands in this crew. */
 export type Outcome = { changes: Change[]; at: 'on' | 'back' | { failed: string } | Until }
 /** What the office says in front of a report about it: one line of its own, and under it, set in by two spaces, a line for each note. */
@@ -1819,7 +1838,7 @@ export function marksOut(marks: CoreMarks): CoreMarks
 A seat's fields are written in the order `target`, `commit`, `behind`, `from`, `shallow`, `marks`, `core`, behind
 what `rest` carries. A seat with a copy and no base has an entry with its `marks` alone.
 
-### `src/core/behind.ts` (PROTOCOL 10 How far a seat is behind) — a seat's row, its second line and two commands, as words
+### `src/core/behind.ts` (PROTOCOL 10 How far a seat is behind) — what a seat's row and details say of it, and two commands, as words
 
 Pure: facts in, words out.
 
@@ -1836,15 +1855,13 @@ export function behindSeats(crew: CrewFile): BehindSeat[]
 export function daysAgo(ts: number, now: number, offsetMin?: number): number
 /** `SeatRow.behind` at `now`. `follows` absent → null. `missing` → state `missing`. A local target → `number` or `wait`, no times. Else, first match: the office's last fetch ended `gone` → `gone`; the later of `crewAt` and `hisAt` (one that lies ahead of the clock left out) is not `fresh` → `stale`; else `number` or `wait`. `fetched` is that later time; `failed` is `last.at` when `last.end` is `failed`, `asks`, `time`, `lock` or `old` and later than `fetched` (or none is known). */
 export function behindRow(facts: BehindFacts, now: number, offsetMin?: number): SeatRow['behind']
-/** The branch as the second line writes it: `…/<rest>` for a branch under `crew/<seat>/`, any other name whole, `no branch` on none, `''` for null. */
+/** The branch as a row writes it: `…/<rest>` for a branch under `crew/<seat>/`, any other name whole, `no branch` on none, `''` for null. */
 export function branchShort(seat: string, head: SeatRow['head']): string
 /** The number part: `3 behind`, `up to date`, each with ` · local` for a local target; `not fetched` (`stale`); `gone on <remote>`; `''` for null, `wait` and `missing`. */
 export function behindWord(behind: SeatRow['behind']): string
-/** The second line in `room` cells, as the two texts the pane draws side by side: `lead` (the branch, the number part, and the ` · ` in front of the sign) and `sign`, the sign of the seat's core (`SeatRow.core.sign`: `core behind`, `core ?`, `sync ordered`, `syncing`, or `''`); `warn` says that the sign stands in the warning colour, and is false without a sign. Together they read `<branch> · <number part> · <sign>` and are never wider than `room`. Too wide: the name is cut at its start (`… ` and its end), down to 8 of its chars beside the mark; then the number part leaves and the name gets back what fits beside the sign; then the sign leaves and the name gets `room`. A name of fewer than 10 chars is never cut for another part. No branch: the number part and the sign, then the sign alone, then nothing. A row without the key `core` reads as one without a sign. */
-export function secondParts(row: Pick<SeatRow, 'name' | 'head' | 'behind'> & { core?: SeatRow['core'] }, room: number): { lead: string; sign: string; warn: boolean }
-/** The same line as one text: `lead + sign`. `''` when nothing is known. */
-export function secondLine(row: Pick<SeatRow, 'name' | 'head' | 'behind'> & { core?: SeatRow['core'] }, room: number): string
-/** The parts of the open row's line `branch` behind the name (PROTOCOL 10 has every text). `clock` writes a time of today. */
+/** How a seat at rest stands, in `room` cells, as the two texts its row draws side by side: `lead` (the branch, the number part, and the ` · ` in front of the sign) and `sign`, the sign of the seat's core (`SeatRow.core.sign`: `core behind`, `core ?`, `sync ordered`, `syncing`, or `''`); `warn` says that the sign stands in the warning colour, and is false without a sign. Together they read `<branch> · <number part> · <sign>` and are never wider than `room`. Too wide: the name is cut at its start (`… ` and its end), down to 8 of its chars beside the mark; then the number part leaves and the name gets back what fits beside the sign; then the name leaves and the sign stands alone. A name of fewer than 10 chars is never cut for another part. No branch: the number part and the sign, then the sign alone, then nothing. A row without the key `core` reads as one without a sign. */
+export function rowParts(row: Pick<SeatRow, 'name' | 'head' | 'behind'> & { core?: SeatRow['core'] }, room: number): { lead: string; sign: string; warn: boolean }
+/** The parts of the line `Branch` of the details behind the name (PROTOCOL 10 has every text). `clock` writes a time of today. */
 export function comparedParts(behind: SeatRow['behind'], clock: (ts: number) => string): string[]
 /** `fetching is off` · `fetching is on` · `usage: /crew fetch [on|off]` · `nothing to fetch`. */
 export const FETCH_OFF: string
@@ -2157,7 +2174,7 @@ export function coreNow(input: PlanInput, seat: string): boolean
 export type CoreState = 'behind' | 'current' | 'unchecked' | 'ordered' | 'syncing' | 'unknown'
 /** The state, or null (no line, no sign, no button): no core that is judged (a service in a copy with a base that is a branch here, whose onboarding is reported), marks that are not in the books yet, or answers that are not there yet. An open sync comes first, then the marks, then the count. */
 export function coreState(c: CoreCase): CoreState | null
-/** `SeatRow.core`: the state with its number and target, the sign, whether it warns, the line of the open row, the button that is offered (`sync` exactly where `coreRefusal(c, 'mail')` is undefined and no sync is open; `no sync` while one is ordered), and the question (`now` null where `c.stop` is set). */
+/** `SeatRow.core`: the state with its number and target, the sign, whether it warns, the line of the details, the button that is offered (`sync` exactly where `coreRefusal(c, 'mail')` is undefined and no sync is open; `no sync` while one is ordered), and the question (`now` null where `c.stop` is set). */
 export function coreRow(c: CoreCase): SeatRow['core']
 /** `SeatRow.coreBase`: where the core is judged, the target is on a remote and the pair is not `[0, 0]`. `pull`: the owner's folder where the local base is behind and `hisBranch` is the base. */
 export function coreBaseRow(c: CoreCase): SeatRow['coreBase']
@@ -2652,6 +2669,18 @@ export function resolveClaude(sys: Sys, crew: Pick<CrewFile, 'claudePath'>): Pro
 /** Ids of the sessions a process holds right now (`claude agents --json`, rows with a pid, 10 s at most); undefined when the check failed. */
 export function liveSessions(sys: Sys, claude: string[]): Promise<string[] | undefined>
 ```
+
+### `src/io/models.ts` (PROTOCOL 10 The pickers) — the installed Claude Code asked for its models
+
+```ts
+export function askModels(sys: Sys, claude: string[], cwd: string): Promise<ModelName[] | undefined>
+```
+
+`claude -p --input-format stream-json …` with one line on its standard input, a `control_request` `initialize`: how a program
+opens a session. No prompt is sent, so no model is asked. It is asked with no settings at all (`--setting-sources ''`): the
+person's own can make a word another model than it is for a member, and those of the folder could run a hook. 20 s at most;
+undefined for an exit code other than 0 and for an answer without a list. The answer names the account too: no word of it is
+logged. A word with anything but printable characters in it is left out: the engine draws no picker with one, and no pane.
 
 ### `src/io/real.ts` — where the paths of a tool call really lead (PROTOCOL 9)
 
@@ -3511,144 +3540,218 @@ The office notices a changed card by the `cards/` listing (size/mtime) in its cy
 
 ## UI and wiring
 
+The pane is drawn by twelve files in `src/ui`. `pane.tsx` is the frame; it asks one *sheet* for each tab and says where the
+details stand. Example: with the tab `Team` open in a pane of 49 columns and 40 lines, `drawPane` draws the tabs, calls
+`teamSheet(ctx).list(49, 24)`, a line, and under it `detail(49)` of the seat that is open.
+
+| File | What it holds |
+|---|---|
+| `pane.tsx` | The frame, and `PaneActions`: every press leaves through them |
+| `kit.tsx` | A line, a row that can be pressed, a button; what a tab is drawn from (`Ctx`) and what it gives back (`Sheet`) |
+| `cells.ts` | Lines as runs of text in one look each, counted in cells: cutting, setting flush, breaking |
+| `parts.tsx` | What the tabs share: the title line of the details, buttons side by side, labelled lines, lists of names |
+| `team.tsx`, `member.tsx` | The tab `Team`: the list, and the details of one seat |
+| `lists.tsx`, `permissions.tsx` | `Work`, `Mail`, `Instructions`, `Hooks`; and `Permissions` |
+| `choices.ts` | What the pickers offer and how each value reads |
+| `rights.ts` | What a press in `Permissions` does |
+| `keys.ts`, `ring.ts` | The keys of the buttons, and the button the keyboard belongs on after a drawing |
+
 ### `src/ui/pane.tsx` (PROTOCOL 10 Pane)
 
 ```tsx
-import type { Elements, RenderElement } from 'claude-code'
-import type { PaneUi, View } from '../core/types'   // PaneUi and the view shapes live in types/index.d.ts (the state contract)
-/** The five elements the pane draws with; every surface's table (`$.ui.resolve(e)`) carries them. */
-export type PaneElements = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Input' | 'Select'>
+export type { PaneElements } from './kit'
 export type PaneActions = {
-  tab: (tab: PaneUi['tab']) => void; pick: (seat: string) => void; pickWork: (work: string) => void
-  /** The button `now` beside a change to Crew that waits: what `/crew now` does. */
-  changeNow: () => void
-  /** The tab `permissions` (PROTOCOL 19): opens or closes a member's row; `showRights` opens it from the lines `may` and `refused` of the `team` tab. */
-  pickRights: (seat: string) => void
-  showRights: (seat: string) => void
-  /** A line with a box, or a name of an open list (`listed`): what is off is given, what is on is taken. `word`: the item as it is typed (`pr`, `skill:x`). */
-  pressRight: (seat: string, word: string, listed?: boolean) => void
-  /** `add a skill` and its like: opens the list of that kind, or closes it; and another page of it. */
-  pickGear: (kind: GearRow['kind']) => void
-  pageGear: (step: 1 | -1, last: number) => void
-  /** Opens or closes an instruction's row on the `harness` tab. */
-  pickInstruction: (id: number) => void
-  /** Drops an instruction: what `/crew uninstruct <id>` does. */
-  drop: (id: number) => void
-  /** Opens or closes a hook's row on the `harness` tab, by its id. */
-  pickHook: (id: number) => void
-  /** Drops a hook: what `/crew unhook <id>` does. */
-  dropHook: (id: number) => void
+  tab: (tab: PaneUi['tab']) => void
+  /** A row of a list, or the name at the top of its details: opens it, or closes it. */
+  pick: (seat: string) => void; pickWork: (work: string) => void; pickInstruction: (id: number) => void; pickHook: (id: number) => void
+  /** The member's row in `Permissions`; `showRights` opens it there from the lines `May` and `Refused` of the tab `Team`. */
+  pickRights: (seat: string) => void; showRights: (seat: string) => void
+  /** What `/crew uninstruct <id>` and `/crew unhook <id>` do. */
+  drop: (id: number) => void; dropHook: (id: number) => void
   set: (seat: string, key: 'model' | 'effort' | 'compactat' | 'ask', value: string) => void
-  run: (seat: string) => void; pause: (seat: string, on: boolean) => void; halt: (seat: string) => void
-  /** A value of `LIMITS`, or the set one as the picker shows it (`$12.50`). */
+  /** A value of `LIMITS`, or an amount as it is typed (`$12.50`). */
   limit: (seat: string, value: string) => void
-  open: (seat: string) => void
-  /** The caller asks the boss before it compacts or clears: the pane only says which seat. */
-  compact: (seat: string) => void; clear: (seat: string) => void
-  /** The button `sync` of a seat's open row: the caller asks the question the row carries (`SeatRow.core.ask`) and orders what the boss answers. The pane only says which seat. */
-  sync: (seat: string) => void
-  /** The button `no sync`: an ordered sync of the seat's core is taken back. Nothing is asked. */
+  /** Opens the field in which an amount of the open seat is typed, in the place of that picker; '' closes it. */
+  typing: (what: PaneUi['typing']) => void
+  /** What was typed in it: an amount the setting cannot have leaves the field open and says why. */
+  typed: (seat: string, what: 'limit' | 'compactat', text: string) => void
+  run: (seat: string) => void; pause: (seat: string, on: boolean) => void; halt: (seat: string) => void; open: (seat: string) => void
+  /** The caller asks the boss before it compacts, clears or syncs: the pane only says which seat. */
+  compact: (seat: string) => void; clear: (seat: string) => void; sync: (seat: string) => void
+  /** An ordered sync is taken back. Nothing is asked. */
   noSync: (seat: string) => void
   hire: (path: string) => void
   budget: (work: string, extra: number) => void; close: (work: string) => void
+  /** What `/crew now` does. */
+  changeNow: () => void
+  /** A line with a box, or a name of an open list (`listed`): what is off is given, what is on is taken. `word`: the item as it is typed (`pr`, `skill:x`). */
+  pressRight: (seat: string, word: string, listed?: boolean) => void
+  /** `Add a skill` and its like: opens the list of that kind, or closes it; and another page of it. */
+  pickGear: (kind: GearRow['kind']) => void; pageGear: (step: 1 | -1, last: number) => void
 }
-/** `els` = `$.ui.resolve(e)`. Sized to `columns` (the pane's bodyColumns): every line is cut to it by the pane itself; a row is one line, but what a member may do and has goes on under itself. Reads and writes no state: every press, pick and submit leaves through `act`. `viewOnly`: what a session draws that does not run the team (a member's own window, a second terminal that looks on): the pickers, the buttons (the `drop` of an instruction and of a hook too) and the hire field are left out, tabs and rows still open, and why the office is not working is the first line above the rows. `gear`: what the boss has that can be given; null while it was never read. */
-export function drawPane(els: PaneElements, view: View | undefined, ui: PaneUi, act: PaneActions, columns: number, viewOnly?: boolean, gear?: readonly GearRow[] | null): RenderElement
-export const GEAR_PAGE = 20                   // names of a list drawn at once
-export const MODELS: readonly string[]        // default haiku sonnet opus fable
-export const COMPACT_ATS: readonly string[]   // default 20% 40% 60% 80%
-export const LIMITS: readonly string[]        // default none $1 $2 $5 $10 $20 $50 $100
+export const SIDE = 84, LEFT = 42             // from SIDE columns on the details stand beside the list, which then has LEFT cells
+/** `els` = `$.ui.resolve(e)`. Sized to `columns` (the pane's bodyColumns; 40 where that is no number, 12 at least) and to `rows` (its bodyRows; 40 where that is no number). `viewOnly`: what a session draws that does not run the team: nothing to set or press but tabs and rows. `gear`: what the boss has that can be given; null while it was never read. Reads and writes no state. */
+export function drawPane(els: PaneElements, view: View | undefined, ui: PaneUi, act: PaneActions, columns: number, rows: number, viewOnly?: boolean, gear?: readonly GearRow[] | null): RenderElement
 ```
 
-No view → `no crew in this session`; a halted office → the reason alone (view only: the reason as the first line,
-the tabs and rows under it). Else the tabs `team`, `work`, `mail`, `permissions`, `harness`.
-Team: one row per seat — its mark (`●` working, `○` queued, `~` waiting, `◌` idle, `!` needs you, `‖` paused, `»`
-elsewhere, `×` retrying), name, phase, note, and at the right end six figures: `model·effort` (keep 1), `N
-pending` (3), the month's spend `$0.42` (4), `SeatRow.warmth` (5; `warm` in the theme colour `claude`, `cold` in
-`#5f87af`), the bar (6) and the context percentage `37%` (7); when the row is too narrow the figure with the lowest
-`keep` leaves first (the numbers are those the code has; 2 was the branch, which is no figure of the row any more). The bar: 8 cells in a pane of at least 64 columns, 5 below; `floor(percent × cells / 100)` full cells
-(`█`), at least one from 1%, never more than all, the rest `░`; no colour. The percentages are padded to the widest
-of all rows, so the bars stand under each other. Bar and percentage are left out while `contextPercent` is null, the
-word while `warmth` is `''`. A row is one `Button` that holds the mark and one `Text` for each run of one colour.
-Under it, when `secondParts(row, <the pane's inner width>)` of `src/core/behind.ts` has a `lead` or a `sign`, a
-second `Button` with the key `branch:<seat>`, plain, that holds one dim `Text` (cut at its end): two blanks and the
-`lead` (`  …/W-3 · 3 behind`, or `  …/W-3 · 3 behind · ` in front of a sign), and behind it, where there is a
-`sign`, a second `Text` with the sign: in the theme colour `warning` where `warn` says so (`core behind`, `core
-?`), with no colour otherwise (`sync ordered`, `syncing`), and never dim. The button itself is dim only where it
-holds no sign. A press on it calls `act.pick(seat)`, as a press on the row does. The manager's row has such a line when its `head` is known; a
-view-only pane draws it too.
-Under the open row its detail, in this order: the pickers `model`, `effort` (a member
-only), `compact at` (`default` or `40%`), `limit` (`none`, `$5`, `$12.50`: the limit in force, never shortened) and `ask` (`on`,
-`off`; the manager only);
-the buttons `open` (dim while `SeatRow.canOpen` is not true, and never left out: `stop` keeps its place), one button whose word is `SeatRow.action` (`retry` and `resume` call
-`act.run`, `pause` calls `act.pause(seat, true)`; none while the action is `''`), `stop`, `compact`, `clear` (a
-member only, except `compact`), and last `sync` (`act.sync(seat)`) while `SeatRow.core.offer` is `sync`, or `no
-sync` (`act.noSync(seat)`) while it is `no sync`: the pane decides neither, it draws what the row offers; the lines of its record and its figures, each label padded to 9 cells: `task` and
-`last` (a member; left out while `''`), `branch` (`branch   crew/orders/W-3 · 3 behind origin/main · fetched
-09:50`, on no branch `branch   none · 1a2b3c4`: the parts `branchParts(SeatRow.head, <the room behind the
-label>)` and then `comparedParts(SeatRow.behind, clock)`; for the manager too, above `context`; left out while
-`head` is null and `behind` gives no part; it is where the folder stands now, and may name another branch than
-`changed`), `core` (directly under `branch`: `SeatRow.core.line` as one line, with no colour; left out while `core`
-is null), `base` (under it: `SeatRow.coreBase` as up to three parts, the base's name, the numbers and `pull in
-<folder>`, so that a part that does not fit goes under the one before; the folder is cut at its start to the room
-of a line, never below 8 chars; left out while `coreBase` is null), `changed` (`3 files · crew/orders/W-3 · bff67ce`; a member; left out while
-`files` is null, `1 file` for one) with the names under it, `context` (`███░░░░░  45% of 200k · warm 12m`: the bar,
-the percentage, `of` the base, then `warm <warmMin>m`, `warm` alone while `warmMin` is null, or `cold`, then `next
-prompt ~$3.68` while `nextUsd` is not null) and `spent` (`$0.42 this month · $1.10 in all`, always there). The parts
-of `branch`, `changed`, `context` and `spent` that do not fit the pane go on in a line of their own, set in under the first;
-every text of the record is drawn as its first line. Then, where `View.rights` has the seat (every member, never the
-manager), one button of several lines: `may` (`may      edit · run · push`, or `nothing`), `skills`, `mcp`, `plugins`
-and `from next start: …`, as they stand under a closed row of the tab `permissions`; and `refused` (`refused  merge
-2×, skill ux 1×`, in the colour `warning`, only where there is something), a second one. Both call
-`act.showRights(seat)`. Then its `owes` and `waits` lines (the manager with neither:
-`nothing open`); its root;
-and the path of its window script (`View.script` with `{name}` replaced; no line while it is `''`). The two paths are
-clipped at their start, so a file's name stays. View only: the same detail without the pickers and the buttons.
-Not run: the two colours were never looked at in a terminal, the block characters were never drawn on Windows, and
-a row of more than two `Text`s side by side was only drawn by the test kit. The second line and the line `branch`
-were only drawn by the test kit too: two buttons for one row, and where the focus goes between them, were never
-looked at in a terminal. The second line is the only thing to press for the branch, and it opens the row; the pane
-has no picker and no input for it. The sign of a core was only drawn by the test kit as well. A `Text` with a colour of
-its own inside a button that is dim is not drawn dim (seen in a terminal on macOS, in the tab `permissions`).
-A picker shows a value that is not in its list (set by hand) beside
-the list. Element keys: `seat:<seat>`, `model:<seat>`, `effort:<seat>`, `compactat:<seat>`, `limit:<seat>`, `ask:manager`,
-`open:<seat>`, `state:<seat>`, `stop:<seat>`, `compact:<seat>`, `clear:<seat>`, `sync:<seat>`, `nosync:<seat>`,
-`may:<seat>`, `refused:<seat>`, `hire`. A `hire` field ends the tab.
-Work: one row per work item; an open one has `+20` and `close`. Mail: newest first, `HH:MM` on the machine's own
-clock.
-Permissions (PROTOCOL 10, 19): one `Button` row for each `View.rights` entry,
-`<name>  <the permissions it has>  <host>`, and under a row that is closed the lines `skills`, `mcp`, `plugins`,
-`from next start: …` and `refused`, each only where there is something. Permissions that do not fit go on in the next
-line of the same button, under the first one where at least 24 cells are left beside the names, else set in by two; the
-host then has no room. A list takes `LIST_LINES` (3) lines at most, and its last part is then `+<how many more>`. The row
-whose name is `PaneUi.member` is open, and holds the name and the host alone. Under it stand
-one `Button` for each permission of the catalog and each name of `entryNames`, `[x]` or `[ ]`, the label wrapped by words
-behind the box (a button of several lines: a `Text` with line breaks), and behind it `refused 2×`, `its programs still
-can` (`openThrough`) or `from next start`, each in a line of its own where it does not fit (a button of what is off has
-`dimColor`, which the terminal draws at full strength while it has the focus; view only the line is dim, less what has a
-colour; seen in a terminal on macOS; not run: a line break inside a button on Windows and on a desktop); a line without a box for what Claude Code's own check refused; then `add a
-skill`, `add an MCP server`, `add a plugin` (not for a kind the member has every one of), of which `PaneUi.list` is open:
-what was not had when it was opened (`gearFor` with `rightsForList`; a box only for what was given from it since), a dim line for each place it comes from, `GEAR_PAGE` names at once, page `PaneUi.page`,
-with `back` and `more`; `reading` while `gear` is null, `none` for an empty list. View only: the boxes are lines of text
-and nothing can be added. Element keys: `rights:<name>`, `right:<name>:<word>`, `add:<name>:<kind>`,
-`give:<name>:<word>`, `back:<name>:<page>`, `more:<name>:<page>`. The key of a row or of an `add …` button that is open
-ends in `:open`, in every tab (`src/ui/keys.ts`).
-Harness (PROTOCOL 10, 15): one `Button` row for each `View.instructions` entry, `<id>  <whom>  <first line of the
-text>`; from 48 columns the ids are padded at the left and whom at the right, so the texts stand under each other.
-Whom is clipped at `max(8, floor(width × 0.4))` cells. The row whose id is `PaneUi.instruction` is open (an id
-whose instruction was dropped opens nothing): whom whole and dim, only when the row clipped it; the whole text
-wrapped by words to the inner width (its own line breaks kept, a word longer than a line broken inside); then the
-button `drop` (`act.drop(id)`; none view only). No instruction: `no instructions`. Element keys: `tab:<tab>`,
-`instruction:<id>`, `drop:<id>`. The row of five tabs takes 38 cells and goes on in a second line in
-a narrower pane. Not run: that second line was only drawn by the test kit.
-The same tab's hooks (PROTOCOL 10, 16): when `View.hooks` is not empty, one dim line `hooks` under the instructions
-(the two are numbered apart), then one `Button` row for each entry, `<id>  <whom>  <kind> <when> <tool>  <run>`, cut
-at the row's end. The ids and whom are padded over both lists together. The row whose id is `PaneUi.hook` is open:
-whom whole and dim, only when the row clipped it; `<kind> <when> <tool> · <timeoutSec>s`, dim; `match <match>`, dim,
-when it is not `''`; the whole command, wrapped by words; then the button `drop` (`act.dropHook(id)`; none view
-only). Element keys: `hook:<id>`, `unhook:<id>`. Not run: these rows were only drawn by the test kit.
+No view: `no crew in this session`. A halted office: the reason alone; view only: the reason as the first line, the tabs and
+rows under it. Else the tabs, the month's sum (`View.monthUsd`) and the sheet of the open tab. Where the details stand:
 
-### `src/ui/rights.ts` (PROTOCOL 10 Pane, 19) — what a press in the tab `permissions` does
+| | |
+|---|---|
+| `columns >= SIDE`, and something is open or the tab is `Team` or `Permissions` | `list(LEFT, free)` and beside it `detail`, or in `Team` with nobody open the newest mail (`mailLines`) |
+| Narrower, and `least(columns)` leaves a line and 8 lines more | `list(columns, …)` with what two fifths of `free` (8 lines at least, 12 at most) and a line leave it, a line, and `detail` in a Box with `overflowY: 'scroll'` |
+| Else | `list(columns, free, detail)`: the sheet puts it under the open row |
+
+`free` is what the tabs leave of `rows`. The lines a list gets depend on the pane alone, never on what is open: that is why no row
+moves. Element keys here: `tab:team`, `tab:work`, `tab:mail`, `tab:rules`, `tab:permissions`, `tab:instructions`, `tab:hooks`.
+
+### `src/ui/kit.tsx`
+
+```tsx
+export type PaneElements = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Input' | 'Select'>   // every surface's table has them
+export const OPEN = 'userMessageBackground'   // the ground of the open row; a surface that does not know it draws the row without
+export type Kit = {
+  els: PaneElements
+  line: (segs, room) => RenderElement          // one line, cut at its end
+  lines: (all, room) => RenderElement[]
+  gap: () => RenderElement
+  /** A row that can be pressed anywhere on it, of one line or of more. `open`: on the ground of the open row, over its whole width. `off`: dim until it has the keyboard. */
+  row: (key, all, room, open, press, off?) => RenderElement
+  /** `[ label ]`. `dim`: it does nothing now, but keeps its place. `main`: the one that solves it. */
+  button: (key, label, press, look?: { dim?; main? }) => RenderElement
+}
+export function kitOf(els: PaneElements): Kit
+export type Ctx = { kit: Kit; view: View; ui: PaneUi; act: PaneActions; width: number; viewOnly: boolean; gear: readonly GearRow[] | null }
+export type Sheet = {
+  least: (room: number) => number                                                     // the least lines the list can stand in
+  list: (room: number, lines: number, under?: RenderElement) => RenderElement         // as roomy as fits into `lines`, else as close as it can stand; `under`: drawn right under the open row
+  detail?: (room: number) => RenderElement                                            // undefined while nothing is open
+}
+```
+
+A `Button` holds strings and `Text`s only, so a row of two lines is one button whose text has a line break; each line is cut to
+the room before, so nothing is left for the surface to wrap.
+
+### `src/ui/cells.ts` — lines as runs of text. Pure
+
+```ts
+export type Seg = { text: string; color?: Color; dim?: boolean; bold?: boolean; underline?: boolean }
+export const WARMTH: Record<'warm' | 'cold', Color>   // `claude`, `#5f87af`
+export const LABEL = 11                               // cells of a label in the details
+export function widthOf(text: string): number         // cells a terminal takes: two for a character of East Asia and a picture, none for a mark over another one
+export function whole(text: string): string           // a text of the view without what is no text (`safeText`), its lines kept
+export function plain(text: string, max?: number): string   // the same as one line: the first that holds anything
+export function size(segs): number
+export function cutText(text, max): string            // cut at its end: `disco…`
+export function cutStart(text, max): string           // cut at its start: `…/orders/repo`
+export function cutName(name, max): string            // cut in its middle: `paymen…svc-1`
+export function cut(segs, max): Seg[]
+export function spread(width, left, right): Seg[]     // one line of exactly `width` cells: `left`, cut to what `right` leaves it, and `right` flush at the end
+export function joined(parts, between?): Seg[]        // `edit · run · push`
+export function fold(parts, room, column?, between?): Seg[][]   // the same as lines: a part that does not fit starts the next one, set in by `column`
+export function wrap(text, room): string[]            // broken between words, a word longer than a line inside; nothing is left out
+export function meter(row, cells): Seg[]              // the bar in the colour of `warm` or `cold`, and the percentage in five cells; [] while no window is known
+export function fullCells(percent, cells): number     // rounded, at least 1 from 1%
+export function runs(segs): Seg[]                     // neighbours of one look as one
+```
+
+### `src/ui/parts.tsx` — what the tabs share
+
+```tsx
+export const LIST_LINES = 3
+export type Figure = { segs: Seg[]; keep: number }    // at the right end of a row; the lowest `keep` leaves first
+export function flush(room, head, text, figures): Seg[]
+export function padded(text, width): string
+export function stack(kit, room, rows, under): RenderElement      // rows, and `under` right below the open one
+export function empty(kit, room, text): RenderElement             // `no work`
+/** `labels`: the longest first; the first that fits is drawn (`+20 messages`, `+20`). */
+export type Press = { key: string; labels: readonly string[]; press: () => void; dim?: boolean; main?: boolean }
+export function pressesWidth(all, room): number
+export function presses(kit, all, room): RenderElement            // side by side
+export function pressRows(kit, all, room): RenderElement[]        // as many rows as they need
+export function title(ctx, room, key, name, close, buttons?): RenderElement[]   // the name, which closes the details, and the buttons flush right or under it
+export function valueRoom(room): number               // beside the label, or from under 24 cells on the whole next line
+export function fact(label, lines, room): Seg[][]     // a label and its value's lines; no lines, no label
+export function facts(label, parts, room, between?): Seg[][]
+export function broken(text, width, look?, most?): Seg[][]
+export function tells(label, text, room, look?): Seg[][]          // the whole text
+export function names(label, all, room, look?, comma?): Seg[][]   // `release-notes · docs-kit:glossary · +12`, at most LIST_LINES lines
+```
+
+### `src/ui/team.tsx`, `src/ui/member.tsx` — the tab `Team`
+
+```tsx
+export function teamSheet(ctx: Ctx): Sheet
+export function memberDetails(ctx: Ctx, row: SeatRow, room: number): RenderElement
+/** What the list draws of a seat too. `key`: the same button stands in the list and in the details under two keys. */
+export function atLimit(row): boolean                 // as the office judges it (`reached` of `src/core/books.ts`)
+export function why(row): string                      // `Limit reached, $5.02 of $5.00`, else the note with a capital
+export function doing(row): string                    // `Bash npm test`, `waits on orders #or7`, `queued · 2 waiting`, else the state
+export function raise(ctx, row, key): Press[]         // `Raise to $10`; none above the last step
+export function stateOf(ctx, row, key): Press[]       // `Pause`, `Resume` or `Retry`, by `SeatRow.action`
+export function opener(ctx, row, key): Press
+```
+
+`teamSheet` builds the three groups at each of four levels (`LEVELS`) and takes the first whose height fits; the height is
+counted from the same groups that are drawn. What stands where is in PROTOCOL 10. Element keys: `seat:<name>`,
+`raise:<name>`, `card-state:<name>`, `card-open:<name>`, `hire`, `change:now`; in the details `title:seat:<name>`,
+`title-raise:<name>`, `state:<name>`, `stop:<name>`, `open:<name>`, `sync:<name>`, `nosync:<name>`, `compact:<name>`,
+`clear:<name>`, `model:<name>`, `effort:<name>`, `compactat:<name>`, `limit:<name>`, `ask:manager`, `field:<what>:<name>`,
+`cancel:<name>`, `may:<name>`, `refused:<name>`.
+
+### `src/ui/lists.tsx`, `src/ui/permissions.tsx` — the other tabs
+
+```tsx
+export function workSheet(ctx): Sheet; export function mailSheet(ctx): Sheet
+export function instructionsSheet(ctx): Sheet; export function hooksSheet(ctx): Sheet
+export function mailLines(ctx, room, lines?): Seg[][]  // whole entries only; the frame shows them beside the team
+export function permissionsSheet(ctx): Sheet
+export const GEAR_PAGE = 20                            // names of an open list drawn at once
+/** The words the details of a seat use too. */
+export function mayParts(rights): string[]             // `edit`, `run`, …; `nothing`
+export function assignedLines(row, room): Seg[][]      // `Skills`, `MCP`, `Plugins`, `Next start`
+export function refusedLines(rows, room): Seg[][]
+```
+
+`permissionsSheet` has three forms: roomy (everything the member has, in as many lines as that takes), one line for each
+member, and columns with the number of its permissions, drawn line by line so that the details can stand under the open one.
+A box of what is off is dim (`dimColor` on the button, which a terminal draws at full strength while it has the keyboard).
+Element keys: `work:<id>`, `title:work:<id>`, `budget:<id>`, `close:<id>`; `instruction:<id>`, `title:instruction:<id>`, `drop:<id>`;
+`hook:<id>`, `title:hook:<id>`, `unhook:<id>`; `rights:<name>`, `title:rights:<name>`, `right:<name>:<word>`, `add:<name>:<kind>`,
+`give:<name>:<word>`, `back:<name>:<page>`, `more:<name>:<page>`. The key of a row or of an `Add …` button that is open ends in
+`:open`, in every tab.
+
+### `src/ui/choices.ts` — what the pickers offer. Pure
+
+```ts
+export type Choices = { value: string; options: { value: string; label: string }[] }   // `value` always stands among the options
+export const MODELS, COMPACT_ATS, LIMITS: readonly string[]
+export const OTHER = 'other'                          // the last option of `Compact at` and `Limit`: a field opens
+export function modelChoices(row, names: readonly ModelName[]): Choices   // the models Claude Code lists, by number; the four words where it lists none
+export function effortChoices(row): Choices; export function compactChoices(row): Choices
+export function limitChoices(row): Choices            // the manager has no `default`: it has none but none
+export function askChoices(row): Choices
+export function raised(row): string | undefined       // the next step of LIMITS above what was spent and above the limit
+```
+
+A value set by hand joins the list, a model's id behind its name (`opus 5.6 (claude-opus-5-6)`). `default (…)` names `SeatRow.choices.<what>.base`; '' there reads `Claude Code decides`, for a
+model the one Claude Code names as its default.
+
+### `src/ui/ring.ts` (PROTOCOL 10 Pane, The keyboard) — where the keyboard belongs. Pure
+
+```ts
+export type Ring = { key: string; at: number }        // the button it is on, and its place among the buttons
+export function keysIn(node: RenderNode): string[]    // the buttons, fields and pickers of a drawing, in the order Tab goes through them
+export function heirsOf(key: string): string[]        // what stands for a button that is gone: `raise:orders` → the row of `orders`
+export function ringIn(ring: Ring, keys: readonly string[]): Ring | undefined   // the same button, else its first heir that is there, else what stands at its place
+```
+
+The engine keeps the keyboard by its place. `hooks/register.tsx` remembers the button (`ui.focus`) and that place, and puts the
+keyboard back after a drawing in which the button has another one (`follow`, `keepKeyboard`). Until that is done a press or a
+pick that meets another button is dropped (`slipped`, in the hooks on `ui.press` and `ui.select`).
+
+### `src/ui/rights.ts` (PROTOCOL 10 Pane, 19) — what a press in the tab `Permissions` does
 
 ```ts
 export function rightsOfRow(row: RightsRow): Rights
@@ -3671,8 +3774,8 @@ export function lateNames(row: RightsRow, kept: readonly KeptName[]): NameItem[]
 export function keptWith(kept: readonly KeptName[], row: RightsRow, word: string, listed: boolean): KeptName[]
 /** What the member had when the open list was drawn first, so that the list and its pages stay as they are. */
 export function rightsForList(row: RightsRow, kept: readonly KeptName[]): Rights
-/** Which button has the keyboard after a press, by a key that only the next drawing has; `top`: scrolled to the top of the pane. */
-export type Hand = { key: string; top?: true }
+/** Which button has the keyboard after a press, by a key that only the next drawing has; `show`: it is brought into view too, to the top of the pane or into its middle, which a click needs. */
+export type Hand = { key: string; show?: 'start' | 'center' }
 /** What the presses need of the wiring. `view`: as it is at the press. `ui`: as drawn. `moved` stores where the boss is and hands the keyboard on. `keep` stores the list, `told` shows an answer. `memo` outlives one drawing; `ahead`: a member with what the office was handed and has not answered yet, so that the second of two quick presses takes the first one back. */
 export type RightsPort = { office: () => { press: (verb: 'allow' | 'deny', name: string, items: readonly Item[]) => Promise<string>; gear: () => Promise<GearRow[]> } | undefined; view: () => View | null | undefined; ui: PaneUi; moved: (change: (was: PaneUi) => PaneUi, hand?: (now: PaneUi) => Hand | undefined) => void; keep: (gear: GearRow[]) => void; told: (line: Promise<string>) => void; memo: { given?: LastGiven | undefined; ahead?: RightsRow | undefined } }
 export function rightsActs(port: RightsPort): Pick<PaneActions, 'pickRights' | 'showRights' | 'pressRight' | 'pickGear' | 'pageGear'>
@@ -3681,11 +3784,15 @@ export function rightsActs(port: RightsPort): Pick<PaneActions, 'pickRights' | '
 It knows no engine and no element, so every press is tested without a pane. A press hands the office items
 (`office.press`), never words. Opening a list asks `office.gear()`.
 
-### `src/ui/keys.ts` (PROTOCOL 10 Pane, Where the keyboard stands) — the keys that change with what a press draws
+### `src/ui/keys.ts` (PROTOCOL 10 Pane, The keyboard) — the keys that change with what a press draws
 
 ```ts
 export type RowKind = 'seat' | 'work' | 'instruction' | 'hook' | 'rights'
 export function rowKey(kind: RowKind, id: string | number, open: boolean): string          // `seat:orders`, `seat:orders:open`
+export function titleKey(kind: RowKind, id: string | number): string                       // `title:seat:orders`: the name at the top of the details
+export function fieldKey(seat: string, what: 'limit' | 'compactat'): string                // `field:limit:orders`: where an amount is typed
+/** `limit:orders`, `limit:orders:2`. `turn`: how often a field was opened in the place of one; a picker that comes back is a new one. */
+export function pickerKey(seat: string, what: 'model' | 'effort' | 'limit' | 'compactat' | 'ask', turn?: number): string
 export function addKey(member: string, kind: string, open: boolean): string                // `add:orders:skill`, `add:orders:skill:open`
 export function pageKey(way: 'back' | 'more', member: string, page: number): string        // `more:orders:0`
 /** The button that has the keyboard once a page is drawn: the pressed one, or the other one where the pages end. */
@@ -3697,18 +3804,18 @@ export function turnedKey(member: string, page: number, last: number, onward: bo
 Written. Self-contained by the engine's rule (no imports): it defines `Kind` (without `say` and `answer`), `Phase`,
 `SeatRow`, `WorkRow`, `MailLine`, `InstructionRow`, `HookRow`, `RightsRow`, `RefusedRow`, `GearRow`, `View`, `KeptName`, `PaneUi`
 and `PluginState.crew` = `{ view: Shaped<View | null>; pane: Shaped<PaneUi>; nonce: Shaped<string>; terminal: Shaped<boolean>; turn:
-Shaped<TurnNote>; gear: Shaped<GearRow[] | null> }` (atom tags `view-15`, `pane-7`, `nonce-1`, `terminal-1`, `turn-1`, `gear-1`;
-before the names that keep their line `pane-6`; before `asks` in the manager's row `view-14`, before the view's `rights` `view-13` and before the tab `permissions` `pane-5`; before the view's `change` `view-12`,
+Shaped<TurnNote>; gear: Shaped<GearRow[] | null> }` (atom tags `view-16`, `pane-8`, `nonce-1`, `terminal-1`, `turn-1`, `gear-1`;
+before `choices` in a row and the view's `models` and `monthUsd` `view-15`, before the tabs `instructions` and `hooks` and the field for an amount `pane-7`; before the names that keep their line `pane-6`; before `asks` in the manager's row `view-14`, before the view's `rights` `view-13` and before the tab `permissions` `pane-5`; before the view's `change` `view-12`,
 before `core` and `coreBase` `view-11`, before `behind` `view-10`, before the branch `view-9`, before hooks `view-8`
 and `pane-4`). A stored shape has a tag: a
 changed `View`, `SeatRow` or `PaneUi` gets a new one, a value stored under an old tag reads as absent, and one test of the wiring pins the tag and the fields of a view
-and of a row together. Under `view-15` a view has `change` (`{ text, until, now }`) while a changed Crew waits, and
-always the 10 keys `halted`, `hooks`, `instructions`, `mail`, `office`, `product`, `rights`, `rows`, `script`, `works`
-(`instructions` and `hooks` are there, `[]`, in an office without a harness too), and a row (the manager's has `asks` too) the 35 keys `action`,
-`behind`, `branch`, `canOpen`, `commit`, `compactAt`, `contextBase`,
+and of a row together. Under `view-16` a view has `change` (`{ text, until, now }`) while a changed Crew waits, and
+always the 12 keys `halted`, `hooks`, `instructions`, `mail`, `models`, `monthUsd`, `office`, `product`, `rights`, `rows`, `script`, `works`
+(`instructions` and `hooks` are there, `[]`, in an office without a harness too), and a row (the manager's has `asks` too) the 36 keys `action`,
+`behind`, `branch`, `canOpen`, `choices`, `commit`, `compactAt`, `contextBase`,
 `contextPercent`, `contextTokens`, `core`, `coreBase`, `costUsd`, `effort`, `files`, `head`, `kind`, `last`, `limitUsd`, `model`, `monthUsd`,
 `name`, `names`, `nextUsd`, `note`, `owes`, `paused`, `pending`, `phase`, `root`, `sessionId`, `task`, `waits`,
-`warmMin`, `warmth`, `work`. `SeatRow` carries what the row and its open row are drawn from: `paused`, `monthUsd`,
+`warmMin`, `warmth`, `work`. `SeatRow` carries what the row and the details are drawn from: `paused`, `monthUsd`,
 `limitUsd`, `contextPercent`, `action`, `canOpen`, `compactAt`, and since `view-7`: `contextBase` (what the
 percentage is a share of, in tokens; null when no window is known), `warmth` (`'warm' | 'cold' | ''`; `''` = no
 request in its present conversation), `warmMin` (whole minutes since its model last answered, for a warm seat at
@@ -3736,16 +3843,19 @@ repository is a shallow clone. `fetched`: when the target was last fetched with 
 boolean; sign: '' | 'core behind' | 'core ?' | 'sync ordered' | 'syncing'; warn: boolean; line: string; offer: 'sync'
 | 'no sync' | null; ask: { question: string; now: string | null; later: string; no: string } | null } | null`: the
 member's core, which is its service document, against what its work is cut from (PROTOCOL 10 A sync of a member's
-core). Null = no line, no sign and no button. `count` is a number only with `behind`. `sign` is what the second
-line ends with and `warn` whether it stands in the warning colour; `line` is the text of the open row's line
-`core`; `offer` is the button the office's own pane offers, and a pane that only looks draws none whatever it
+core). Null = no line, no sign and no button. `count` is a number only with `behind`. `sign` is what the row
+ends with and `warn` whether it stands in the warning colour; `line` is the text of the line `Core` in the details; `offer` is the button the office's own pane offers, and a pane that only looks draws none whatever it
 says; `ask` is there exactly where `offer` is `sync`, and its `now` is null where no run of the member can start
 now) and `coreBase` (`{ base: string; target: string; behind: number; ahead: number; pull: string; line: string } |
 null`: how the owner's local base lies to the branch it follows, where the two differ; `behind` is what only the
 target has, `ahead` what only the local base has, `pull` the owner's folder where the local base is behind and
-that folder has the branch checked out, else `''`; `line` is the whole text of the open row's line `base`. Null =
+that folder has the branch checked out, else `''`; `line` is the whole text of the line `Base` in the details. Null =
 no line: a local target, the two are level, or git has not said). The view carries these two as texts, because
-the office words them and the pane decides nothing. `InstructionRow` = `{ id: number; whom: string; text: string }`: one
+the office words them and the pane decides nothing. Since `view-16`: `choices` (`{ model, effort, compactAt, limit }`, each a
+`Choice` = `{ own: string; base: string }`: what the seat was given, '' for nothing, and what the default is at this moment, both as the
+picker writes them: `opus`, `40%`, `$5`, `none`, `30k growth`; '' as `base`: Claude Code decides; the manager has '' for its model and its
+effort); and in the view `monthUsd` (what the whole team spent in this calendar month, members that are gone included) and `models`
+(`ModelName[]`, `{ word; name; listed }`: what each word for a model stands for; empty while nobody knows). `InstructionRow` = `{ id: number; whom: string; text: string }`: one
 instruction as the pane lists it, `whom` as a line says it (`orders, ghost (no such seat)`), `text` whole.
 `HookRow` = `{ id: number; whom: string; kind: 'guard' | 'help'; when: 'before' | 'after'; tool: string; match:
 string; run: string; timeoutSec: number }`: one hook as the pane lists it (hooks are numbered apart from
@@ -3758,10 +3868,10 @@ servers: string[]; plugins: string[]; later: string[]; host: string; refused: Re
 one that changes Crew last. `GearRow` = `{ kind: 'skill' | 'mcp' | 'plugin'; name; from: 'yours' | 'plugin' | 'built-in' | 'connector' |
 'repository'; of? }`: one skill, server or plugin that can be assigned, and where it comes from (`of`: the member whose
 repository holds it); the key `gear` holds them apart from the view, since they can be a few hundred and change seldom; null = not read yet.
-Under `pane-7`, `PaneUi` = `{ tab: 'team' | 'work' | 'mail' | 'permissions' | 'harness'; seat: string; work: string;
-instruction: number; hook: number; member: string; list: '' | 'skill' | 'mcp' | 'plugin'; page: number; kept: KeptName[] }`: the tab,
-the seat and the work item whose detail is open (`''` = none), the instruction or the hook whose row is open (its id;
-0 = none; never both), and of the tab `permissions` the member that is open, the list under it, its page, and the names that keep their line.
+Under `pane-8`, `PaneUi` = `{ tab: 'team' | 'work' | 'mail' | 'permissions' | 'instructions' | 'hooks'; seat: string; typing: '' | 'limit' | 'compactat';
+amount: string; turn: number; work: string; instruction: number; hook: number; member: string; list: '' | 'skill' | 'mcp' | 'plugin'; page: number; kept: KeptName[] }`: the tab,
+the seat and the work item whose details are open (`''` = none), the setting of that seat whose amount is being typed, what was typed
+there and cannot be, how often such a field was opened, the instruction and the hook that are open (their ids; 0 = none), and of the tab `Permissions` the member that is open, the list under it, its page, and the names that keep their line.
 `KeptName` = `{ word: string; at: 'had' | 'refused' | 'list' | 'late' }`: a name that keeps its line and where that stands.
 `View.script` is the
 path of a member's window script,
@@ -4021,11 +4131,11 @@ those.
   own folder. Such work may take minutes: `soon` waits 6 s for it, then answers `<name>: not done yet · a line says how it
   ended`, and the answer is a line of its own when it comes. It runs in the loop `State.loop`, which `session.start`
   begins. In a session without a seat no line is written beside the answer: there the command's own row draws.
-- `ui.render` for the pane `crew` — reads the atoms `view` and `pane`, and `gear` while a list of the tab `permissions`
+- `ui.render` for the pane `crew` — reads the atoms `view` and `pane`, and `gear` while a list of the tab `Permissions`
   is open, and calls `drawPane` with actions that change the pane atom
-  (tab, open row; a row that opens is handed the keyboard with `$.ui.focus`, by the key that only the next drawing has; the next press of that kind waits for it, 500 ms at most; `pickInstruction` sets `instruction` to the id, or to 0 when that row is open, and `hook` to 0;
-  `pickHook` the other way round: one row of the tab is open at a time) or call the office
-  and toast its answer (`drop` → `office.uninstruct(String(id))`, `dropHook` → `office.unhook(String(id))`; both ask first, with `dropQuestion`). The presses of the tab `permissions` are `rightsActs` of `src/ui/rights.ts`; they ask nothing,
+  (tab, what is open, the field for an amount; a press that opens or closes something hands the keyboard on with `$.ui.focus`, by the key that only the next drawing has; the next press of that kind waits for it, 500 ms at most; `typed` holds the text to `amountRefusal` before it
+  goes to `office.limit` or `office.set`, and says a refusal as a toast) or call the office
+  and toast its answer (`drop` → `office.uninstruct(String(id))`, `dropHook` → `office.unhook(String(id))`; both ask first, with `dropQuestion`). The presses of the tab `Permissions` are `rightsActs` of `src/ui/rights.ts`; they ask nothing,
   and their answer is told as that of `sync`. `compact` and `clear` first ask (`confirmed`: `$.ui.ask`
   with `compactAsk` / `clearAsk`; the labels in the order of `askLabels`, only `yes` goes on; a closed dialog (`dismissed`) says nothing, any other
   rejection is a toast `<seat>: not compacted: <askFailure>` / `<seat>: not cleared: …`). `sync` asks the question
@@ -4037,6 +4147,12 @@ those.
   type (it holds `/crew `). `confirmed` is `asked` with two labels. `open` toasts the answer and,
   when the answer is the script's path, also logs it (a toast clips). `viewOnly` is passed for every session that
   runs no office and for one whose view is halted with `OFFICE_ELSEWHERE`.
+- The keyboard of the pane (`State.keyboard`, `src/ui/ring.ts`) — the hook on `ui.focus` notes the button the boss goes to (`standOn`),
+  `toButton` does the same for a move of Crew's own. `ui.render` hands the keys of each drawing to `follow`; where they are not
+  those of the drawing before, `keepKeyboard` puts the keyboard back on its button, 10, 50 and 250 ms after the last such
+  drawing, unless it is on its way by somebody else. `keepKeyboard` begins with the session and only waits in between: what a
+  render hook starts itself ends with `superseded` when the next drawing comes. While the pane does not have the keyboard
+  (`isFocused`) nothing is moved.
 - Drawing: whenever the office says something changed, its view is written to the `view` atom when it differs from
   the last one written, and `statusLine(view)` goes to `$.ui.status`. A member's window writes the view it read
   itself to the same atom.

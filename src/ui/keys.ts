@@ -13,6 +13,27 @@ export function rowKey(kind: RowKind, id: string | number, open: boolean): strin
   return `${kind}:${id}${open ? ':open' : ''}`
 }
 
+/**
+ * The name at the top of the details, a button that closes them. The keyboard goes there from the row that was opened, since
+ * Tab would walk through every row below it first; a second Enter closes again and hands it back to the row.
+ */
+export function titleKey(kind: RowKind, id: string | number): string {
+  return `title:${kind}:${id}`
+}
+
+/** The field in which an amount of the open seat is typed, in the place of the picker. */
+export function fieldKey(seat: string, what: 'limit' | 'compactat'): string {
+  return `field:${what}:${seat}`
+}
+
+/**
+ * A picker of the open seat. `turn`: how often a field was opened in the place of one. The engine shows what was picked last until another
+ * value is drawn, so a picker that comes back under its old key would read `other…`.
+ */
+export function pickerKey(seat: string, what: 'model' | 'effort' | 'limit' | 'compactat' | 'ask', turn = 0): string {
+  return `${what}:${seat}${turn > 0 ? `:${turn}` : ''}`
+}
+
 /** `add a skill` and its like under an open member. */
 export function addKey(member: string, kind: string, open: boolean): string {
   return `add:${member}:${kind}${open ? ':open' : ''}`

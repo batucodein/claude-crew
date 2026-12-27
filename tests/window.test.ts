@@ -465,13 +465,13 @@ describe('a seat whose window is open or opening', () => {
     }
   })
 
-  test('the pane’s row: elsewhere, with `window open`, `window opening`, or what waits', () => {
+  test('the pane’s row: elsewhere, with `window open` or `window opening`, and behind it how much waits', () => {
     const world = newWorld()
     const mail = post(world, MANAGER, { kind: 'order', to: 'orders', work: 'W-1', text: 'build it' })
 
     expect(phaseOf(inputOf(windowOf(world, 'orders', 'open')), 'orders')).toEqual({ phase: 'elsewhere', note: 'window open' })
     expect(phaseOf(inputOf(windowOf(world, 'orders', 'opening')), 'orders')).toEqual({ phase: 'elsewhere', note: 'window opening' })
-    expect(phaseOf(inputOf(windowOf(mail, 'orders', 'open')), 'orders')).toEqual({ phase: 'elsewhere', note: '1 waiting' })
+    expect(phaseOf(inputOf(windowOf(mail, 'orders', 'open')), 'orders')).toEqual({ phase: 'elsewhere', note: 'window open · 1 waiting' })
     // Before a pause of the boss's own and before an error hold: the window is read first.
     expect(phaseOf(inputOf(windowOf(tweak(world, w => void ((w.host.seats.orders as { hold?: string }).hold = 'no mod')), 'orders', 'open')), 'orders').phase).toBe('elsewhere')
   })

@@ -4,16 +4,17 @@
 import { atLimit, contextBase, contextPercent, limitNote, nextPromptUsd, warmthOf } from './books'
 import { behindRow } from './behind'
 import type { BehindFacts } from './behind'
-import { budgetOf, devOf, effective, findMember, launchKey, limitOf, rightsKind, rightsOf, teamOf } from './config'
+import { budgetOf, defaultsOf, devOf, effective, findMember, launchKey, limitOf, rightsKind, rightsOf, teamOf } from './config'
 import { coreBaseRow, coreCase, coreRow } from './coresync'
 import { moreSaid, refusedSaid, rowRights } from './gear'
 import { commandLine, hooksOf, secondsOf, whomText } from './harness'
 import type { Harness } from './harness'
 import { live, openFrom, openTo, statsOf } from './ledger'
+import { modelNames } from './models'
 import { PERMISSION_IDS } from './permissions'
-import { age, firstLine, usd } from './text'
+import { age, firstLine, limitText, tokensText, usd } from './text'
 import { MANAGER, ONBOARD } from './types'
-import type { CrewFile, HookRow, HostFile, InstructionRow, OpenItem, Phase, PlanInput, Price, RightsRow, SeatRow, SeatStats, View, WorkRow } from './types'
+import type { CrewFile, HookRow, HostFile, InstructionRow, Member, OpenItem, Phase, PlanInput, Price, RightsRow, SeatRow, SeatStats, View, WorkRow } from './types'
 
 /** How many mail lines a view carries (types/index.d.ts). */
 const MAIL_LINES = 40
@@ -40,9 +41,10 @@ function scopeName(scope: string): string {
 
 /**
  * A seat's phase and one short note. First match: `working` (note = its activity) · `elsewhere` (the boss has its own
- * window open or asked for it: `window open`, `window opening`, or what waits) · `needs you` (hold; an order
- * reported blocked; a scope it is in is paused) · `retrying` (the error and when it tries again) · `paused` ·
- * `elsewhere` (mail waits and its session is open in a terminal) · `queued` (mail that wakes it, not running) ·
+ * window open or asked for it: `window open`, `window opening`, with ` · 2 waiting` where mail waits) · `needs you`
+ * (hold; an order reported blocked; a scope it is in is paused) · `retrying` (the error and when it tries again) ·
+ * `paused` · `elsewhere` (mail waits and its session is open in a terminal: `session open · 2 waiting`) · `queued`
+ * (mail that wakes it, not running) ·
  * `waiting` (an ask of its own is open: `on payments #or7`) · `idle`. The manager: `working` while its turn runs,
  * `needs you` while items addressed to it are open, else `idle`.
  */
@@ -72,7 +74,7 @@ export function phaseOf(input: PlanInput, seat: string): { phase: Phase; note: s
   const window = runtime.windows[seat]
 
   // The boss has its own window open (or asked for it): it is not run, whatever else holds for it.
-  if (window !== undefined) return { phase: 'elsewhere', note: waitingMail !== '' ? waitingMail : window === 'open' ? 'window open' : 'window opening' }
+  if (window !== undefined) return { phase: 'elsewhere', note: [window === 'open' ? 'window open' : 'window opening', waitingMail].filter(part => part !== '').join(' · ') }
 
   if (stats?.hold !== undefined) return { phase: 'needs you', note: firstLine(stats.hold) }
 
@@ -90,7 +92,7 @@ export function phaseOf(input: PlanInput, seat: string): { phase: Phase; note: s
 
   if ((stats?.attempts ?? 0) > 0 && retryAt > now) return { phase: 'retrying', note: `${firstLine(stats?.lastError ?? 'failed', 48)} · again in ${age(retryAt - now)}` }
   if (member.paused) return { phase: 'paused', note: waitingMail }
-  if (queue.length > 0 && runtime.elsewhere?.includes(seat) === true) return { phase: 'elsewhere', note: waitingMail }
+  if (queue.length > 0 && runtime.elsewhere?.includes(seat) === true) return { phase: 'elsewhere', note: `session open · ${waitingMail}` }
 
   // PROTOCOL 6 Member runs: tells and plain notices alone do not wake a seat without an open order (an onboarding
   // order that was reported on is the office's own and wakes nobody).
@@ -117,7 +119,7 @@ function waitsLine(item: OpenItem): string {
 }
 
 /**
- * The second button of a member's open row (design E13): `retry` when the seat is held or waits out a retry; else
+ * The button of a member's details that goes by its state (design E13): `retry` when the seat is held or waits out a retry; else
  * `resume` when it is paused; else none at its limit (the limit picker beside it is the way out); else `pause`.
  */
 function actionOf(input: PlanInput, seat: string): SeatRow['action'] {
@@ -159,6 +161,36 @@ function headOf(head: { branch: string; commit: string } | undefined): SeatRow['
 
 function behindOf(facts: BehindFacts | undefined, now: number): SeatRow['behind'] {
   return facts === undefined ? null : behindRow(facts, now)
+}
+
+/** A setting's own value as its picker writes it: '' where the seat has none, `none` where it has the value none. */
+function ownWord(value: string | null | undefined): string {
+  return value === undefined ? '' : value === null || value.trim() === '' ? 'none' : value.trim()
+}
+
+/**
+ * What the pickers of a seat show: its own values, and beside each what the default is now. The default of `compact
+ * at` is the team's growth rule (`30k growth`: between two jobs, once the conversation has grown by that much) or the
+ * percentage the team has; the manager's is Claude Code's own, and its limit has no default but none.
+ */
+function choicesOf(crew: CrewFile, member: Member | undefined): SeatRow['choices'] {
+  if (member === undefined) {
+    const at = crew.manager.compactAt ?? null
+    const limit = crew.manager.limit ?? null
+
+    return { model: { own: '', base: '' }, effort: { own: '', base: '' }, compactAt: { own: at === null ? '' : `${at}%`, base: '' }, limit: { own: limit === null ? '' : limitText(limit), base: 'none' } }
+  }
+
+  const base = defaultsOf(crew, member)
+  const own = member.settings
+  const growth = `${tokensText(crew.policy.compactAboveTokens)} growth`
+
+  return {
+    model: { own: ownWord(own.model), base: (base.model ?? '').trim() },
+    effort: { own: ownWord(own.effort), base: base.effort ?? '' },
+    compactAt: { own: own.compactAt === undefined ? '' : own.compactAt === null ? 'none' : `${own.compactAt}%`, base: base.compactAt === null ? growth : `${base.compactAt}%` },
+    limit: { own: own.limit === undefined ? '' : limitText(own.limit), base: limitText(base.limit) },
+  }
 }
 
 function seatRow(input: PlanInput, seat: string, office: string): SeatRow {
@@ -222,6 +254,7 @@ function seatRow(input: PlanInput, seat: string, office: string): SeatRow {
     // Not working (a run, one that is not settled yet, a compaction), not at its limit, and no window of its own.
     canOpen: member !== undefined && runtime.running[seat] === undefined && host.inflight[seat] === undefined && !host.compacting.includes(seat) && !atLimit(crew, host, seat) && runtime.windows[seat] === undefined,
     compactAt: member === undefined ? (crew.manager.compactAt ?? null) : (settings?.compactAt ?? null),
+    choices: choicesOf(crew, member),
     ...(member === undefined ? { asks: crew.manager.ask !== false } : {}),
   }
 }
@@ -306,6 +339,8 @@ export function buildView(given: PlanInput, office: string, script = '', harness
     halted: runtime.halted ?? '',
     script,
     rows: [MANAGER, ...[...teamOf(crew), ...(dev === undefined ? [] : [dev])].map(member => member.name)].map(seat => seatRow(input, seat, office)),
+    monthUsd: Object.values(host.spend.seats).reduce((sum, spent) => sum + spent, 0),
+    models: modelNames(crew, host, runtime.models),
     works: crew.works.map(work => workRow(input, work.id, work.title, work.closedAt === null)),
     mail: host.mail.slice(-MAIL_LINES),
     rights: rightsRows(input),

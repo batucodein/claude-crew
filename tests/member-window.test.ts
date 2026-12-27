@@ -145,7 +145,7 @@ describe('the team as a member’s own window shows it (E21: built from crew.jso
       host.pending = { orders: [tell('m1', 'orders'), tell('m2', 'orders')], payments: [tell('m3', 'payments')] }
     })
 
-    expect(row(windowView(input, OFFICE).rows, 'orders')).toMatchObject({ phase: 'elsewhere', note: '2 waiting' })
+    expect(row(windowView(input, OFFICE).rows, 'orders')).toMatchObject({ phase: 'elsewhere', note: 'window open · 2 waiting' })
     expect(waitingLine(input.host, 'orders')).toBe('2 waiting · close to deliver')
     expect(waitingLine(input.host, 'payments')).toBe('1 waiting · close to deliver')
     expect(waitingLine(newHost(), 'orders')).toBeUndefined()
@@ -560,7 +560,7 @@ describe('the view a window reads from disk (E21)', () => {
     const seen = await side.view({ tokens: 50_000, window: 200_000 })
 
     expect(seen?.view.halted).toBe('')
-    expect(seen?.view.rows.map(one => `${one.name} ${one.phase} ${one.note}`.trim())).toEqual(['manager idle', 'orders elsewhere 1 waiting', 'payments working'])
+    expect(seen?.view.rows.map(one => `${one.name} ${one.phase} ${one.note}`.trim())).toEqual(['manager idle', 'orders elsewhere window open · 1 waiting', 'payments working'])
     expect(seen?.view.rows[1]?.contextTokens).toBe(50_000)
     expect(seen?.waiting).toBe('1 waiting · close to deliver')
   })

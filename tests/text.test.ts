@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { age, clean, clip, clock, completeLines, count, dayBefore, firstLine, localMonth, oneLine, parseJson, squash, usd, utcDay, uuid, words } from '../src/core/text'
+import { age, clean, clip, clock, completeLines, count, dayBefore, firstLine, limitText, localMonth, oneLine, parseJson, squash, tokensText, usd, utcDay, uuid, words } from '../src/core/text'
 import { localOffset } from '../src/io/sys'
 
 test('files written on any OS read the same', () => {
@@ -84,4 +84,9 @@ test('command words keep quoted spaces and backslashes', () => {
   expect(words("  tell  orders 'why  x?' ")).toEqual(['tell', 'orders', 'why  x?'])
   expect(words('')).toEqual([])
   expect(words('a ""')).toEqual(['a', ''])
+})
+
+test('tokens are counted as the setting is written, a limit as it is typed', () => {
+  expect([200_000, 1_000_000, 37_500, 12_345, 940].map(tokensText)).toEqual(['200k', '1M', '37.5k', '12.3k', '940'])
+  expect([null, 5, 12.5, 1500].map(limitText)).toEqual(['none', '$5', '$12.50', '$1500'])
 })

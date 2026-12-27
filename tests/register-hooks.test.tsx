@@ -11,6 +11,7 @@ import type { CrewFile } from '../src/core/types'
 import { officePaths, saveCrew, saveHarness } from '../src/io/office'
 import { HOME, NOON, machine, rest } from './helpers/kit'
 import type { Machine } from './helpers/kit'
+import { asksModels } from './helpers/models'
 
 // The boss's hooks in the wiring (hooks/register.tsx; G8): his command around a tool call in each kind of session
 // that holds a seat (the manager's terminal, a member's run the office started, a member's own window), as the
@@ -197,8 +198,8 @@ describe('off means off (G8): with no harness.json, with no hooks, and for a sea
         for (const result of results) expect(Object.keys(result)).toEqual(['result'])
 
         expect(started(m)).toEqual([])
-        expect(m.ran.slice(before)).toEqual([])
-        expect(m.sys.execs.filter(one => one.opts.stdin !== undefined)).toEqual([])
+        expect(m.ran.slice(before).filter(argv => !asksModels(argv))).toEqual([])
+        expect(m.sys.execs.filter(one => one.opts.stdin !== undefined && !asksModels(one.argv))).toEqual([])
         expect(m.sys.spawned.filter(one => one.argv.join(' ').includes('hook-'))).toEqual([])
         expect(hookLinesShown(m)).toEqual([])
         expect(m.sys.files.has(LOG)).toBe(false)

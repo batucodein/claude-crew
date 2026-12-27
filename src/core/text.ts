@@ -97,6 +97,16 @@ export function usd(amount: number): string {
   return amount >= 1000 ? `$${(amount / 1000).toFixed(1)}k` : `$${amount.toFixed(2)}`
 }
 
+/** A spend limit as it is typed and shown: `none`, `$5`, `$12.50`. Never shortened: `$1.5k` is no amount that can be typed. */
+export function limitText(limitUsd: number | null): string {
+  return limitUsd === null ? 'none' : `$${Number.isInteger(limitUsd) ? limitUsd : limitUsd.toFixed(2)}`
+}
+
+/** `200k`, `1M`, `12.5k`: a count of tokens as the `autocompact` setting writes one. */
+export function tokensText(n: number): string {
+  return count(n).replace(/\.0(?=[kM]$)/, '')
+}
+
 /** `0`, `940`, `9.4k`, `1.2M`. */
 export function count(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`

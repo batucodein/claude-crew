@@ -6,7 +6,7 @@ import type { GearRow, KeptName, PaneUi, RightsRow, View } from '../core/types'
 import { EVERY, PERMISSION_IDS, allowed, denied, itemOf, itemWord, listOf, startMay } from '../core/permissions'
 import type { Item, Rights } from '../core/permissions'
 import { hasNeed } from '../core/refused'
-import { addKey, rowKey, turnedKey } from './keys'
+import { addKey, rowKey, titleKey, turnedKey } from './keys'
 import type { PaneActions } from './pane'
 
 /** A row of the view as the value the catalog's own functions read. */
@@ -153,8 +153,8 @@ export function rightsForList(row: RightsRow, kept: readonly KeptName[]): Rights
   return rights
 }
 
-/** Which button has the keyboard after a press, by a key that only the next drawing has; `top`: it is scrolled to the top of the pane. */
-export type Hand = { key: string; top?: true }
+/** Which button has the keyboard after a press, by a key that only the next drawing has. `show`: it is brought into view as well, to the top of the pane or into its middle; the keyboard alone does that only in a pane that has it, so not after a click. */
+export type Hand = { key: string; show?: 'start' | 'center' }
 
 /**
  * What the presses need of the wiring. `view`: the team as it is at the press. `ui`: where the boss was when the pane was
@@ -180,13 +180,13 @@ export function rightsActs(port: RightsPort): Pick<PaneActions, 'pickRights' | '
     pickRights: name =>
       port.moved(
         was => ({ ...was, member: was.member === name ? '' : name, list: '', page: 0, kept: first(name) }),
-        now => (now.member === name ? { key: rowKey('rights', name, true) } : undefined),
+        now => (now.member === name ? { key: titleKey('rights', name), show: 'center' } : { key: rowKey('rights', name, false) }),
       ),
     // The keyboard goes to the member's name: a second press closes the entry and switches nothing in it.
     showRights: name =>
       port.moved(
-        was => ({ ...was, tab: 'permissions', member: name, kept: first(name), ...(was.member === name ? {} : { list: '', page: 0 }) }),
-        () => ({ key: rowKey('rights', name, true) }),
+        was => ({ ...was, tab: 'permissions', typing: '', member: name, kept: first(name), ...(was.member === name ? {} : { list: '', page: 0 }) }),
+        () => ({ key: titleKey('rights', name), show: 'center' }),
       ),
     pressRight: (name, word, listed = false) => {
       const office = port.office()
@@ -219,7 +219,7 @@ export function rightsActs(port: RightsPort): Pick<PaneActions, 'pickRights' | '
       // An open list may be a screen below the edge: its button goes to the top of the pane.
       port.moved(
         was => ({ ...was, list: was.list === kind ? '' : kind, page: 0, kept: first(member) }),
-        now => ({ key: addKey(member, kind, now.list === kind), ...(now.list === kind ? { top: true } : {}) }),
+        now => ({ key: addKey(member, kind, now.list === kind), ...(now.list === kind ? { show: 'start' as const } : {}) }),
       )
 
       // Asked at every opening: the office reads again only what is older than a few minutes.

@@ -4,12 +4,12 @@
 
 // What the pane draws is stored in `$.state`, whose contract (types/index.d.ts) must be self-contained: those shapes
 // live there and are passed on here.
-import type { Kind, MailLine, RefusedRow } from '../../types'
+import type { Kind, MailLine, ModelName, RefusedRow } from '../../types'
 import type { BehindFacts } from './behind'
 import type { CoreMarks, CoreSync } from './coresync'
 import type { PermissionId, RemoteHost } from './permissions'
 
-export type { GearRow, HookRow, InstructionRow, KeptName, Kind, MailLine, PaneUi, Phase, RefusedRow, RightsRow, SeatRow, TurnNote, TypedPrompt, View, WorkRow } from '../../types'
+export type { Choice, GearRow, HookRow, InstructionRow, KeptName, Kind, MailLine, ModelName, PaneUi, Phase, RefusedRow, RightsRow, SeatRow, TurnNote, TypedPrompt, View, WorkRow } from '../../types'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Seats and settings
@@ -364,7 +364,7 @@ export type SeatStats = {
   refusedAt?: number
 }
 
-/** What a seat last did, as its open row and the head of its next conversation say it. */
+/** What a seat last did, as its details and the head of its next conversation say it. */
 export type SeatRecord = {
   /** When it was written: the settlement of the run, or the window turn's own time. */
   at: number
@@ -492,6 +492,8 @@ export type Runtime = {
   hosts?: Record<string, RemoteHost>
   /** What each member with an open session has from its next start only, as it is typed (`push`, `skill:x`). Memory only. */
   later?: Record<string, string[]>
+  /** What the words for a model stand for, as the installed Claude Code answered at `at` (src/io/models.ts). Memory only. Absent = it was not asked, or did not answer. */
+  models?: { at: number; names: ModelName[] }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

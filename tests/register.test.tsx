@@ -17,6 +17,7 @@ import { createMember } from '../src/member/member'
 import type { MemberSide } from '../src/member/member'
 import { DAY, ENGINE_SECTIONS, HOME, NOON, machine, ranWell, rest } from './helpers/kit'
 import type { Machine } from './helpers/kit'
+import { asksModels } from './helpers/models'
 import { SLOW } from './helpers/slow'
 import { wake } from './helpers/wake'
 
@@ -1218,7 +1219,7 @@ describe('the boss’s commands reach the office and print its answer (PROTOCOL 
       if (argv[0] === 'uname') return { code: 0, stdout: 'Linux 6.8.0-45-generic\n', stderr: '' }
       // Where a seat's git folder lies (the branch it stands on now) is asked beside this, and is not what is counted.
       if (argv[0] === 'git') return { code: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git\n' }
-      if (argv[0] !== 'chmod') started.push({ argv, cwd: opts?.cwd })
+      if (argv[0] !== 'chmod' && !asksModels(argv)) started.push({ argv, cwd: opts?.cwd })
 
       return { code: 0, stdout: '', stderr: '' }
     })
@@ -2869,7 +2870,7 @@ describe('session.append on the door `command` (PROTOCOL 10: none of /crew reach
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('the pane (PROTOCOL 10 Pane)', () => {
-  session('the view the office pushes is kept under the tag view-15, with these fields: a view or a row of other fields is another shape, and gets a new tag', async ($, on) => {
+  session('the view the office pushes is kept under the tag view-16, with these fields: a view or a row of other fields is another shape, and gets a new tag', async ($, on) => {
     const kept: { shape: string; view: Record<string, unknown>; row: Record<string, unknown> }[] = []
 
     // Beneath the plugin: every write of its state passes here on its way to the engine.
@@ -2889,9 +2890,9 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
     expect(kept.length).toBeGreaterThan(0)
     // A reload of the mod's code that names another tag reads a stored view as absent: so the tag moves whenever the
     // fields below do (design, section 2), and both are changed here together.
-    expect([...new Set(kept.map(one => one.shape))]).toEqual(['view-15'])
-    expect(Object.keys(kept.at(-1)?.view ?? {}).sort()).toEqual(['halted', 'hooks', 'instructions', 'mail', 'office', 'product', 'rights', 'rows', 'script', 'works'])
-    expect(Object.keys(kept.at(-1)?.row ?? {}).sort()).toEqual(['action', 'asks', 'behind', 'branch', 'canOpen', 'commit', 'compactAt', 'contextBase', 'contextPercent', 'contextTokens', 'core', 'coreBase', 'costUsd', 'effort', 'files', 'head', 'kind', 'last', 'limitUsd', 'model', 'monthUsd', 'name', 'names', 'nextUsd', 'note', 'owes', 'paused', 'pending', 'phase', 'root', 'sessionId', 'task', 'waits', 'warmMin', 'warmth', 'work'])
+    expect([...new Set(kept.map(one => one.shape))]).toEqual(['view-16'])
+    expect(Object.keys(kept.at(-1)?.view ?? {}).sort()).toEqual(['halted', 'hooks', 'instructions', 'mail', 'models', 'monthUsd', 'office', 'product', 'rights', 'rows', 'script', 'works'])
+    expect(Object.keys(kept.at(-1)?.row ?? {}).sort()).toEqual(['action', 'asks', 'behind', 'branch', 'canOpen', 'choices', 'commit', 'compactAt', 'contextBase', 'contextPercent', 'contextTokens', 'core', 'coreBase', 'costUsd', 'effort', 'files', 'head', 'kind', 'last', 'limitUsd', 'model', 'monthUsd', 'name', 'names', 'nextUsd', 'note', 'owes', 'paused', 'pending', 'phase', 'root', 'sessionId', 'task', 'waits', 'warmMin', 'warmth', 'work'])
   })
 
   session('a branch a member switched to reaches the drawn pane at the office’s next look, though nothing else changed (G11)', async ($, on) => {
@@ -2911,7 +2912,7 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
     const drawn = await pane($, 'terminal')
 
     await drawn.press({ key: 'seat:orders' })
-    expect(await drawn.find({ type: 'Text', text: 'branch   crew/orders/_home' })).toBeDefined()
+    expect(await drawn.find({ type: 'Text', text: 'Branch     crew/orders/_home' })).toBeDefined()
 
     const pushed = kept.length
     const asked = m.git.ran.length
@@ -2922,8 +2923,8 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
     await m.clock.advance(15_000)
     await m.clock.settle()
     await drawn.redraw()
-    expect(await drawn.find({ type: 'Text', text: 'branch   crew/orders/W-3' })).toBeDefined()
-    expect(await drawn.find({ type: 'Text', text: 'branch   crew/orders/_home' })).toBeUndefined()
+    expect(await drawn.find({ type: 'Text', text: 'Branch     crew/orders/W-3' })).toBeDefined()
+    expect(await drawn.find({ type: 'Text', text: 'Branch     crew/orders/_home' })).toBeUndefined()
     // One view was pushed for it, and it differs from the one before in that key alone.
     expect(kept.length).toBe(pushed + 1)
     expect(kept.at(-1)?.rows.map(row => ({ ...row, head: null }))).toEqual(kept.at(-2)?.rows.map(row => ({ ...row, head: null })) ?? [])
@@ -2938,7 +2939,7 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
     await drawn.unmount()
   })
 
-  session('step 7 through the wiring: the office fetches at its start with the variables that keep git from asking, the pane draws the second line, and /crew fetch answers', async ($, on) => {
+  session('step 7 through the wiring: the office fetches at its start with the variables that keep git from asking, the pane says how far the seat is behind, and /crew fetch answers', async ($, on) => {
     const m = await managed(on)
     const mine = '607153fafb27a7c52ecf2ace9e23b3b48d7b3cfa'
     const theirs = '70f2a153d47463277c708e11d1c43e0462ca19e6'
@@ -2982,9 +2983,9 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
     for (const surface of SURFACES) {
       const drawn = await pane($, surface)
 
-      expect((await drawn.find({ key: 'branch:orders' }))?.text).toBe('  …/W-3 · 3 behind')
-      await drawn.press({ key: 'branch:orders' })
-      expect(await drawn.find({ type: 'Text', text: /^branch   crew\/orders\/W-3 · 3 behind origin\/main · fetched \d\d:\d\d$/ })).toBeDefined()
+      expect((await drawn.find({ key: 'seat:orders' }))?.text).toMatch(/orders +idle · …\/W-3 · 3 behind /)
+      await drawn.press({ key: 'seat:orders' })
+      expect(await drawn.find({ type: 'Text', text: /^Branch     crew\/orders\/W-3 · 3 behind origin\/main · fetched \d\d:\d\d$/ })).toBeDefined()
       await drawn.press({ key: 'seat:orders:open' })
       await drawn.unmount()
     }
@@ -3038,8 +3039,8 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
       const drawn = await pane($, surface)
       const row = (await drawn.find({ key: 'seat:orders' }))?.text ?? ''
 
-      expect(row).toContain('orders')
-      expect(row).toContain('working')
+      // At work, and what its run does.
+      expect(row).toMatch(/^● orders +\S/)
       await drawn.unmount()
     }
   })
@@ -3059,27 +3060,27 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
       const row = async (): Promise<string> => ((await drawn.find({ key: 'seat:orders' })) ?? (await drawn.find({ key: 'seat:orders:open' })))?.text ?? ''
       const label = async (): Promise<unknown> => (await drawn.find({ key: 'state:orders' }))?.props.label
 
-      // Its controls are in the row's detail.
+      // Its controls are in the details, and so are the model and the effort.
       expect(await drawn.find({ key: 'state:orders' })).toBeUndefined()
       await drawn.press({ key: 'seat:orders' })
-      expect(await label()).toBe('pause')
+      expect(await label()).toBe('Pause')
       expect(await row()).toContain('idle')
 
       await drawn.press({ key: 'state:orders' })
       expect(await orders()).toMatchObject({ paused: true })
       expect(await row()).toContain('paused')
-      expect(await label()).toBe('resume')
+      expect(await label()).toBe('Resume')
 
       await drawn.press({ key: 'state:orders' })
       expect(await orders()).toMatchObject({ paused: false })
       expect(await row()).toContain('idle')
-      expect(await label()).toBe('pause')
+      expect(await label()).toBe('Pause')
 
       await drawn.select({ key: 'model:orders', value: 'opus' })
       await drawn.select({ key: 'effort:orders', value: 'high' })
       expect(await orders()).toMatchObject({ settings: { model: 'opus', effort: 'high' } })
-      expect(await row()).toContain('opus')
-      expect(await row()).toContain('high')
+      expect((await drawn.find({ key: 'model:orders' }))?.props.value).toBe('opus')
+      expect((await drawn.find({ key: 'effort:orders' }))?.props.value).toBe('high')
       await drawn.select({ key: 'model:orders', value: 'default' })
       await drawn.select({ key: 'effort:orders', value: 'default' })
       expect((await orders()).settings).toEqual({})
@@ -3093,7 +3094,7 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
     expect(m.toasts.filter(line => /^orders: (paused|nothing waiting)$/.test(line))).toHaveLength(4)
   })
 
-  session('pressing `resume` wakes a paused seat with the mail that waits for it; an open row holds no say box (review 1, E18)', async ($, on) => {
+  session('pressing `resume` wakes a paused seat with the mail that waits for it; the details hold no say box (review 1, E18)', async ($, on) => {
     const m = await managed(on)
 
     m.sys.onSpawn(req => ({ stdout: ranWell(req.cwd, `pong from ${req.env.CREW_SEAT ?? ''}`), code: 0 }))
@@ -3112,7 +3113,7 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
       expect(m.sys.spawned).toHaveLength(runs)
       expect((await drawn.find({ key: 'seat:orders:open' }))?.text).toContain('paused')
 
-      expect((await drawn.find({ key: 'state:orders' }))?.props.label).toBe('resume')
+      expect((await drawn.find({ key: 'state:orders' }))?.props.label).toBe('Resume')
       await drawn.press({ key: 'state:orders' })
       await m.clock.settle()
       expect(m.sys.spawned).toHaveLength(runs + 1)
@@ -3429,9 +3430,9 @@ describe('a member’s own window (design E20, E21): the session the boss opened
       const drawn = await pane($, surface)
 
       expect((await drawn.find({ key: 'seat:manager' }))?.text).toContain('manager')
-      expect((await drawn.find({ key: 'seat:orders' }))?.text).toMatch(/orders\s+elsewhere\s+window open/)
+      expect((await drawn.find({ key: 'seat:orders' }))?.text).toMatch(/» orders\s+window open/)
       // Who runs is what the office's books say; what it is doing is not in them.
-      expect((await drawn.find({ key: 'seat:payments' }))?.text).toMatch(/payments\s+working\s+sonnet/)
+      expect((await drawn.find({ key: 'seat:payments' }))?.text).toMatch(/● payments\s+working/)
       expect(await drawn.find({ key: 'hire' })).toBeUndefined()
       await drawn.press({ key: 'seat:payments' })
       expect(await drawn.find({ key: 'stop:payments' })).toBeUndefined()
@@ -3501,7 +3502,16 @@ describe('a member’s own window (design E20, E21): the session the boss opened
     await boot($, m)
 
     const drawn = await pane($, 'terminal')
-    const first = async (): Promise<string> => ((await drawn.drawn()) as { children?: { children?: unknown[] }[] }).children?.[0]?.children?.join('') ?? ''
+    type Drawing = { type?: string; children?: (Drawing | string)[] }
+    const words = (node: Drawing | string | undefined): string => (typeof node === 'string' ? node : (node?.children ?? []).map(words).join(''))
+    // The first line of the pane, whatever Boxes it stands in.
+    const first = async (): Promise<string> => {
+      let node = (await drawn.drawn()) as Drawing | string | undefined
+
+      while (typeof node === 'object' && node.type === 'Box') node = node.children?.[0]
+
+      return words(node)
+    }
 
     expect((await drawn.find({ key: 'seat:payments' }))?.text).toMatch(/payments\s+idle/)
     expect(await first()).not.toBe('office closed')
@@ -3539,7 +3549,7 @@ describe('a member’s own window (design E20, E21): the session the boss opened
     const drawn = await pane($, 'terminal')
 
     await drawn.press({ key: 'seat:orders' })
-    expect(await drawn.find({ type: 'Text', text: 'branch   crew/orders/_home' })).toBeDefined()
+    expect(await drawn.find({ type: 'Text', text: 'Branch     crew/orders/_home' })).toBeDefined()
     expect(kept.at(-1)?.rows.map(row => row.head)).toEqual([null, { branch: 'crew/orders/_home', commit: '' }, { branch: 'main', commit: '' }])
 
     const pushed = kept.length
@@ -3549,7 +3559,7 @@ describe('a member’s own window (design E20, E21): the session the boss opened
     m.sys.files.set(`${CODE}/orders/.git/HEAD`, 'ref: refs/heads/hotfix\n')
     await m.clock.advance(3000)
     await drawn.redraw()
-    expect(await drawn.find({ type: 'Text', text: 'branch   hotfix' })).toBeDefined()
+    expect(await drawn.find({ type: 'Text', text: 'Branch     hotfix' })).toBeDefined()
     expect(kept.length).toBe(pushed + 1)
     expect(m.git.ran.slice(asked)).toEqual([])
 

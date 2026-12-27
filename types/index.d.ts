@@ -5,6 +5,18 @@ export type Kind = 'order' | 'report' | 'ask' | 'reply' | 'tell' | 'escalate' | 
 
 export type Phase = 'idle' | 'working' | 'queued' | 'waiting' | 'needs you' | 'paused' | 'elsewhere' | 'retrying'
 
+/**
+ * One setting as its picker shows it: `own`, the value the seat was given (`opus`, `40%`, `$5`, `none`; '' = none, so it
+ * follows the default), and `base`, what the default is at this moment, written the same way ('' = Claude Code decides).
+ */
+export type Choice = { own: string; base: string }
+
+/**
+ * What a model's word stands for in this Claude Code, as a person reads it: `opus` → `opus 5.6`. `default`: what runs where
+ * no model is named. `listed`: Claude Code has it in its own list of models; else it is known from a member's run alone.
+ */
+export type ModelName = { word: string; name: string; listed: boolean }
+
 export type SeatRow = {
   name: string
   kind: 'manager' | 'service' | 'custom'
@@ -83,10 +95,10 @@ export type SeatRow = {
    *   sent to the seat, or ended and waits for git) · `unknown` (git did not answer the count).
    * - `count`: with `behind`, how many commits; null otherwise. `target`: what it is compared with (`origin/main`,
    *   or the branch itself for a local target). `local`: the target is the local base itself.
-   * - `sign`: what the second line of the row ends with: `core behind`, `core ?`, `sync ordered`, `syncing`, or ''.
+   * - `sign`: what its row says of it: `core behind`, `core ?`, `sync ordered`, `syncing`, or ''.
    *   `warn`: the sign stands in the warning colour.
-   * - `line`: the text of the line `core` in the open row.
-   * - `offer`: the button of the open row in the office's own pane: `sync`, `no sync`, or null for none.
+   * - `line`: the text of the line `core` in the details.
+   * - `offer`: the button of the details in the office's own pane: `sync`, `no sync`, or null for none.
    * - `ask`: the question of the button `sync` with its answers, where that button is offered. `now` is null where
    *   no run can be started now (the question then ends with the reason).
    */
@@ -102,7 +114,7 @@ export type SeatRow = {
     ask: { question: string; now: string | null; later: string; no: string } | null
   } | null
   /**
-   * The line `base` of the open row: how the owner's local base lies to the branch of the remote it follows, where
+   * The line `base` of the details: how the owner's local base lies to the branch of the remote it follows, where
    * the two differ. Null: no such line. `behind`: commits only the target has; `ahead`: commits only the local base
    * has. `pull`: the owner's folder, where the local base is behind and that folder has the branch checked out; ''
    * otherwise. `line`: the text of the line.
@@ -115,12 +127,14 @@ export type SeatRow = {
   /** Open items it owes an answer to, and ones it waits on, one line each. */
   owes: string[]
   waits: string[]
-  /** The second button of its open row, by its state: `retry` and `resume` run it, `pause` holds it; '' = none (at its limit, and the manager). */
+  /** The button of its details that goes by its state: `retry` and `resume` run it, `pause` holds it; '' = none (at its limit, and the manager). */
   action: 'retry' | 'resume' | 'pause' | ''
   /** A window of its own can be opened: it is not working, not at its limit and has no window. */
   canOpen: boolean
   /** Its `compact at` setting, a whole percentage; null = default. */
   compactAt: number | null
+  /** What the pickers of the open seat show. The manager has no model and no effort: both are empty there. */
+  choices: { model: Choice; effort: Choice; compactAt: Choice; limit: Choice }
   /** The manager's row alone: whether a command that its model runs and that changes something is put to the boss first (`/crew set manager ask=on|off`). */
   asks?: boolean
 }
@@ -181,6 +195,10 @@ export type View = {
   /** The path of a member's window script, the file that opens its own session, `{name}` standing for the member's name; empty while the kind of machine is not known. */
   script: string
   rows: SeatRow[]
+  /** What the whole team spent in the current calendar month, in US dollars: also what a member spent that is gone since. */
+  monthUsd: number
+  /** The words a model can be named by and what each stands for; empty while nobody knows. */
+  models: ModelName[]
   works: WorkRow[]
   /** Newest last, at most 40. */
   mail: MailLine[]
@@ -215,14 +233,20 @@ export type TurnNote = { typed: TypedPrompt[]; turn?: 'boss' | 'office'; his?: t
 export type KeptName = { word: string; at: 'had' | 'refused' | 'list' | 'late' }
 
 /**
- * Where the boss is in the pane: the tab, the seat or work item whose detail is open ('' = none), and the instruction
- * or the hook whose row is open (its id; 0 = none; never both). Of the tab `permissions`: the member that is open there
+ * Where the boss is in the pane: the tab (`permissions`, `instructions` and `hooks` stand together under `Rules`), the
+ * seat or work item whose details are open ('' = none), the setting of that seat whose amount is being typed ('' = none),
+ * and the instruction and the hook that are open (their ids; 0 = none). Of the tab `permissions`: the member that is open there
  * ('' = none), which list of what can be given to it is open ('' = none), the page of that list (0 = the first), and
  * the names whose line stays where it is.
  */
 export type PaneUi = {
-  tab: 'team' | 'work' | 'mail' | 'permissions' | 'harness'
+  tab: 'team' | 'work' | 'mail' | 'permissions' | 'instructions' | 'hooks'
   seat: string
+  typing: '' | 'limit' | 'compactat'
+  /** What was typed in that field and the setting cannot have: it stands there to be corrected. '' = nothing. */
+  amount: string
+  /** How often such a field was opened: the picker that comes back in its place is a new one each time (src/ui/keys.ts). */
+  turn: number
   work: string
   instruction: number
   hook: number

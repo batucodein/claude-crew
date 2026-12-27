@@ -1,6 +1,6 @@
 // How far a seat's branch is behind what it is compared with, as words: what a look knows of a seat (`BehindFacts`),
-// what its row says of it (`behindRow`), the second line of a seat's row and the parts of the line `branch` in its
-// open row, and the answers of `/crew fetch` and `/crew set <name> base=<branch>`. Pure: facts in, words out. The
+// what its row says of it (`behindRow`), the words of that row, the parts of the line `branch` in its
+// details, and the answers of `/crew fetch` and `/crew set <name> base=<branch>`. Pure: facts in, words out. The
 // fetch itself is src/core/fetch.ts; reading the commits is src/io/refs.ts; the rounds are the office's (src/host).
 
 import { ahead, fetchedAt, fresh, targetOf } from './fetch'
@@ -49,7 +49,7 @@ export function behindSeats(crew: CrewFile): BehindSeat[] {
   return crew.members.flatMap(one => (one.kind === 'service' && one.source !== undefined && one.worktree !== undefined && one.base !== undefined && one.base !== '' ? [{ seat: one.name, folder: one.root, source: one.source, base: one.base }] : []))
 }
 
-/** The ends of a fetch that count as "the office's last fetch failed" in a seat's open row. A fetch that is not made (`skip`) and one that lost a race are none; a branch that is gone has its own words. */
+/** The ends of a fetch that count as "the office's last fetch failed" in a seat's details. A fetch that is not made (`skip`) and one that lost a race are none; a branch that is gone has its own words. */
 const FAILED: readonly FetchEnd['end'][] = ['failed', 'asks', 'time', 'lock', 'old']
 
 /** Whole calendar days between two moments on the machine's own clock; 0 = the same day. `offsetMin`: minutes east of UTC, for a caller that knows better. */
@@ -104,12 +104,12 @@ function endOf(text: string, max: number): string {
   return text.length <= max ? text : `… ${text.slice(text.length - Math.max(0, max - 2))}`
 }
 
-/** How many characters of a branch's name the second line keeps beside the mark before the number part leaves. */
+/** How many characters of a branch's name a row keeps beside the mark before the number part leaves. */
 const NAME_LEAST = 8
 
 /**
- * The branch as the second line of a seat's row writes it: a branch of the seat's own (`crew/<seat>/…`) as `…/` and
- * the rest, since the seat's name stands directly above it; any other name whole; `no branch` on none; '' when
+ * The branch as a seat's row writes it: a branch of the seat's own (`crew/<seat>/…`) as `…/` and the rest, since
+ * the seat's name stands in that row; any other name whole; `no branch` on none; '' when
  * nothing is known.
  */
 export function branchShort(seat: string, head: SeatRow['head']): string {
@@ -121,7 +121,7 @@ export function branchShort(seat: string, head: SeatRow['head']): string {
   return head.branch.startsWith(own) && head.branch.length > own.length ? `…/${head.branch.slice(own.length)}` : head.branch
 }
 
-/** The number part of a seat's second line: `3 behind`, `up to date`, each with ` · local` for a local target; `not fetched`; `gone on origin`; '' when there is nothing to say. */
+/** The number part of a seat's row: `3 behind`, `up to date`, each with ` · local` for a local target; `not fetched`; `gone on origin`; '' when there is nothing to say. */
 export function behindWord(behind: SeatRow['behind']): string {
   if (behind === null) return ''
   if (behind.state === 'stale') return 'not fetched'
@@ -132,17 +132,17 @@ export function behindWord(behind: SeatRow['behind']): string {
 }
 
 /**
- * The second line of a seat's row in `room` cells, as the two texts it is drawn in: `lead` (the branch, ` · `, the
- * number part, and the ` · ` in front of the sign) and `sign`, the sign of the seat's core (`core behind`, `core ?`,
+ * How a seat's branch lies as its row says it in `room` cells, in the two texts it is drawn in: `lead` (the branch, ` · `,
+ * the number part, and the ` · ` in front of the sign) and `sign`, the sign of the seat's core (`core behind`, `core ?`,
  * `sync ordered`, `syncing`), which is a text of its own because it is not dim; `warn` says it stands in the warning
- * colour. The line is `lead + sign`.
+ * colour.
  *
  * Too wide: the branch's name is cut at its start, down to 8 characters of it beside the mark `… `; if that is not
  * enough the number part leaves (also `not fetched` and `gone on origin`, ` · local` with it), and the name gets back
- * what then fits beside the sign; if that is still not enough the sign leaves too, and the name has the line. Both
- * are '' when nothing is known at all: no second line.
+ * what then fits beside the sign; if that is still not enough the name leaves too, since the sign asks for something. Both
+ * are '' when nothing is known at all.
  */
-export function secondParts(row: Pick<SeatRow, 'name' | 'head' | 'behind'> & { core?: SeatRow['core'] }, room: number): { lead: string; sign: string; warn: boolean } {
+export function rowParts(row: Pick<SeatRow, 'name' | 'head' | 'behind'> & { core?: SeatRow['core'] }, room: number): { lead: string; sign: string; warn: boolean } {
   const name = branchShort(row.name, row.head)
   const word = behindWord(row.behind)
   const sign = row.core?.sign ?? ''
@@ -163,14 +163,9 @@ export function secondParts(row: Pick<SeatRow, 'name' | 'head' | 'behind'> & { c
     }
   }
 
+  if (sign !== '' && sign.length <= room) return { lead: '', sign, warn }
+
   return name === '' ? none : { ...none, lead: endOf(name, room) }
-}
-
-/** The second line of a seat's row as one text (`secondParts` says what gives way). */
-export function secondLine(row: Pick<SeatRow, 'name' | 'head' | 'behind'> & { core?: SeatRow['core'] }, room: number): string {
-  const parts = secondParts(row, room)
-
-  return parts.lead + parts.sign
 }
 
 /** A time of today as a clock time, an older one as an age in days. */
@@ -179,7 +174,7 @@ function whenText(time: { at: number; daysAgo: number }, clock: (ts: number) => 
 }
 
 /**
- * The parts of the line `branch` in a seat's open row that follow the branch's name: what it is compared with, and
+ * The parts of the line `branch` in a seat's details that follow the branch's name: what it is compared with, and
  * when that was fetched. No part for a seat that is compared with nothing.
  *
  * - `3 behind origin/main` · `up to date with origin/main` · `origin/main` (no number is shown)

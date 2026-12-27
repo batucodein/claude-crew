@@ -12,7 +12,6 @@ import {
   commandFacts, deadEndLine,
   due,
   failedLine,
-  fitted,
   holding,
   joiningFor,
   isWish,
@@ -115,12 +114,8 @@ describe('what he reads', () => {
     expect(waitLine({ added: [star, caps], removed: [] }, { names: [] }).text).toBe('change · a star behind the tab · 1 more')
     expect(waitLine({ added: [], removed: [star] }, { launcher: 'open-shop.cmd' }).text).toBe('change · back · removed: a star behind the tab · reopen with open-shop.cmd')
     expect(stepText({ added: [], removed: [] })).toBe('the version before')
-    // In a narrow pane the note is cut, not the names; where even that has no room, the end of the line.
-    const long = waitLine({ added: [star], removed: [] }, { names: ['orders'] })
-
-    expect(fitted(long, 60)).toBe('change · a star behind the tab · waits for orders')
-    expect(fitted(long, 37)).toBe('change · a star … · waits for orders')
-    expect(fitted(long, 24)).toBe('change · a star behind …')
+    // Its end by itself too, for a pane that is too narrow for one line.
+    expect(waitLine({ added: [star], removed: [] }, { names: ['orders'] })).toEqual({ text: 'change · a star behind the tab · waits for orders', until: ' · waits for orders' })
   })
 
   test('the lines of an update, of a change that needs a new start, and the way out', () => {

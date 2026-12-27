@@ -55,8 +55,9 @@ file is then `open-<product>.command` (macOS) or `open-<product>.sh` (Linux) ins
 
 ## Install
 
-You need Claude Code 2.1.321 or newer (older versions were not tried) and Git 2.31 or newer (on Windows: Git for
-Windows, on `PATH`). Crew's own fetch ("Fetching") uses switches of a newer git: on a git that does not know one of
+You need Claude Code 2.1.340 or newer and Git 2.31 or newer (on Windows: Git for Windows, on `PATH`). 2.1.340 is the
+oldest one this version was run with. Older ones do not know everything the pane is drawn with, and those up to 2.1.330 do
+not load Crew at all: `claude --version` says which one you have, `claude update` brings the newest. Crew's own fetch ("Fetching") uses switches of a newer git: on a git that does not know one of
 them you read `fetching needs git 2.41 or newer` and everything else works. Only git 2.50.1 was run.
 
 **From GitHub.** At the prompt of a Claude Code session in a terminal:
@@ -83,7 +84,9 @@ Both lines were run on macOS (Claude Code 2.1.358, with the marketplace in a fol
 with this version, with the same members and conversations. They were not run on Windows yet. A clone is updated with
 `git pull` in its folder.
 
-This is version 0.1.6. You can turn off the questions that stand before the manager's commands ("Commands in plain
+This is version 0.1.7. The pane has a new look: all members in one screen, whoever needs you first, and the details of one
+beside or under them. The menus write the numbers of the models and what each default is, and a limit can be typed ("The
+pane"). Since 0.1.6 you can turn off the questions that stand before the manager's commands ("Commands in plain
 words", Turning the questions off); until you do, a crew asks as before. 0.1.5 was the first in which a member that you
 let go takes its files with it, `/crew delete` removes a whole crew, and every
 command that deletes something asks first ("Let a member go, or delete a crew"). 0.1.4 was the first in which you say
@@ -433,26 +436,26 @@ every prompt of the member, so a server costs tokens also while it is not used.
   the whole plugin answers with the way: `docs has docs-kit:changelog with plugin:docs-kit · /crew deny docs
   plugin:docs-kit, then allow the ones you want`.
 
-**The tab `permissions`** of the pane has one entry for each member. Enter opens it: one line for each permission with
-`[x]` or `[ ]`, then its skills, servers and plugins by name, then `add a skill`, `add an MCP server` and `add a plugin`.
+**The tab `Permissions`** of the pane (under `Rules`) has one row for each member. Enter opens it: one line for each permission with
+`[x]` or `[ ]`, then its skills, servers and plugins by name, then `Add a skill`, `Add an MCP server` and `Add a plugin`.
 Enter on a line switches it at once and asks nothing. Enter on the same line right after that takes back all that the
 first one gave. What is off is dim, so what the member has stands out. In a narrow pane a line goes on under itself:
 
 ```
-orders
-  [x] open, change and comment on pull requests
-  [ ] approve and merge pull requests
-      refused 2×
-  [ ] change repository settings, secrets and
-      policies, and run what Crew does not know
+orders ×
+
+[x] open, change and comment on pull requests
+[ ] approve and merge pull requests · refused 2×
+[ ] change repository settings, secrets and
+    policies, and run what Crew does not know
 ```
 
-Enter on `add a skill` opens the list of your skills, 20 at once, and scrolls it into view. Enter on a name gives it, and
+Enter on `Add a skill` opens the list of your skills, 20 at once, and scrolls it into view. Enter on a name gives it, and
 the name stays where it is, now with `[x]`. So a second Enter takes it back, and Tab goes to the next name.
-A name that you take away stays too, with `[ ]`. The lines are put in order when you open or close the entry or a list.
-`more` and `back` keep the keyboard, so you can press Enter again to turn the next page.
+A name that you take away stays too, with `[ ]`. The lines are put in order when you open or close the member or a list.
+`More` and `Back` keep the keyboard, so you can press Enter again to turn the next page.
 
-A closed entry shows at most three lines of skills; `+12` at the end says how many more there are. What you give while
+A member's row shows at most three lines of skills; `+12` at the end says how many more there are. What you give while
 the member's own window is open may work there only once you close that window and open it again: until then it reads
 `from next start`, also after you closed and opened the manager's terminal.
 
@@ -469,7 +472,7 @@ It goes on with its work. You see the refusal in four places:
 | Where | What |
 |---|---|
 | Your terminal, at most once a day for each thing | `orders was refused: approve and merge pull requests (gh pr merge 12)` |
-| The pane | The line `refused` in the member's open row in the tab `team`, and its entry in the tab `permissions` |
+| The pane | The line `Refused` in the details of the member, and its row in the tab `Permissions` |
 | `/crew permissions` and `/crew status` | `refused merge 2×`. `/crew permissions orders` adds the command and when: `refused: merge (gh pr merge 12) 2× · 6m ago` |
 | The manager, under the member's report | `[crew] refused to orders: merge (gh pr merge 12) 2×` |
 
@@ -556,92 +559,201 @@ was built and run in) it docks at the right of the chat from 110 columns; below 
 opens by itself when the manager's terminal starts and is at least 144 columns wide (110 once you have opened it
 yourself and not closed it since).
 
-Drawn from the code at 90 columns, not a capture of a terminal. The colours are not in the drawing: `warm` is drawn in
-your theme's colour for Claude, `cold` in a grey blue.
+Drawn from the code at 60 columns, not a capture of a terminal, so the colours are missing:
 
 ```
-team  work  mail  permissions  harness
-◌ manager  idle                                                 $0.27  warm  █░░░░░░░   9%
-◌ catalog  idle                                  sonnet·medium  $0.06  warm  █░░░░░░░  12%
-  …/W-3 · 3 behind · core behind
-  model: sonnet ▾  effort: medium ▾  compact at: default ▾  limit: $5 ▾
-  [ open ] [ pause ] [ stop ] [ compact ] [ clear ] [ sync ]
-  task     W-3 Add discount codes to checkout
-  last     Discount codes are listed with their products; tests pass
-  branch   crew/catalog/W-3 · 3 behind origin/main · fetched 09:50
-  core     2 commits behind origin/main
-  base     main · 3 behind origin/main · pull in C:\code\catalog
-  changed  2 files · crew/catalog/W-3 · bff67ce
-           src/list.ts  tests/list.test.ts
-  context  █░░░░░░░  12% of 200k · warm 12m
-  spent    $0.06 this month · $0.31 in all
-  may      edit · run · push · read-remote · pr
-  skills   release-notes
-  C:\Users\you\crew\shop\members\catalog\repo
-  C:\Users\you\crew\shop\.crew\open\catalog.cmd
-» orders   elsewhere window open                 sonnet·medium  $0.11  warm  ██░░░░░░  31%
-  …/direct · up to date
-! payments needs you limit reached ($5.00)       sonnet·medium  $5.02  cold  ███░░░░░  44%
-  …/W-3 · not fetched
-hire: path
+Team  Work 2  Mail  Rules                   $7.92 this month
+
+▌ payments                                        ━━───  44%
+▌ Limit reached, $5.02 of $5.00
+▌ [ Raise to $10 ] [ Open ]
+
+● catalog   Bash npm test                         ━────  12%
+  W-3 List discount codes with thei…  3 behind · core behind
+● orders    Edit src/checkout.ts                  ━━───  31%
+  W-3 Add discount codes to checkout              up to date
+
+◌ manager   idle                           $2.31  ━────   9%
+◌ search    idle · 2 behind                $0.11  ━━━──  62%
+
+Hire: folder
 ```
 
-In this team every member was hired for a repository of its own (`catalog`, `orders`, `payments`), each while its
-folder was on the branch `main`.
+In this team every member was hired for a repository of its own, each while its folder was on the branch `main`.
 
-**A row** is one seat: its mark and state, a note, and at the right end six figures: its model and effort, what
-waits for it (`2 pending`), what it spent this calendar month, `warm` or `cold`, a bar, and how full its context
-is. Under the row stands a second line: the branch the seat's folder stands on now, how far that branch is
-behind, and at its end a sign where the member's core wants your eye (below, The second line).
-The marks: `●` working, `○` queued, `~` waiting on a colleague, `◌` idle, `!` needs you, `‖` paused, `»` elsewhere
-(its own window is open), `×` retrying.
+**The team stands in three groups**, with an empty line between them: who needs you, who works, who rests. The sign in
+front of a name says its state, and the colour says it once more:
 
-A row that is too narrow gives its figures up one by one, in this order: model and effort, pending, the spend, the
-word, the bar, the percentage. The docked pane of a 120-column terminal is 46 columns wide: a seat at rest with no
-note shows its spend, the word, the bar and the percentage there (`◌ catalog idle         $0.06  warm  █░░░░  12%`),
-a working seat with a note shows the word, the bar and the percentage, and the row of `payments` above shows its
-note and nothing else. The month's spend is in the open row at every width. The model and the effort are the first
-to go: the row of `payments` above still has them at 86 columns and has lost them at 80. They are in the pickers of
-the open row. The branch is no figure of the row any more: it has the second line to itself.
+| Group | Signs |
+|---|---|
+| Needs you | `▌` |
+| At work | `●` working · `○` queued · `~` waiting on a colleague · `»` elsewhere (its own window is open) · `×` retrying |
+| At rest | `◌` idle · `‖` paused |
 
-**The second line.** The row of `catalog` above reads `…/W-3 · 3 behind` in its second line. The first part is the
-branch the seat's folder has checked out at this moment, the second part says how far that branch is behind the
-branch the member's work is cut from (below, Behind and up to date). You see `…/W-3` under `orders` a few seconds
-after its model ran `git switch -c crew/orders/W-3`, and the same after you switched a branch in that folder by
-hand: nobody has to tell the office. The line starts under the seat's name and is dim. A press on it opens the row,
-as a press on the first line does. Nothing else can be pressed there, and Crew never switches, pulls, merges or
-rebases a branch because of it.
+- **Who needs you** says why, and carries the button that solves it: `Raise to $10` at its limit, `Retry` after a run that
+  failed. `Open` opens the member's own window.
+- **Who works** says what it does at this moment, and in its second line on what, and how its branch lies (below).
+- **Who rests** has one line: what it spent this month, and only what is not as it should be, such as `2 behind`.
+- **The bar and the percentage** say how full the member's context is, against the point where Claude Code itself would
+  compact it in the middle of a run (200,000 tokens by default). So 100% is the line you do not want to reach. The
+  manager's is against its model's window. The bar is orange while the member is warm and blue once it is cold (below).
+- At the right end of the first line stands what the whole team spent this month, also what members spent that are gone
+  since.
 
-- A branch of the seat's own is written short, because the seat's name stands directly above it:
-  `crew/orders/W-12` reads `…/W-12` under `orders`. Any other name is written whole (`hotfix/login`).
-- A line that is too wide cuts the branch's name at its start, because the end of a branch name is the part that
-  differs: at 46 columns the branch `crew/billing/PAY-1482-refund-partial-captures` with `not fetched` behind it
-  reads `… 1482-refund-partial-captures · not fetched`. The name is cut down to 8 of its characters beside the mark
-  `… `; if the line is still too wide, the second part leaves and the name gets back what then fits. The open row
-  has the whole name.
-- A folder that stands on no branch (a detached head, a rebase under way) reads `no branch` in the second line and
-  `branch   none · 1a2b3c4` in the open row, with the first seven characters of its commit.
-- At the end of the line stands the sign of the member's **core**, which is its service document (`SERVICE.md`),
-  where there is something to say of it: `core behind` (commits reached the branch the member's work is cut from,
-  in the part of the repository the member owns, that nobody has yet held against its document), `core ?` (it was
-  never checked), `sync ordered` and `syncing`. `core behind` and `core ?` are drawn in your theme's warning
-  colour and are not dim; the words are always written, so the colour is never the only sign. A core that is up to
-  date has no sign. "A sync of a member's core" below says what each means and what you can do.
-- Where the line is too wide for all three parts, the branch's name is cut first, down to 8 of its characters;
-  then the second part leaves (`3 behind`, `not fetched`, `gone on origin`, with ` · local`) and the name gets back
-  what fits beside the sign; the sign is the last to leave, and the name always stays. The branch
-  `crew/payments/W-12-add-refund-captures` of the seat `payments`, 3 behind, with `core behind`, reads `…
-  nd-captures · 3 behind · core behind` at 40 columns and `… -refund-captures · core behind` at 34.
-- The manager's second line is the branch of the office folder, written whole, with nothing behind it.
-- There is no second line where nothing is known: a custom member (it has no repository), the manager when the
-  office folder lies in no repository (as in the drawing above), and a branch whose name is not one plain visible
-  line. In a repository that keeps its refs in the reftable format the branch is not read; such a seat's second
-  line is the second part alone (`3 behind`).
+**One screen for everybody.** Enter on a row, or a click, opens what there is to know of that member. The list stays where
+it is: the details stand under it and scroll by themselves, and in a pane of 84 columns or more they stand beside it. With
+nobody open, such a wide pane shows the newest mail beside the team.
+
+With many members the list stands closer by itself. First those at rest go into columns, then those at work lose their
+second line, then those that need you their buttons (the details have them). So 45 members and the manager stand in a
+terminal of 45 lines, with room for the details of one of them:
+
+```
+▌ payments  Limit reached, $5.02 of $5.00     44%
+▌ fraud     W-5 blocked                       35%
+
+● catalog   Bash npm test              ━────  12%
+● orders    Edit src/checkout.ts       ━━───  31%
+● billing   Read src/invoice.ts        ━────  21%
+● checkout  Edit src/steps.ts          ━━━──  55%
+● stock     Bash npm test              ━────  26%
+● tracking  Grep parcelId              ━━━──  60%
+
+◌ manager    9%  ◌ imports   59%  ◌ returns   36%
+◌ search    62%  ◌ invoices  15%  ◌ sellers   53%
+◌ auth       4%  ◌ labels    32%  ◌ stores     9%
+◌ cart      38%  ◌ loyalty   49%  ◌ tax       43%
+◌ coupons   11%  ◌ media      5%  ◌ wishlist  16%
+◌ currency  28%  ◌ metrics   22%  ◌ shipping   6%
+◌ delivery  45%  ◌ notify    39%  ◌ pricing   13%
+◌ exports   62%  ◌ offers    56%  ◌ accounts  20%
+◌ feeds     18%  ◌ partners  12%  ◌ reviews   27%
+◌ gateway   52%  ◌ products  29%  ◌ emails    34%
+◌ gifts      8%  ◌ profiles  46%  ◌ reports   41%
+◌ help      25%  ◌ promos    63%  ◌ crew-dev  48%
+◌ images    42%  ◌ refunds   19%
+
+Hire: folder
+```
+
+**The details of a member:**
+
+```
+catalog ×                        [ Pause ] [ Stop ] [ Open ]
+
+Now        Bash npm test
+Task       W-3 List discount codes with their products
+Last       Discount codes are listed with their products;
+           tests pass
+Waits      #ca2 ask → orders · W-3
+
+Changed    2 files · bff67ce
+           src/list.ts
+           tests/list.test.ts
+Branch     crew/catalog/W-3 · 3 behind origin/main
+           fetched 09:50
+Core       2 commits behind origin/main  [ Sync ]
+Base       main · 3 behind origin/main
+           pull in C:\code\catalog
+
+Context    ━━━───────── 23% of 1M · cold
+           next prompt ~$3.68
+           [ Compact ] [ Clear ]
+Spent      $0.06 this month · $0.31 in all
+
+Model      default (sonnet 5.6) ▾
+Effort     default (medium) ▾
+Compact at default (30k growth) ▾
+Limit      default (none) ▾
+
+May        edit · run · push · read-remote · pr
+Skills     release-notes
+MCP        github
+Refused    merge 2×
+Folder     C:\Users\you\crew\shop\members\catalog\repo
+Window     C:\Users\you\crew\shop\.crew\open\catalog.cmd
+```
+
+| Line | What it says |
+|---|---|
+| `Now` | What it does at this moment, in full: the row may have to cut it. `idle` or `paused` for a member at rest |
+| `Needs you` `Retrying` | In the place of `Now`: why it needs you, or what its last run failed with and when the next try is |
+| `Task` | The work item and the first line of the order its last run worked on |
+| `Last` | The first line of the last report that run sent (or of its answer, when it sent none) |
+| `Owes` `Waits` `Pending` | What it still has to answer or to do, whom it waits on, and how many messages wait for its next run |
+| `Changed` | What git said of its copy when that run ended: how many files are changed and not committed (new files count), the short commit, and the first three names. The branch stands there only when the folder is on another one now |
+| `Branch` | The branch its folder stands on now, what that is compared with, and when that was fetched (below) |
+| `Core` | The state of the member's core, its service document: `2 commits behind origin/main`, `up to date`, `never checked`, `sync ordered`, `syncing`, `not known` ("A sync of a member's core" has the table) |
+| `Base` | Only where your local base and the branch it follows differ: `main · 3 behind origin/main · pull in C:\code\payments`, `main · 2 ahead of origin/main`, `main · 3 behind, 2 ahead of origin/main`. It says how old your own folder is; Crew does not change it |
+| `Context` | The bar, the percentage and what it is a share of (`12% of 200k`), then `warm 12m` (minutes since its model last answered) or `cold`, and beside `cold` what its next prompt costs |
+| `Spent` | This calendar month, and since the hire |
+| `May` | What the member may do, and under it its `Skills`, `MCP` servers and `Plugins`, each only where it has some. Enter opens the member in the tab `Permissions` ("What a member may do"). In a member's own window it is text and cannot be pressed |
+| `Refused` | What it tried and may not do. Enter leads to the same place |
+| `Folder` `Window` | Where it works, and the script that opens its window |
+
+A line with nothing to say is left out: a member that never ran has little more than `Now`, `Branch`, `Spent` and `May`; a custom
+member has no `Changed`, `Branch`, `Core` and `Base` (it has no repository); the manager has `Branch` when the office folder lies
+in a repository, `Context` and `Spent`. The office writes `Task`, `Last` and `Changed` from its own books and two short git
+commands when a run ends; no model is asked. A member you cleared keeps the three: they are still what its copy holds.
+
+| Control | What it does |
+|---|---|
+| `[ Pause ]` | One button whose word follows the state: `Pause` for a free member, `Resume` for a paused one, `Retry` for one that failed. At its limit `Raise to $10` stands there: the next amount |
+| `[ Stop ]` | Ends its run and pauses it |
+| `[ Open ]` | Opens the member's own window. It is dim while the member works, is at its limit, or has a window already; pressed then, it says which |
+| `[ Sync ]` | Only where a sync of the member's core has something to do. Asks once: `Sync catalog? It merges origin/main into crew/catalog/W-3 and corrects its core.` with the answers `no`, `now · from ~$3.68` and `with its next mail` ("A sync of a member's core") |
+| `[ No sync ]` | In its place while a sync is ordered and not sent yet: takes the order back. It does not ask |
+| `[ Compact ]` | Asks first: `Compact catalog? Its chat history is replaced by a summary.` (`Cancel` / `Compact`) |
+| `[ Clear ]` | Asks first: `Clear catalog? It forgets its chat history. Its notes, its card and its open orders stay.` (`Cancel` / `Clear`) |
+| `Model` `Effort` | Picked from a list; holds from the member's next wake |
+| `Compact at` | `20%`, `40%`, `60%`, `80%`, or `other…`: compact between two jobs once the context is that full |
+| `Limit` | `none`, `$1`, `$2`, `$5`, `$10`, `$20`, `$50`, `$100`, or `other…`: the spend limit for the month |
+| `Ask` | The manager alone: whether the commands it runs for you ask first, `on` or `off` ("Commands in plain words", Turning the questions off) |
+
+**`default` always says what it is**: `default (sonnet 5.6)`, `default (medium)`, `default (none)`. `Compact at` reads `default (30k
+growth)`: without a percentage of its own a member is compacted between two jobs once its conversation has grown by 30,000 tokens. The
+defaults stand in `crew.json`.
+
+**The models stand with their numbers** (`opus 5.6`). Crew has no list of its own: it asks the Claude Code that is installed, at the
+start, and offers the models your account has. That question starts no model and costs nothing. After an update of Claude Code
+the new number shows once a member has run, or when you start the manager's terminal again.
+
+**`other…`** opens a field where you type an amount of your own: `12.50` for a limit of $12.50 a month, `35` for 35%. Enter sets it,
+`Cancel` leaves everything as it was. What cannot be set is said, and it stays in the field for you to correct.
+
+The buttons `Compact`, `Clear` and `Sync` ask first. The answer that does nothing stands first, so a second Enter by mistake
+changes nothing. The typed commands `/crew compact` and `/crew sync` do not ask, because typing the name is the confirmation.
+`/crew clear` asks like its button: the chat history it deletes does not come back. The same three asked of the manager in plain
+words ask first, like every command of the manager's that changes something ("Commands in plain words"). With the manager's
+questions off, `clear` still asks.
+
+**How the branch lies.** The row of `catalog` above ends its second line with `3 behind · core behind`: the branch it works on
+lacks 3 commits of the branch its work is cut from. You see a change a few seconds after the member's model ran `git switch -c
+crew/orders/W-3`, and the same after you switched a branch in that folder by hand: nobody has to tell the office. Crew never
+switches, pulls, merges or rebases a branch because of it.
+
+- A row names the branch itself only where it is not the one you would expect: a member at work whose folder is not on the
+  branch of its task, a member at rest whose folder is not on the branch it rests on. The details always name it whole.
+- A branch of the member's own is written short there, because its name stands in the same row: `crew/orders/W-12` reads `…/W-12`
+  under `orders`. Any other name is written whole (`hotfix/login`). A branch that is too long loses its start, because the end of
+  a branch name is the part that differs. (A member's name that is too long loses its middle: `paymen…svc-1`.)
+- A folder that stands on no branch (a detached head, a rebase under way) reads `no branch` in the row and `none · 1a2b3c4` in the
+  details, with the first seven characters of its commit.
+- At the end stands the sign of the member's **core**, which is its service document (`SERVICE.md`), where there is something
+  to say of it: `core behind` (commits reached the branch the member's work is cut from, in the part of the repository the
+  member owns, that nobody has yet held against its document), `core ?` (it was never checked), `sync ordered` and `syncing`.
+  `core behind` and `core ?` are drawn in your theme's warning colour; the words are always written, so the colour is never the
+  only sign. "A sync of a member's core" below says what each means and what you can do.
+- Where the row is too narrow, what matters least leaves first: for a member at rest the spend, then the word `idle`, then the
+  bar, and only then the number. The details have all of it.
+- There is nothing where nothing is known: a custom member (it has no repository), the manager when the office folder lies in no
+  repository, and a branch whose name is not one plain visible line. In a repository that keeps its refs in the reftable format
+  the branch is not read; such a member's row has the number alone.
 - How fast a change shows depends on how often the office looks: every 2 seconds while something moves, every 5
   seconds at rest or while a member's window is open, every 15 seconds once nothing has moved for two minutes. A
   member's own window looks every 3 seconds while its pane is placed. After `/crew run` made a copy again that was
   gone, its branch can come up to a minute late.
-- A look costs a few small files for each seat (the file `HEAD` of the folder's git data, and for a member with a
+- A look costs a few small files for each member (the file `HEAD` of the folder's git data, and for a member with a
   base the files of two refs and one listing of the repository's git folder) and starts no process. Git itself is
   asked once for each folder where that file lies, and again at most once a minute for a folder it does not know.
   So an office that lies in no repository starts one short `git` process a minute for as long as it is open, and so
@@ -653,9 +765,9 @@ rebases a branch because of it.
 the member's folder does not have. That is git's own count (`git rev-list --count`), merge commits included, so a
 pull request of 2 commits that was merged with a merge commit reads `3 behind`. `up to date` is the number 0.
 
-| The second part reads | When |
+| The row reads | When |
 |---|---|
-| `3 behind` or `up to date` | The base follows a branch of a remote, that branch was fetched at most 25 minutes ago, and the count for the two commits is there |
+| `3 behind`, or `up to date` for a member at work | The base follows a branch of a remote, that branch was fetched at most 25 minutes ago, and the count for the two commits is there |
 | `not fetched` | The base follows a branch of a remote, and that branch was not fetched in the last 25 minutes |
 | `gone on origin` | Crew's last fetch found that the base's branch is no longer on the remote (`origin` is the remote's own name) |
 | `3 behind · local` or `up to date · local` | The base follows no branch of a remote (it follows nothing, or another local branch). The member is compared with the base itself; nothing is fetched for it, and the number is always shown |
@@ -666,7 +778,7 @@ the time of the file `FETCH_HEAD` in the repository's git folder, which they wri
 a number is never shown for a state of the remote that is older than 25 minutes: its place then reads `not
 fetched`.
 
-Who has a second part: a member that works in a copy and was hired on a branch. A custom member has none, the
+Who has such a number: a member that works in a copy and was hired on a branch. A custom member has none, the
 manager has its branch alone, and a member hired while your folder stood on no branch has no base and shows its
 branch alone.
 
@@ -685,55 +797,29 @@ Three things that are easy to read wrong:
 
 **Warm and cold.** Claude Code sends a seat's whole conversation with every request, and the provider keeps what it
 was sent in a cache for about an hour. A request that finds the conversation there reads it at a small part of the
-price; one that does not pays to write it again. The word says which of the two the seat's next prompt will be, as
-far as the office knows:
+price; one that does not pays to write it again. The colour of the bar, and the word in the details, say which of the
+two the seat's next prompt will be, as far as the office knows:
 
-- `warm`: its model last answered less than 55 minutes ago, or a run of it is in progress.
-- `cold`: longer ago than that, or you changed its model, its effort, its tools, its MCP servers or its plugins since
-  its last run (the next request then cannot read what the old ones left in the cache).
-- No word: the seat has made no request in its present conversation (a new hire, a seat you just cleared).
+- `warm`, in your theme's colour for Claude: its model last answered less than 55 minutes ago, or a run of it is in
+  progress.
+- `cold`, in a grey blue: longer ago than that, or you changed its model, its effort, its tools, its MCP servers or its
+  plugins since its last run (the next request then cannot read what the old ones left in the cache).
+- No word and no colour: the seat has made no request in its present conversation (a new hire, a seat you just cleared).
 
 The office knows of a request only what it saw. What a seat does that the office does not see (a subagent that goes
 on after its turn, a `/compact` you type yourself) keeps the cache warm without the word knowing. In a member's own
 window, that member's own row is warm from the window's own last turn.
 
-**The bar and the percentage** are the member's context against the point where Claude Code itself would compact it
-in the middle of a run (200,000 tokens by default), so 100% is the line you do not want to reach. The manager's is
-against its model's window. The bar has 8 cells in a pane of 64 columns or more and 5 in a narrower one. A cell is
-full for each full share (an eighth, or a fifth), so the bar is full only at 100%; from 1% on one cell is full. The
-bar has no colour.
-
-**An open row** (Enter on a row) has two lines of controls, then what the seat last did and what it holds, what it
-owes and waits on, its folder and the path of its window script:
-
-| Line | What it says |
-|---|---|
-| `task` | The work item and the first line of the order its last run worked on |
-| `last` | The first line of the last report that run sent (or of its answer, when it sent none) |
-| `branch` | The branch its folder stands on now, the whole name (cut at its start only where the pane is narrower than the name); `none · 1a2b3c4` on no branch. Read at every look, not at the end of a run. Behind it, set apart by ` · `: what the branch is compared with, and when that was fetched (below) |
-| `core` | The state of the member's core (its service document): `2 commits behind origin/main`, `up to date`, `never checked`, `sync ordered`, `syncing`, `not known` ("A sync of a member's core" has the table) |
-| `base` | Only where your local base and the branch it follows differ: `main · 3 behind origin/main · pull in C:\code\payments`, `main · 2 ahead of origin/main`, `main · 3 behind, 2 ahead of origin/main`. It says how old your own folder is; Crew does not change it |
-| `changed` | What git said of its copy when that run ended: how many files are changed and not committed (new files count), the branch, the short commit; under it the first three names |
-| `context` | The bar, the percentage and what it is a share of (`12% of 200k`), then `warm 12m` (minutes since its model last answered) or `cold` |
-| `spent` | This calendar month, and since the hire |
-| `may` | What the member may do, and under it its `skills`, `mcp` servers and `plugins`, each only where it has some. Enter opens the member in the tab `permissions` ("What a member may do"). In a member's own window it is text and cannot be pressed |
-
-A line with nothing to say is left out: a seat that never ran has `branch`, `spent` and `may` alone, a custom member has no
-`changed`, no `branch`, no `core` and no `base` (it has no repo), and the manager has `branch` (when the office
-folder lies in a repository), `context` and `spent` only. The office writes `task`, `last` and `changed` from its own books and two
-short git commands when a run ends; no model is asked. A seat you cleared keeps `task`, `last` and `changed`: they are
-still what its copy holds. `branch` and `changed` can name two different branches: `changed` says where the seat's
-last run ended, `branch` where its folder stands now.
-
-The line `branch` has up to three parts, and in a narrow pane each part goes under the one before:
+**The line `Branch` of the details** has up to three parts, and a part that does not fit goes under the one before:
 
 ```
-  branch   crew/catalog/W-3 · 3 behind origin/main · fetched 09:50
+Branch     crew/catalog/W-3 · 3 behind origin/main
+           fetched 09:50
 ```
 
 | Part | It can read | When |
 |---|---|---|
-| compared with | `3 behind origin/main` · `up to date with origin/main` | The second line shows a number |
+| compared with | `3 behind origin/main` · `up to date with origin/main` | The row shows a number |
 | | `origin/main` | The base follows that branch of a remote, and no number is shown |
 | | `origin/release/2.5 is gone on origin` | The base's branch is gone on the remote; nothing follows it |
 | | `3 behind main (local)` · `up to date with main (local)` · `main (local)` | The member is compared with the local base; the last one while the count is not there |
@@ -748,18 +834,19 @@ The line `branch` has up to three parts, and in a narrow pane each part goes und
 `(shallow clone)` stands behind a number when the repository is a shallow clone (`3 behind origin/main (shallow
 clone)`): the count can be too large there. A time of today is written as a clock time, an older one as an age in
 days (`fetched 3 d ago`). A good fetch that is older than 25 minutes still reads `origin/main · fetched 09:10` here
-while the second line reads `not fetched`.
+while the row reads `not fetched`.
 
-**The price of the next prompt.** A cold seat whose model has a price shows it at the end of its `context` line:
+**The price of the next prompt.** A cold seat whose model has a price shows it under its context:
 
 ```
-  context  █░░░░░░░  23% of 1M · cold · next prompt ~$3.68
+Context    ━━━───────── 23% of 1M · cold
+           next prompt ~$3.68
 ```
 
 That is the seat's context in tokens times the list price of writing to the cache for its model, in US dollars:
 230,000 tokens on Fable 5.2 at $16.00 a million. It is an estimate: a member reads part of its start from a cache
 the whole team shares, the prompt adds its own text, and a list price is not what a subscription pays. The price is
-only there for a cold seat, only in the open row, and only for a model Crew has a price for. Crew knows two, both
+only there for a cold seat, only in the details, and only for a model Crew has a price for. Crew knows two, both
 solved from the cost of real runs on 2026-11-21:
 
 | Model (its id starts with) | Input | Cache write (one hour) | Cache read | Output |
@@ -780,58 +867,47 @@ longest prices the model. The spend log names the id of every run (`"model"`). T
 since its last run (the model that will answer has not run yet), and for an account whose cache entries live five
 minutes instead of an hour.
 
-**What nobody has looked at.** The pane was drawn in a real terminal on macOS (Claude Code 2.1.355, with a stand-in for
-the model): the words `warm` and `cold` in their colours, the bar, the percentage, the dim second line with the branch and the number,
-and the sign of a core in the warning colour. What is still open:
+**What nobody has looked at.** The new pane was drawn in a real terminal on macOS (Claude Code 2.1.358 and 2.1.340, with a stand-in for the model): six, twelve and 46 seats,
+narrow, wide and low, the colours, the bar, the pickers with their numbers, a typed limit, clicks with the mouse, and the keyboard while members changed
+their places and while Crew was loaded anew. What is still open:
 
 - Warm and cold were never checked against a real cache: not the 55 minutes in the manager's terminal or in a
   member's window, not an account with five-minute entries, not a seat that was just compacted (it reads `warm`,
   and its next prompt still writes the whole summary), not an update of Claude Code between two runs (which empties
   the cache without the word knowing).
-- Neither the colours nor the block characters of the bar (`█`, `░`) were ever drawn on Windows.
+- Neither the colours nor the characters of the bar (`━`, `─`) and the signs were ever drawn on Windows. The percentage and the
+  word `warm` or `cold` are always written, so nothing is lost where a terminal draws them badly.
+- The names of the models were asked of Claude Code on macOS alone. Where it gives no answer the pickers show the words without a
+  number.
 - A price for a conversation above 200,000 tokens, and for a seat that Claude Code summarized by itself after an
   idle hour.
 - The branch was never read in a member's own window, and never on Windows: that Git for Windows names the folder of its data as `C:/…` and that the file is then read by that path, a path
   with a space, a `HEAD` read in the moment git replaces it, and a git that takes longer than its 5 seconds were
   all played by the stand-in machine only.
 - What was never run of the numbers and of the fetch stands at the end of "Fetching".
-- The question of the button `sync` was never put in a real dialog. What was never run of a sync stands at the end of
+- The question of the button `Sync` was never put in a real dialog. What was never run of a sync stands at the end of
   "A sync of a member's core".
 
 The office wakes a cold seat when mail arrives for it, without asking you: the price is then paid with no moment to
-act. What you can do in advance stands in the same open row:
-
-| Control | What it does |
-|---|---|
-| `model:` `effort:` | Picked from a list; holds from the member's next wake |
-| `compact at:` | `default`, `20%`, `40%`, `60%`, `80%`: compact between two jobs once the context is that full |
-| `limit:` | `default`, `none`, `$1`, `$2`, `$5`, `$10`, `$20`, `$50`, `$100`: the spend limit for the month |
-| `[ open ]` | Opens the member's own window. It is dim while the member works, is at its limit, or has a window already; pressed then, it says which |
-| `[ pause ]` | One button whose word follows the state: `pause` for a free member, `resume` for a paused one, `retry` for one that failed. At its limit a member has no such button: the `limit:` picker is the way out |
-| `[ stop ]` | Ends its run and pauses it |
-| `[ compact ]` | Asks first: `Compact catalog? Its chat history is replaced by a summary.` (`Cancel` / `Compact`) |
-| `[ clear ]` | Asks first: `Clear catalog? It forgets its chat history. Its notes, its card and its open orders stay.` (`Cancel` / `Clear`) |
-| `[ sync ]` | Only where a sync of the member's core has something to do. Asks once: `Sync catalog? It merges origin/main into crew/catalog/W-3 and corrects its core.` with the answers `no`, `now · from ~$3.68` and `with its next mail` ("A sync of a member's core") |
-| `[ no sync ]` | In its place while a sync is ordered and not sent yet: takes the order back. It does not ask |
-
-The manager's open row has `compact at:`, `limit:`, `ask:` (whether the commands it runs for you ask first, `on` or
-`off`; "Commands in plain words", Turning the questions off) and `[ compact ]`. The buttons `compact`, `clear` and `sync` ask
-first. The answer that does nothing stands first, so a second Enter by mistake changes nothing. The typed commands
-`/crew compact` and `/crew sync` do not ask, because typing the name is the confirmation. `/crew clear` asks like its
-button: the chat history it deletes does not come back. The same three asked of the manager in plain words ask first,
-like every command of the manager's that changes something ("Commands in plain words"). With the manager's questions off,
-`clear` still asks.
+act. What you can do in advance are the controls above: `Compact`, `Clear`, `Compact at` and `Limit`.
 
 **Keys.** `/crew` gives the pane the keyboard, and so does Tab (while the prompt shows a suggestion, Tab takes the
-suggestion instead). The arrow keys move between rows, Enter opens a row, Tab then steps through its controls in the
-order they are drawn, and Esc goes back to the prompt. In a pane that is longer than the screen the arrow keys scroll:
-there Tab goes on to the next line, for example into the list under `add a skill`.
+suggestion instead). Tab and the arrow keys go from one button to the next in the order they are drawn, Enter presses, and
+Esc goes back to the prompt. On a picker the arrow keys move in its menu; Tab goes on to the next one.
 
-A row that you open keeps the keyboard, also when another row closes above it: a second Enter closes it again. Enter on
-`may` or `refused` goes to the member's name in the tab `permissions`, not to one of its permissions.
+Enter on a row opens it and puts the keyboard on the name at the top of the details, so the next Tab is on the first button of
+what you opened. Enter there closes it again, and the keyboard is back on the row. Enter on `May` or `Refused` goes to the
+member's name in the tab `Permissions`, not to one of its permissions.
 
-The `work` tab lists the work items (`+20` raises a message budget, `close` closes one); the `mail` tab lists the mail,
-newest first; the `permissions` tab is described under "What a member may do". The line `hire: path` at the bottom hires.
+The members change their places while they work, and the keyboard stays on the button you put it on. Right after such a change,
+for a third of a second, nothing but that button can be pressed, not with the mouse either: so two quick Enters on `Raise to $10`
+never raise the limit of the member that has just moved there. When a change to Crew itself goes live while you are in the
+pane, the keyboard goes to `Team`.
+
+**The other tabs.** `Work` lists the work items, what is blocked first; the number behind the word is how many are open. In the
+details `+20 messages` raises the budget and `Close` closes the work. `Mail` lists the mail, newest first. `Rules` holds three
+more: `Permissions` (described under "What a member may do"), `Instructions` and `Hooks` (below). The field `Hire` under the
+team hires a folder.
 
 **The left arrow** at an empty prompt, and in the pane, is a key of Claude Code itself (`← for agents` below the
 prompt). It moves the conversation into the background and shows Claude Code's list of sessions. In the manager's
@@ -849,43 +925,43 @@ terminal the office goes with the conversation:
 The same key in a member's window is described under "Talk to one member in its own window". This was run with real
 sessions on macOS (Claude Code 2.1.357, a stand-in for the model). It was never run on Windows or Linux.
 
-**The `harness` tab** lists your instructions and, under the line `hooks`, your hooks (the two sections "Your
-harness"): one row for each. An instruction's row has its id, whom it is for and the start of its text; a hook's row
-has its id, whom it is for, what it is (`guard before Bash`) and the start of its command. Enter on a row opens it:
-an instruction's whole text, or a hook's kind and time limit, its `match` when it has one and its whole command; and
-`[ drop ]`, which does what `/crew uninstruct <id>` or `/crew unhook <id>` does and asks first, as they do. One row is
-open at a time.
+**The tabs `Instructions` and `Hooks`** list your instructions and your hooks (the two sections "Your harness"): one row for
+each. An instruction's row has its id, whom it is for and the start of its text; a hook's row has its id, whom it is for, what
+it is (`guard before Bash`) and the start of its command. Enter on a row opens it: an instruction's whole text, or a hook's kind
+and time limit, its `Match` when it has one and its whole command. `Drop` does what `/crew uninstruct <id>` or `/crew unhook
+<id>` does and asks first, as they do.
 
 ```
-team  work  mail  permissions  harness
-1  all               Never change a file under migrations/.
-2  orders, payments  Answer the boss in Turkish.
-hooks
+Team  Work 2  Mail  Rules                             $7.92 this month
+Permissions  Instructions 2  Hooks 1
+
 1  orders, payments  guard before Bash  node C:\tools\check-commit.js
-  guard before Bash · 30s
-  match git commit
-  node C:\tools\check-commit.js
-  [ drop ]
+──────────────────────────────────────────────────────────────────────
+Hook 1 ×                                                      [ Drop ]
+
+For        orders, payments
+Runs       guard before Bash · 30s
+Match      git commit
+
+node C:\tools\check-commit.js
 ```
 
-Instructions and hooks are numbered apart, so an instruction 1 and a hook 1 can both be there. With no instruction
-the tab reads `no instructions`; with no hook there is no line `hooks`. In a narrow pane the middle column is cut
-(`orders, ghost (n …`); the open row then says it whole first. The five tab names take 38 columns; a pane narrower
-than that was never looked at.
+Instructions and hooks are numbered apart, so an instruction 1 and a hook 1 can both be there. With none the tab reads `no
+instructions` or `no hooks`. Whom a rule is for is cut where the row is narrow (`orders, ghost (n…`); the details say it whole.
 
 ## Fetching
 
-Crew fetches by itself, so that the numbers under the rows mean something. One example first. The session `payments`
+Crew fetches by itself, so that the numbers in the pane mean something. One example first. The session `payments`
 was hired for the repository `C:\code\payments` while that folder was on the branch `main`, and your branch `main`
 follows `origin/main`:
 
 ```
 09:00  You open the manager's terminal. Crew fetches the branch `main` of C:\code\payments from origin.
-09:00  under payments:    …/W-3 · up to date
+09:00  payments, at work: up to date
 09:40  A colleague merges a pull request on GitHub: 2 commits and GitHub's merge commit.
 09:50  Crew fetches again. origin/main now has 3 commits that the branch crew/payments/W-3 lacks.
-09:50  under payments:    …/W-3 · 3 behind
-       in its open row:   branch   crew/payments/W-3 · 3 behind origin/main · fetched 09:50
+09:50  payments, at work: 3 behind
+       in its details:    Branch     crew/payments/W-3 · 3 behind origin/main · fetched 09:50
 ```
 
 **Who fetches.** Only the office in the manager's terminal. A second terminal that looks on and a member's own
@@ -1023,9 +1099,9 @@ front is the repository's folder.
 | `crew: fetching waits: .crew/sync.json cannot be read; /crew fetch on writes it anew` | The file that holds the switch (`.crew\sync.json` in the office's folder) is there and is not readable, so Crew does not know whether you turned fetching off. It fetches nothing by itself and writes nothing | `/crew fetch on` or `/crew fetch off` writes the file anew with that switch; `on` also starts a round at once |
 
 After a failed fetch the rows keep their numbers until the last good fetch is 25 minutes old; then they read `not
-fetched`. The open row says when: `fetch failed 10:10 · last fetched 09:50`. A fetch that lost against another git
+fetched`. The details of a member say when: `fetch failed 10:10 · last fetched 09:50`. A fetch that lost against another git
 at the same moment is no failure and tells you nothing. `/crew fetch` answers before any fetch has ended, so it
-does not say how the round went: a failure you were told of before is not told a second time, and the open row is
+does not say how the round went: a failure you were told of before is not told a second time, and the details are
 where you see it.
 
 ### The base of a member
@@ -1045,7 +1121,7 @@ branch your folder had checked out at the hire. You change it by command:
   conversation and the new base is another one than its last run was started with; the row then reads `cold`. Set
   back to the base of its last run, the answer has no such words and the row is warm again.
 - `(~$1.44)`: the member's context in tokens times the list price of writing to the cache for the model that last
-  answered, the same estimate the open row of a cold seat shows ("The price of the next prompt"). It is left out
+  answered, the same estimate the details of a cold seat show ("The price of the next prompt"). It is left out
   for a model Crew has no price for.
 - The branch must be a local branch of your repository, by its exact name. Crew makes no branch.
 - Where the command changed the base, fetching is on and the new base follows a branch of a remote, Crew fetches
@@ -1113,13 +1189,13 @@ which follows `origin/main`.
 ```
 09:00  The onboarding of payments is reported done. Crew notes the commit its folder stands on.
 09:40  A colleague's pull request is merged on the remote: 2 commits and a merge commit.
-09:50  Crew fetches.     the second line of payments:   …/W-3 · 3 behind · core behind
-                         its open row:                  core     2 commits behind origin/main
-10:00  You press [ sync ] and answer `now`.             payments: sync ordered
-                         the second line:               …/W-3 · 3 behind · sync ordered, then … · syncing
+09:50  Crew fetches.     the row of payments ends with:  3 behind · core behind
+                         its details say:                Core       2 commits behind origin/main  [ Sync ]
+10:00  You press [ Sync ] and answer `now`.              payments: sync ordered
+                         the row:                        3 behind · sync ordered, then … · syncing
 10:02  The run has ended, and git says that the member's branch holds the commit.
-                         the second line:               …/W-3 · up to date
-                         its open row:                  core     up to date
+                         the row:                        nothing to say of the branch any more
+                         its details:                    Core       up to date
 ```
 
 **What is counted.** The commits that the member's target has (`origin/main` as this machine last fetched it, or
@@ -1140,12 +1216,12 @@ member's folder got them some other way. Crew does not read the document's text 
 
 **What you see.**
 
-| The core is | When | The sign in the second line | The line `core` of the open row | Button |
+| The core is | When | The sign in the row | The line `Core` of the details | Button |
 |---|---|---|---|---|
-| behind | The count is 1 or more | `core behind`, in the warning colour | `2 commits behind origin/main` · `1 commit behind origin/main` · `2 commits behind main (local)` | `sync` |
-| up to date | The count is 0 | none | `up to date`; `up to date at the last fetch` where the target is on a remote and was not fetched in the last 25 minutes | `sync` only where the branch is behind and a merge would change a file |
-| never checked | The member has no mark: after a change of its base, when git knows none of its marks any more, or when git could not name its folder's commit at the onboarding | `core ?`, in the warning colour | `never checked` | `sync` |
-| sync ordered | You ordered a sync, and nothing was sent yet | `sync ordered` | `sync ordered` | `no sync` |
+| behind | The count is 1 or more | `core behind`, in the warning colour | `2 commits behind origin/main` · `1 commit behind origin/main` · `2 commits behind main (local)` | `Sync` |
+| up to date | The count is 0 | none | `up to date`; `up to date at the last fetch` where the target is on a remote and was not fetched in the last 25 minutes | `Sync` only where the branch is behind and a merge would change a file |
+| never checked | The member has no mark: after a change of its base, when git knows none of its marks any more, or when git could not name its folder's commit at the onboarding | `core ?`, in the warning colour | `never checked` | `Sync` |
+| sync ordered | You ordered a sync, and nothing was sent yet | `sync ordered` | `sync ordered` | `No sync` |
 | syncing | The sync was sent with a run, or that run has ended and git is asked | `syncing` | `syncing` | none |
 | not known | Git did not answer the count | none | `not known` | none |
 
@@ -1253,14 +1329,14 @@ A member that is working is not refused, and neither is a target that was not fe
 the time, and you decide. What the office answers to a press is a toast; an answer that names a command you can
 type is also written to the transcript, since a toast is short and leaves.
 
-**The line `base`, and your own folder.** A sync never touches your own folder: not its files, not the branch it
+**The line `Base`, and your own folder.** A sync never touches your own folder: not its files, not the branch it
 has checked out, not your local branch `main`. Moving a branch that is checked out in your folder is a checkout in
 your folder: files you have open would change under you, and it fails or mixes with changes you have not
 committed. So Crew merges nothing there, and tells you instead how old your folder is. Where your local base and
-the branch it follows differ, the open row of a member on that base has the line
+the branch it follows differ, the details of a member on that base have the line
 
 ```
-  base     main · 3 behind origin/main · pull in C:\code\payments
+Base       main · 3 behind origin/main · pull in C:\code\payments
 ```
 
 `main · 2 ahead of origin/main` where you have commits that are not pushed, `main · 3 behind, 2 ahead of
@@ -1337,7 +1413,7 @@ merged nothing, and the answer was `payments: sync not done: its branch lacks or
 - Nothing was run on Windows: the member's folder inside the repository as git wants it written (with `/`), the
   two variables every question runs with, a copy on another drive.
 - No shallow clone was met at all, and nothing of the list above was met through a running office.
-- The two lines of the open row and the button `sync` were seen in a real terminal, on macOS. The button `no sync` and
+- The lines `Core` and `Base` and the button `Sync` were seen in a real terminal, on macOS. The button `No sync` and
   the question were not.
 
 ## Talk to one member in its own window
@@ -1348,7 +1424,7 @@ When you know which service a bug is in, skip the manager: no order, no report a
 /crew talk orders             →  orders: opening its window
 ```
 
-or press `[ open ]` on its row. A new terminal window opens with that member's conversation and its whole history.
+or press `[ Open ]` in its details. A new terminal window opens with that member's conversation and its whole history.
 The team pane is there too, view only: it opens by itself in a window of 144 columns or more, and `/crew` opens it in
 a narrower one. Type there as in any Claude Code session. What the member changes for you goes on the branch
 `crew/orders/direct`, unless it belongs to an order the member has open. The first time, Claude Code asks whether you
@@ -1363,7 +1439,7 @@ While the window is open:
 
 | | |
 |---|---|
-| The manager's pane | Keeps showing the whole team. The member's row reads `» orders elsewhere window open`, or `2 waiting` once mail waits for it |
+| The manager's pane | Keeps showing the whole team. The member's row reads `» orders  window open`, and `window open · 2 waiting` once mail waits for it |
 | The member's mail | Waits. The office never runs a member whose window is open (one writer per conversation). The window's status line then reads `crew: 2 waiting · close to deliver` |
 | A colleague's question to it | Is answered in its name after 15 minutes: `orders is open in another terminal; decide without it and state the assumption` |
 | In the window | `/crew` opens the pane, `/crew status` prints the team, every other `/crew` command answers `the team is run from the manager's terminal` |
@@ -1424,9 +1500,9 @@ What happens at a limit:
 1. The seat's work is cut between two steps of its model, never in the middle of one. Its transcript ends with
    `[crew] The office stopped this turn here: this seat's spend limit is reached. The work is not finished.`
    The overshoot is at most one step (measured 2026-11-11: stopped at $0.10 against a limit of $0.09).
-2. It is not woken again. Its row reads `needs you` with `limit reached ($5.00)`, and you are told once:
+2. It is not woken again. It stands first in the pane with `Limit reached, $5.02 of $5.00` and the button `Raise to $10`, and you are told once:
    `orders: limit reached ($5.00 this month), stopped. Raise it: /crew limit orders <usd>`.
-3. To go on, raise the limit: `/crew limit orders 10` (or pick it in the pane). The mail it was reading goes again,
+3. To go on, raise the limit: `/crew limit orders 10`, or in the pane with that button, the picker `Limit`, or an amount you type. The mail it was reading goes again,
    headed `(sent again: your last run was stopped at the spend limit; look at what you left uncommitted and go on from
    there)`.
 4. A new month starts every seat at zero by itself.
@@ -1549,8 +1625,7 @@ has no mail and no prompt pays nothing until it has.
 with its list, the instruction for everybody and its own one; the manager got only the one for everybody, beside your
 next prompt; after `/crew clear` the list stood at the head of the first mail of the new conversation. Not tried: whether
 a model keeps to an instruction that stands in this form (indented text under a line of the office); an instruction
-as context beside a prompt in a member's own window; the list at the head of a hand-over to the manager; the row of
-five tabs in a pane narrower than 38 columns; anything of it on Windows.
+as context beside a prompt in a member's own window; the list at the head of a hand-over to the manager; anything of it on Windows.
 
 ## Your harness: hooks
 
@@ -1788,8 +1863,8 @@ still: a command that takes 30 seconds while a tool call waits; a command that e
 standard input (if the machine fails such a command, a guard that does not read its input refuses every large call;
 it never lets one through); how "could not start" is told from "timed out" on a real system (Crew tells them apart
 by the clock); where a real system looks for a program that is named without a path (the reason every command is
-started in `.crew`); what a model makes of a helper's note; a subagent's real tool call passing a hook; the
-hook rows in a real pane. **On Windows in particular** a first word that is a `.cmd` or `.bat` file (`npm`, `npx`)
+started in `.crew`); what a model makes of a helper's note; a subagent's real tool call passing a hook.
+**On Windows in particular** a first word that is a `.cmd` or `.bat` file (`npm`, `npx`)
 may not start from its bare name, because no shell stands between the words and the system: name the program itself
 (`node`, a full path to an `.exe`), or start `cmd /c` as the first words.
 
@@ -1800,10 +1875,10 @@ history altogether.
 
 | You want to | Do | What comes back |
 |---|---|---|
-| Compact a member now | `/crew compact orders` or `[ compact ]` | `orders: compacting` (or `orders: compacts when its run ends`), then `orders: compacted, 12%` |
-| Compact the manager now | `/crew compact manager` or its `[ compact ]` | `manager: compacting`, then `manager: compacted, 9%` |
-| Compact a member by rule | `/crew set orders compactat=40` or the `compact at:` picker | `orders: compact at 40%` |
-| Clear a member | `/crew clear orders` or `[ clear ]` | A question, since its history goes for good; then `orders: cleared` |
+| Compact a member now | `/crew compact orders` or `[ Compact ]` | `orders: compacting` (or `orders: compacts when its run ends`), then `orders: compacted, 12%` |
+| Compact the manager now | `/crew compact manager` or its `[ Compact ]` | `manager: compacting`, then `manager: compacted, 9%` |
+| Compact a member by rule | `/crew set orders compactat=40` or the picker `Compact at` | `orders: compact at 40%` |
+| Clear a member | `/crew clear orders` or `[ Clear ]` | A question, since its history goes for good; then `orders: cleared` |
 | Clear the manager | Claude Code's own `/clear` in its terminal | its seat follows |
 
 A cleared member starts its next wake with an empty conversation and still knows who it is: the office gives it its
@@ -1815,7 +1890,7 @@ nothing.
 ## A new conversation: what a member is given
 
 A member's conversation is **new** when the one before it ended: you cleared the seat (`/crew clear orders`, the
-`[ clear ]` button, or `/clear` typed in its window), or Claude Code no longer has its transcript. The first mail
+`[ Clear ]` button, or `/clear` typed in its window), or Claude Code no longer has its transcript. The first mail
 the new conversation reads then begins like this. Here `orders` had finished part of work item `W-3` before you
 cleared it, and one order is still open:
 
@@ -1989,7 +2064,7 @@ many for you, type this once in the crew:
 It answers `manager: ask off · fire, clear, uninstruct, back, allow, limit and budget still ask`. From then on the commands of
 the second column run as soon as the manager sends them: *"hire the search service"* hires it. Each leaves its line in the
 transcript, with the whole command in it. The setting is this crew's alone and stays until you change it. `/crew set
-manager ask=on` brings the questions back. In the pane it is the switch `ask:` in the manager's open row, and while it is
+manager ask=on` brings the questions back. In the pane it is the picker `Ask` in the manager's details, and while it is
 off `/crew permissions` begins with a line that says so. Said to the manager, turning it off asks you once; turning it on
 runs at once.
 
@@ -2046,7 +2121,7 @@ something asks you. The manager's model still cannot edit the team file or the l
 `harness.json` ("Rules it enforces").
 
 **After an update.** A conversation of the manager that began with a version before 0.1.2 is given
-the new rules once, with your next prompt. Where an update changes the manager's list of tools, as 0.1.6 does, the first
+the new rules once, with your next prompt. Where an update changes the manager's list of tools, as 0.1.6 did, the first
 prompt to a conversation that began before costs more than the pane says: Claude Code writes that conversation's cache
 anew, while the pane still shows it `warm`.
 
@@ -2098,7 +2173,7 @@ Crew does not ask you before an install. What stands in place of a question:
 That is no proof. A text the manager reads in such a turn, a file or a report, can still lead its model to a wish of its
 own; then it is up to `crew-dev`'s model to see that you never asked for it.
 
-- **`crew-dev`** is a member that every crew has: the last row of the pane. It costs nothing until you wish for
+- **`crew-dev`** is a member that every crew has: it stands last in its group in the pane. It costs nothing until you wish for
   something. It runs on `opus` with effort `high`; `/crew set crew-dev model=sonnet` changes that. `/crew limit
   crew-dev 10` and `/crew pause crew-dev` work as for any member; it cannot be let go. `all` in a command means your
   product's team, not `crew-dev`.
@@ -2114,8 +2189,8 @@ own; then it is up to `crew-dev`'s model to see that you never asked for it.
 A released version comes into your open crews by itself. The conversation goes on, and what you have half typed stays
 in the prompt box.
 
-- **It waits for your team.** While a member works or a turn runs, the last line of the pane says
-  `change · <what> · waits for orders`. New runs wait meanwhile, ten minutes at most. The button `now` beside it, or
+- **It waits for your team.** While a member works or a turn runs, a line under the team says
+  `change · <what> · waits for orders`. New runs wait meanwhile, ten minutes at most. The button `Now` beside it, or
   `/crew now`, does not wait: members at work are stopped and get their mail again.
 - **The first change needs a new start**, since your terminal was opened from the delivered Crew: `Crew change ready ·
   reopen with open-shop.cmd`. After that, changes come in while you work. Wait for that line: when you close the
@@ -2247,7 +2322,7 @@ terminal window" below says why, and what was changed. No other row of the table
 | Crew's own fetch: its command, its variables (an empty `GIT_ASKPASS`), paths that git prints as `C:/…` | If a window asks you for something at every round, or `fetch failed` lines keep coming: `/crew fetch off`. The numbers then go by your own `git fetch` ("Fetching") |
 | Deleting a member's or a crew's files: the move aside (`move`), the look for links, the small trial before the first deletion, `rmdir` | The answer names what is still there. Close every window Crew opened for it, also one that shows only a prompt, and type the command again; or delete the folder it names by hand |
 | Long paths | Keep the office near the drive's root (`/crew init shop C:\crew\shop`): every copy is a full checkout under it |
-| The bar's block characters (`█`, `░`) and the colour of `cold` (`#5f87af`) in the pane | Nothing to set: the word `warm` or `cold` and the percentage are always written beside them, so nothing is lost when a terminal draws them badly |
+| The signs (`▌`, `●`, `◌`), the bar (`━`, `─`) and the colour of `cold` (`#5f87af`) in the pane | Nothing to set: the percentage is always written, and the word `warm` or `cold` stands in the details, so nothing is lost when a terminal draws them badly |
 
 Known on Windows without a run: what a member's run leaves running (a dev server) is ended by the office on macOS and
 Linux only; on Windows nothing is ended. A path that holds a `^` reaches `claude` wrong through the scripts. Under WSL
