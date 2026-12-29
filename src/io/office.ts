@@ -4,7 +4,8 @@
 // before anyone uses it. No value read earlier stands in for a file: what is on disk is all there is.
 
 import { parseCard, renderCard } from '../core/cards'
-import { lostRights, normalizeCrew, storedCrew, worktreeOf } from '../core/config'
+import { readModules } from '../core/circles'
+import { lostRights, normalizeCrew, seatShaped, storedCrew, worktreeOf } from '../core/config'
 import { copyDoc } from '../core/copies'
 import { coreMarksOf, coreSyncOf } from '../core/coresync'
 import { MAX_BEFORE, copyOf } from '../core/harness'
@@ -16,7 +17,7 @@ import { basename, isUnder, join, key, resolve, safeName } from '../core/paths'
 import { MAX_REFUSED_ROWS, refusedLineOf } from '../core/refused'
 import { clip, completeLines, parseJson, utcDay, uuid } from '../core/text'
 import { MANAGER, OFFICE } from '../core/types'
-import type { Card, Category, CrewFile, Envelope, HostFile, Kind, Ledger, MailLine, Member, MonthSpend, OpenItem, Ready, RefusedRow, ReportStatus, ScopeStats, SeatRecord, SeatStats, SpendKind, SpendLine, Sys } from '../core/types'
+import type { Below, Card, Category, CrewFile, Envelope, HostFile, Kind, Ledger, MailLine, Member, Modules, MonthSpend, OpenItem, Ready, RefusedRow, ReportStatus, ScopeStats, SeatRecord, SeatStats, SpendKind, SpendLine, Sys } from '../core/types'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Paths
@@ -36,6 +37,8 @@ function part(name: string): string {
 export function officePaths(office: string): {
   crew: string
   crewBak: string
+  modules: string
+  modulesBak: string
   architecture: string
   hostFile: string
   hostBak: string
@@ -45,6 +48,13 @@ export function officePaths(office: string): {
   workDir: (work: string) => string
   order: (work: string, seat: string, id: string) => string
   report: (work: string, seat: string, id: string) => string
+  itemsDir: string
+  itemWords: (work: string) => string
+  itemOrder: (work: string, seat: string, id: string) => string
+  itemReport: (work: string, seat: string, id: string) => string
+  moduleText: (name: string) => string
+  keptModule: (name: string) => string
+  notes: (seat: string) => string
   desk: (seat: string) => string
   member: (seat: string) => string
   outboxDir: (owner: string) => string
@@ -72,6 +82,9 @@ export function officePaths(office: string): {
   return {
     crew: join(office, 'crew.json'),
     crewBak: join(office, 'crew.bak.json'),
+    // Who stands under which submanager (PROTOCOL 21). A file of its own: an older Crew leaves one alone that it does not know.
+    modules: join(office, '.crew', 'modules.json'),
+    modulesBak: join(office, '.crew', 'modules.bak.json'),
     architecture: join(office, 'ARCHITECTURE.md'),
     hostFile: join(office, '.crew', 'host.json'),
     hostBak: join(office, '.crew', 'host.bak.json'),
@@ -81,6 +94,18 @@ export function officePaths(office: string): {
     workDir: work => join(office, 'work', part(work)),
     order: (work, seat, id) => join(office, 'work', part(work), 'orders', `${part(seat)}-${part(id)}.md`),
     report: (work, seat, id) => join(office, 'work', part(work), 'reports', `${part(seat)}-${part(id)}.md`),
+    // What the office knows of an open work item besides (PROTOCOL 21): what the boss typed for it, what goes along with
+    // an order, whom a report went to. Not under `work`, where the manager's model writes: these words count as the
+    // boss's. All in one folder, by the item's id and a dot: when the item is closed its files go.
+    itemsDir: join(office, '.crew', 'items'),
+    itemWords: work => join(office, '.crew', 'items', `${part(work)}.boss.json`),
+    itemOrder: (work, seat, id) => join(office, '.crew', 'items', `${part(work)}.order.${part(seat)}-${part(id)}.json`),
+    itemReport: (work, seat, id) => join(office, '.crew', 'items', `${part(work)}.report.${part(seat)}-${part(id)}.json`),
+    // What a submanager wrote about its module: in its own folder, and where the office keeps it once that one is gone.
+    moduleText: name => join(office, 'members', part(name), 'MODULE.md'),
+    keptModule: name => join(office, 'work', 'modules', `${part(name)}.md`),
+    // A seat's own notes (PROTOCOL 22), one file each. The lists of everybody lie beside these folders, under names no seat can have.
+    notes: seat => join(office, '.crew', 'notes', part(seat)),
     desk: seat => join(office, 'desks', part(seat)),
     member: seat => join(office, 'members', part(seat)),
     outboxDir: owner => join(office, '.crew', 'outbox', part(owner)),
@@ -189,8 +214,10 @@ const GONE_KINDS: readonly string[] = ['say', 'answer']
  * `owner` is the outbox the line belongs to. PROTOCOL 5 step 1: `from` is the owner of the folder, whatever the line
  * says; only in the `office` folder may a line name another seat, and only with `auto`. `auto` and `urgent` are the
  * office's own marks (the ingest re-check measures no text of an `auto` envelope),
- * so on a line of any other outbox they are not read. `ride` is the office's too: mail that carries it is outside
- * every count, which no other seat may claim for its own.
+ * so on a line of any other outbox they are not read. `ride` and `quiet` are the office's too: mail that carries one is
+ * outside every count, which no other seat may claim for its own. So are `below` and `passed`: what others reported, and
+ * that somebody did not answer, is the office's to say. `said` stands on an order of any seat: a submanager's own session
+ * writes down what the boss typed in its window.
  */
 function envelopeOf(raw: unknown, owner?: string): Envelope | undefined {
   const r = rec(raw)
@@ -214,8 +241,11 @@ function envelopeOf(raw: unknown, owner?: string): Envelope | undefined {
   const category = CATEGORIES.find(known => known === r.category)
   const attach = strings(r.attach)
   const cards = strings(r.with)
+  const said = kind === 'order' ? str(r.said) : undefined
   // No owner: an envelope the office itself stored (host.json), kept as it was routed.
   const marks = owner === undefined || owner === OFFICE
+  const below = marks && kind === 'report' ? rows(r.below, belowOf) : []
+  const passed = marks && (kind === 'escalate' || kind === 'report') && typeof r.passed === 'string' && seatShaped(r.passed) ? r.passed : undefined
 
   return {
     id,
@@ -235,7 +265,25 @@ function envelopeOf(raw: unknown, owner?: string): Envelope | undefined {
     ...(marks && r.auto === true ? { auto: true } : {}),
     ...(marks && r.urgent === true ? { urgent: true } : {}),
     ...(marks && r.ride === true ? { ride: true } : {}),
+    ...(marks && r.quiet === true ? { quiet: true as const } : {}),
+    ...(said === undefined ? {} : { said: clip(said, MAX_SAID).replace(HALF, '') }),
+    ...(below.length === 0 ? {} : { below }),
+    ...(passed === undefined ? {} : { passed }),
   }
+}
+
+/** How much of what the boss typed goes along with an order. */
+const MAX_SAID = 4000
+/** `clip` counts UTF-16 units: half of a two-unit character left at the cut. */
+const HALF = /[\ud800-\udbff](?= …$)/
+
+function belowOf(raw: unknown): Below | undefined {
+  const r = rec(raw)
+  const seat = str(r?.seat)
+  const status = STATUSES.find(known => known === r?.status)
+  const file = str(r?.file)
+
+  return r === undefined || seat === undefined || !seatShaped(seat) || status === undefined || file === undefined ? undefined : { seat, status, first: typeof r.first === 'string' ? r.first : '', file }
 }
 
 function envelopesOf(raw: unknown): Envelope[] | undefined {
@@ -333,6 +381,15 @@ function seenOf(raw: unknown): { sessionId: string; digest: string } | undefined
   return sessionId === undefined || digest === undefined ? undefined : { sessionId, digest }
 }
 
+// What a conversation was given of the memory (PROTOCOL 22), and when: without one of the three it says nothing, and the
+// seat is given all of it again.
+function givenOf(raw: unknown): { sessionId: string; digest: string; at: number } | undefined {
+  const seen = seenOf(raw)
+  const at = num(rec(raw)?.at)
+
+  return seen === undefined || at === undefined || at < 0 ? undefined : { ...seen, at }
+}
+
 // G9, G10: the conversation that is new, and the record the one before it left (none for a new hire). Without a
 // conversation it says nothing.
 function arrivalOf(raw: unknown): { sessionId: string; left?: SeatRecord } | undefined {
@@ -360,6 +417,8 @@ function seatStatsOf(raw: unknown): SeatStats | undefined {
   // G7: a conversation and what it read. Without both it says nothing, and the seat is given its list again.
   const harnessSeen = seenOf(r.harnessSeen)
   const harnessBefore = (Array.isArray(r.harnessBefore) ? r.harnessBefore : []).flatMap(one => seenOf(one) ?? []).slice(-MAX_BEFORE)
+  const notesSeen = givenOf(r.notesSeen)
+  const notesBefore = rows(r.notesBefore, givenOf).slice(-MAX_BEFORE)
   const arrival = arrivalOf(r.arrival)
   // PROTOCOL 19: what was refused to the member, and how far its file of refusals is in the books.
   const refused = rows(r.refused, refusedRowOf).slice(0, MAX_REFUSED_ROWS)
@@ -412,6 +471,8 @@ function seatStatsOf(raw: unknown): SeatStats | undefined {
     ...(record === undefined ? {} : { record }),
     ...(harnessSeen === undefined ? {} : { harnessSeen }),
     ...(harnessBefore.length === 0 ? {} : { harnessBefore }),
+    ...(notesSeen === undefined ? {} : { notesSeen }),
+    ...(notesBefore.length === 0 ? {} : { notesBefore }),
     ...(arrival === undefined ? {} : { arrival }),
     ...(refused.length === 0 ? {} : { refused }),
     ...(refusedAt === undefined || refusedAt <= 0 ? {} : { refusedAt }),
@@ -441,6 +502,14 @@ function mailLineOf(raw: unknown): MailLine | undefined {
 /** How many lines of the mail list are kept (HostFile.mail). */
 const MAIL = 40
 
+function stoodOf(raw: unknown): { lead: string; was: string } | undefined {
+  const r = rec(raw)
+  const lead = str(r?.lead)
+  const was = str(r?.was)
+
+  return lead === undefined || was === undefined ? undefined : { lead, was }
+}
+
 // A host file is usable only with its ledger: the ledger holds the cursor of every outbox, and a host that started
 // from an empty one would take all mail of all days in again. Every other field that is missing or wrongly typed takes
 // its default.
@@ -453,6 +522,10 @@ function hostOf(raw: unknown): HostFile | undefined {
   return {
     v: 1,
     ledger,
+    // Absent is not empty: without the positions it acted on last the office finds no change by comparing (an older
+    // Crew drops both fields when it writes this file).
+    ...(rec(r.stood) === undefined ? {} : { stood: table(r.stood, stoodOf) }),
+    ...(rec(r.talks) === undefined ? {} : { talks: table(r.talks, str) }),
     pending: table(r.pending, envelopesOf),
     outgoing: table(r.outgoing, envelopesOf),
     inflight: table(r.inflight, ids => (Array.isArray(ids) ? strings(ids) : undefined)),
@@ -508,7 +581,8 @@ export async function readJson<T>(sys: Sys, path: string): Promise<T | undefined
   return got.is === 'ok' ? (got.value as T) : undefined
 }
 
-type Loaded<T> = { state: 'ok'; value: T } | { state: 'none' } | { state: 'broken'; path: string }
+/** `instead`: the file is there and cannot be used, and its second copy stands in for it. */
+type Loaded<T> = { state: 'ok'; value: T; instead?: string } | { state: 'none' } | { state: 'broken'; path: string }
 
 /**
  * Reader rule for the two files that are written twice (PROTOCOL 2): the file, else its `.bak`. `none` only when
@@ -528,10 +602,11 @@ async function loadPair<T>(sys: Sys, file: string, bak: string, shape: (raw: unk
     if (value !== undefined) {
       if (path !== file) sys.log(`${file} is ${there === undefined ? 'missing' : 'not usable'}; read ${bak}`)
 
-      return { state: 'ok', value }
+      return { state: 'ok', value, ...(there === undefined ? {} : { instead: there }) }
     }
 
-    if (got.is !== 'missing' || (await sys.real(path)) !== undefined) there ??= path
+    // A machine that does not say counts as a file that is there: "none" would stand for what nobody has looked at.
+    if (got.is !== 'missing' || (await sys.real(path).then(real => real !== undefined, () => true))) there ??= path
   }
 
   return there === undefined ? { state: 'none' } : { state: 'broken', path: there }
@@ -546,8 +621,13 @@ function pretty(value: unknown): string {
  * `broken` with the file's path when one exists and neither is a crew. `lost`: the file is from before there was a
  * catalog of permissions, and this is what its members had by default and have no longer (`lostRights`); absent for a
  * file that knows the catalog.
+ *
+ * The positions (`.crew/modules.json`, else its `.bak`) come with it as `crew.modules`. `unplaced` names that file when it
+ * is there and says nothing: everybody then stands under the manager, and whoever would act on a position must not.
+ * `unused` names it when its `.bak` stands in for it: what a hand wrote there last does not count. `spare`: the same of
+ * crew.json.
  */
-export async function loadCrew(sys: Sys, office: string): Promise<{ state: 'ok'; crew: CrewFile; lost?: { name: string; words: string[] }[] } | { state: 'none' } | { state: 'broken'; path: string }> {
+export async function loadCrew(sys: Sys, office: string): Promise<{ state: 'ok'; crew: CrewFile; lost?: { name: string; words: string[] }[]; unplaced?: string; unused?: string; spare?: string } | { state: 'none' } | { state: 'broken'; path: string }> {
   const paths = officePaths(office)
   // With the office the file was read from: it is what a member's root is checked against (PROTOCOL 1 Roots).
   let lost: { name: string; words: string[] }[] | undefined
@@ -557,7 +637,29 @@ export async function loadCrew(sys: Sys, office: string): Promise<{ state: 'ok';
     return normalizeCrew(raw, office)
   })
 
-  return got.state === 'ok' ? { state: 'ok', crew: got.value, ...(lost === undefined ? {} : { lost }) } : got
+  if (got.state !== 'ok') return got
+
+  const placed = await loadPair(sys, paths.modules, paths.modulesBak, raw => readModules(raw, got.value))
+  const crew = placed.state === 'ok' ? { ...got.value, modules: placed.value } : got.value
+
+  return { state: 'ok', crew, ...(lost === undefined ? {} : { lost }), ...(got.instead === undefined ? {} : { spare: got.instead }), ...(placed.state === 'broken' ? { unplaced: placed.path } : placed.state === 'ok' && placed.instead !== undefined ? { unused: placed.instead } : {}) }
+}
+
+/** Writes the positions, then their second copy. */
+export async function saveModules(sys: Sys, office: string, modules: Modules): Promise<void> {
+  const paths = officePaths(office)
+  const text = pretty(modules)
+
+  await sys.write(paths.modules, text)
+  await sys.write(paths.modulesBak, text)
+}
+
+/** Brings the second copy of the positions in line with a file that a hand wrote: a later slip in that file would else bring older positions back, and work would change hands over it. */
+export async function keepModules(sys: Sys, office: string, modules: Modules): Promise<void> {
+  const { modulesBak } = officePaths(office)
+  const text = pretty(modules)
+
+  if ((await sys.read(modulesBak)) !== text) await sys.write(modulesBak, text)
 }
 
 /**
@@ -570,6 +672,14 @@ export async function saveCrew(sys: Sys, office: string, crew: CrewFile): Promis
 
   await sys.write(paths.crew, text)
   await sys.write(paths.crewBak, text)
+}
+
+/** Brings the second copy of crew.json in line with a file that a hand wrote: a later slip in that file would else bring older settings back. */
+export async function keepCrew(sys: Sys, office: string, crew: CrewFile): Promise<void> {
+  const { crewBak } = officePaths(office)
+  const text = pretty(storedCrew(crew, office))
+
+  if ((await sys.read(crewBak)) !== text) await sys.write(crewBak, text)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -913,6 +1023,46 @@ export function appendOutbox(sys: Sys, office: string, owner: string, tag: strin
 }
 
 /**
+ * The outbox of a name that is used again (a submanager made under the name of a module that is gone, PROTOCOL 21) goes on
+ * above `last`, the highest number the books took from the seat that had the name before (`Ledger.seq`). Its folder
+ * went with that seat, so the new one would count from 1, and `scanOutbox` passes every line over that the cursor has
+ * behind it: its first messages would be lost while its model reads `sent`. Before the seat's first message.
+ */
+export function continueOutbox(sys: Sys, office: string, owner: string, last: number): Promise<void> {
+  const path = officePaths(office).seq(owner)
+
+  return locked(`${key(office)}|${owner}`, async () => {
+    const seq = counter(rec(parseJson<unknown>(await sys.read(path)))?.n) ?? 0
+
+    if (last > seq) await sys.write(path, JSON.stringify({ n: last }) + '\n')
+  })
+}
+
+/**
+ * The office's state for a name that is used again: nothing in it is of the seat that had the name before. Its figures and
+ * its conversation go, the mail that waited for it, what the boss was told of it, and the sizes of its day files (a new
+ * file of the same day and size would look like one that was read). The cursors of its outbox (`continueOutbox`) and of
+ * its window's lines stay, since both only grow; and so does what the name spent this month: a limit holds for the month,
+ * whoever has the seat.
+ */
+export function seatAgain(host: HostFile, seat: string): HostFile {
+  const without = <T>(from: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(from).filter(([name]) => name !== seat))
+  const others = (names: readonly string[]): string[] => names.filter(name => name !== seat)
+
+  return {
+    ...host,
+    pending: without(host.pending),
+    outgoing: without(host.outgoing),
+    inflight: without(host.inflight),
+    seats: without(host.seats),
+    sizes: Object.fromEntries(Object.entries(host.sizes).filter(([name]) => !name.startsWith(`${seat}/`))),
+    onboardPending: others(host.onboardPending),
+    compacting: others(host.compacting),
+    told: host.told.filter(mark => !mark.split(':').includes(seat)),
+  }
+}
+
+/**
  * The owner's envelopes of the given days, oldest first: the complete lines of each day file in file order, the days
  * in calendar order. A day with no file gives nothing; lines that are not an envelope are left out. `from` is the
  * owner, as at ingest.
@@ -1146,8 +1296,7 @@ export async function readAttachment(sys: Sys, office: string, rel: string, max:
   // The cut mark ` …` needs two chars of its own; under a smaller cap (a crew file may set 0) the bare start is all.
   if (max < 2) return text.slice(0, Math.max(0, max))
 
-  // `clip` counts UTF-16 units; half of a two-unit character left at the cut is dropped.
-  return clip(text, max).replace(/[\ud800-\udbff](?= …$)/, '')
+  return clip(text, max).replace(HALF, '')
 }
 
 // ---------------------------------------------------------------------------------------------------------------

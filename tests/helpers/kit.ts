@@ -73,7 +73,7 @@ export type Machine = {
    * engine reports `after` tokens (undefined: it recorded none). `gate`: the compaction takes its time, and ends when
    * this resolves.
    */
-  compaction: { asked: number; error: string | undefined; skip: string | undefined; usd: number; after: number | undefined; gate?: Promise<void> }
+  compaction: { asked: number; error: string | undefined; skip: string | undefined; usd: number; after: number | undefined; gate?: Promise<void>; starts?: () => Promise<unknown> }
   /** Session ids that `claude agents --json` lists as held by a process; an id listed twice is held by two. */
   live: string[]
   /** What the plugin registered. */
@@ -281,6 +281,9 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
 
     if (m.diskFull) return { deny: `ENOSPC: no space left on device, write '${e.path}'` }
 
+    // Only where nothing lies there yet: how a note is written.
+    if (e.ifVersion === 0) return { value: { isSet: await sys.create(at(e.path), e.text), version: 1 } }
+
     await sys.write(at(e.path), e.text)
 
     return { value: undefined }
@@ -418,6 +421,8 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
       },
     }
   })
+  // No settings hook of his stands beneath.
+  on('classic.SessionStart', () => ({}))
   on('session.compact', async () => {
     m.compaction.asked += 1
 
@@ -428,6 +433,8 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
     if (m.usage.usd !== undefined) m.usage.usd += m.compaction.usd
 
     m.usage.tokens = undefined
+    // Claude Code raises the start of a conversation inside of every compaction, before it hands the summary up.
+    await m.compaction.starts?.()
 
     return { messages: [{ role: 'assistant' as const, text: 'What was said so far, in short.', toolUses: [] }], ...(m.compaction.after === undefined ? {} : { tokensAfter: m.compaction.after }) }
   })
@@ -504,6 +511,7 @@ export function machine(on: On, init: { files?: Record<string, string>; repos?: 
   })
   on('prompt.compose', () => ({ sections: ENGINE_SECTIONS }))
   on('prompt.section', (_, e) => ({ text: e.text }))
+  on('prompt.context', (_, e) => ({ blocks: e.blocks, ...(e.instructionFiles === undefined ? {} : { instructionFiles: e.instructionFiles }) }))
   on('prompt.mention', (_, e) => {
     m.mentions.push(e.mention)
 

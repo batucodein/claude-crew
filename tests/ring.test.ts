@@ -39,8 +39,18 @@ describe('where the keyboard belongs after a drawing', () => {
 
   test('for a button that nothing stands for it stays at its place, and past the end it is nowhere', () => {
     // The lines of an open member in `Permissions` keep their places by themselves (src/ui/rights.ts).
-    for (const key of ['right:orders:pr', 'give:orders:skill:ux', 'add:orders:skill', 'tab:mail', 'hire', 'drop:3', 'change:now']) expect(heirsOf(key)).toEqual([])
-    expect(ringIn({ key: 'drop:3', at: 2 }, LIST)).toEqual({ key: 'seat:orders', at: 2 })
-    expect(ringIn({ key: 'drop:3', at: 5 }, LIST)).toBeUndefined()
+    for (const key of ['right:orders:pr', 'give:orders:skill:ux', 'add:orders:skill', 'tab:mail', 'hire', 'change:now']) expect(heirsOf(key)).toEqual([])
+    expect(ringIn({ key: 'change:now', at: 2 }, LIST)).toEqual({ key: 'seat:orders', at: 2 })
+    expect(ringIn({ key: 'change:now', at: 5 }, LIST)).toBeUndefined()
+  })
+
+  test('an instruction or a hook that was dropped leads to its tab, and to no other row', () => {
+    for (const [button, kind] of [['drop', 'instruction'], ['unhook', 'hook']] as const) {
+      const left = ['tab:team', `tab:${kind}s`, `${kind}:1`, `${kind}:4`]
+
+      expect(ringIn({ key: `${button}:3`, at: 3 }, left)?.key).toBe(`tab:${kind}s`)
+      expect(ringIn({ key: `${button}:4`, at: 3 }, left)?.key).toBe(`${kind}:4`)
+      expect(ringIn({ key: `${button}:4`, at: 5 }, [...left, `title:${kind}:4`])?.key).toBe(`title:${kind}:4`)
+    }
   })
 })

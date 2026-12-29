@@ -102,7 +102,7 @@ describe('the questions and the answers', () => {
       yes: 'Fire',
       no: 'Cancel',
     })
-    expect(fireAsk(noLoss('backlog')).question).toBe('Fire backlog and delete its files. Are you sure?\nThis deletes its folder, its card and its conversation.')
+    expect(fireAsk(noLoss('backlog')).question).toBe('Fire backlog and delete its files. Are you sure?\nThis deletes its folder, its notes, its card and its conversation.')
   })
 
   test('each thing that will be lost has a line; six names, and how many more', () => {
@@ -165,6 +165,7 @@ describe('the questions and the answers', () => {
   test('an empty crew, and one member with several things in its line', () => {
     expect(deleteAsk({ product: 'shop', office: '/crew/shop', team: [], losses: [], parts: ['crew.json', 'ARCHITECTURE.md'], others: [] }).question).toBe('Delete the crew shop and all its files. Are you sure?\nThis deletes /crew/shop: no members, the conversations that began in this folder, ARCHITECTURE.md, the cost history.\nYour own folders and branches are not touched.')
     expect(deleteAsk({ product: 'shop', office: '/crew/shop', team: ['orders'], losses: [{ ...noLoss('orders'), changed: ['a.ts'], kept: [{ branch: 'crew/orders/W-1', commits: 3 }] }], parts: [], others: [] }).question).toContain('\norders · not committed, will be lost: a.ts · branch crew/orders/W-1 stays in your repository: 3 commits are only there\n')
+    expect(deleteAsk({ product: 'shop', office: '/crew/shop', team: ['orders'], losses: [], parts: [], others: [], shared: true }).question).toContain(': 1 member (orders), their copies and notes, the shared notes and decisions, the conversations')
     expect(deleteAsk({ product: 'shop', office: '/crew/shop', team: [], losses: [{ ...noLoss('crew-dev'), unreleased: true }], parts: [], others: [] }).question).toContain('\ncrew-dev · changes to Crew that were not released will be lost\n')
   })
 

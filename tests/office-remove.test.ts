@@ -108,7 +108,7 @@ describe('nothing of a member is left', () => {
 
     const { question, go } = await asked(sim, 'backlog')
 
-    expect(question).toStartWith('Fire backlog and delete its files. Are you sure?\nThis deletes its folder, its card and its conversation.')
+    expect(question).toStartWith('Fire backlog and delete its files. Are you sure?\nThis deletes its folder, its notes, its card and its conversation.')
     expect(question).toEndWith('\nIn its folder, will be lost: plan.md, old.md')
     expect(await go()).toBe('backlog was let go · its files are deleted')
     expect(named(sim, 'backlog')).toEqual([])
@@ -119,7 +119,7 @@ describe('nothing of a member is left', () => {
     const before = his(sim)
 
     // Its conversation lies in Claude Code's folder for `/code/orders`, among his own: it is not touched, and that is said.
-    expect((await asked(sim, 'orders')).question).toBe('Fire orders and delete its files. Are you sure?\nThis deletes its folder and its card. Its conversation stays: it lies with yours of /code/orders.\nYour own folder is not touched.')
+    expect((await asked(sim, 'orders')).question).toBe('Fire orders and delete its files. Are you sure?\nThis deletes its folder, its notes and its card. Its conversation stays: it lies with yours of /code/orders.\nYour own folder is not touched.')
     expect(await fire(sim.office, 'orders')).toBe('orders was let go · its files are deleted · its conversation stays with yours of /code/orders')
     expect(his(sim)).toEqual(before)
     expect(sim.git.ran.filter(argv => argv[0] === 'mv' || argv.includes('remove') || argv.includes('-D'))).toEqual([])
@@ -626,7 +626,7 @@ describe('let go with an older Crew, which left everything', () => {
 
     await fire(sim.office, 'orders')
     sim.sys.files.set(`${OFFICE}/cards/orders.md`, 'x')
-    expect((await asked(sim, 'orders')).question).toBe('orders was fired before. Delete what is left of it. Are you sure?\nThis deletes its folder, its card and its conversation.')
+    expect((await asked(sim, 'orders')).question).toBe('orders was fired before. Delete what is left of it. Are you sure?\nThis deletes its folder, its notes, its card and its conversation.')
     expect(await fire(sim.office, 'orders')).toBe('orders was let go · its files are deleted')
     expect(named(sim, 'orders')).toEqual([])
   })
@@ -640,7 +640,7 @@ describe('let go with an older Crew, which left everything', () => {
 
     const { question, go } = await asked(sim, 'orders')
 
-    expect(question).toContain('This deletes its folder, its card and its conversation.')
+    expect(question).toContain('This deletes its folder, its notes, its card and its conversation.')
     expect(question).toEndWith('\nIn its folder, will be lost: repo/')
     expect(await go()).toBe('orders was let go · its files are deleted')
     expect(sim.git.ran.filter(argv => argv.includes('-D') && argv.includes(OFFICE))).toEqual([])

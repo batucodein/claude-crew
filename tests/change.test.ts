@@ -317,9 +317,9 @@ describe('what a change must not do in silence', () => {
     expect(conflictText(['a.ts', 'b.ts'])).toBe('the version that is live now does not go together with your work. Conflicts are marked in: a.ts, b.ts. Solve them, then call release again.')
 
     const row = { commit: B, at: 0, note: 'today\u2019s cost', removed: 0, safety: false, parents: [C] }
-    const again = 'Then call release again. Only when he asked for that change again, bring it back after the rebase with:'
+    const again = 'Then call release again. Only when the boss asked for that change again, bring it back after the rebase with:'
 
-    expect(undoneText(A, row)).toBe(`your work contains a change he took back (today\u2019s cost). Take it out in the clone with:\n  git rebase --onto origin/live ${A}\n${again}\n  git cherry-pick ${B}`)
+    expect(undoneText(A, row)).toBe(`your work contains a change the boss took back (today\u2019s cost). Take it out in the clone with:\n  git rebase --onto origin/live ${A}\n${again}\n  git cherry-pick ${B}`)
     expect(undoneText(A, { ...row, update: '0.1.1', parents: [C, A] })).toContain(`\n  git merge --no-ff ${A}`)
     expect(fixedText(['hooks/hooks.json'], 'origin/live')).toContain('\n  git checkout --no-overlay origin/live -- .claude-plugin hooks/hooks.json\n')
   })

@@ -1,12 +1,13 @@
 // Crew's settings: the defaults, the shape rules of crew.json, roster and work edits, and the argv of a member's run.
 // Pure: plain data in, plain data out. An edit returns a new CrewFile and leaves the one it was given alone.
 
+import { giverOf, isSub, membersOf, opened } from './circles'
 import { basename, isAbs, isUnc, isUnder, join, key, norm, safeName } from './paths'
 import { EVERY, PERMISSION_IDS, REMOTE_IDS, TOOL_IDS, allowed, beyondStart, denied, everyItem, permissionOf, reachesRemote, startMay } from './permissions'
-import type { Grant, Item, PermissionId, Rights, Stuck } from './permissions'
+import type { Grant, Item, PermissionId, Rights, StartKind, Stuck } from './permissions'
 import { clean, parseJson } from './text'
 import { BOSS, MANAGER, OFFICE, ONBOARD } from './types'
-import type { CrewFile, Effort, Member, MemberSettings, Policy, Price, Work } from './types'
+import type { CrewFile, Effort, Ledger, Member, MemberSettings, Policy, Price, Work } from './types'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Defaults. Frozen: a crew gets copies (`newCrew`), so no edit of a crew can reach them.
@@ -71,6 +72,13 @@ export const DEV_NAME = 'crew-dev'
 /** What that member has of its own: a strong model, for code it has not seen before, and the lean tools of a service. */
 const DEV_SETTINGS = Object.freeze({ model: 'opus', effort: 'high', tools: LEAN_TOOLS } satisfies Partial<MemberSettings>)
 
+/**
+ * What a submanager has of its own (PROTOCOL 21): a strong model, since it splits work and checks results, and the tools
+ * to read, search and write its own texts. Written into crew.json with it: a Crew that knows no submanagers runs it as
+ * a custom member, and there these settings alone keep it from a shell.
+ */
+export const SUB_SETTINGS = Object.freeze({ model: 'opus', effort: 'high', tools: 'Read,Edit,Write,Glob,Grep', may: Object.freeze({ run: false, web: false, agents: false }) } satisfies Partial<MemberSettings>)
+
 /** What Windows keeps for itself as a file name, whatever the folder (PROTOCOL 1 Names). The same list as `safeName`'s. */
 const DEVICE_NAMES: readonly string[] = Object.freeze([
   'con',
@@ -90,6 +98,12 @@ const DEVICE_NAMES: readonly string[] = Object.freeze([
  * that kind the name pattern lets through.
  */
 export const RESERVED_NAMES: readonly string[] = Object.freeze([MANAGER, BOSS, OFFICE, 'all', 'crew', 'me', ONBOARD, 'constructor', ...DEVICE_NAMES])
+
+/**
+ * Words that stand beside a member's name in the commands and tools about notes and modules: no new seat takes one. They
+ * are not in `RESERVED_NAMES`: a member that has such a name already would be off the team at the next read of the file.
+ */
+const WORDS_OF_NOTES: readonly string[] = Object.freeze(['shared', 'decision', 'decisions', 'notes', 'module', 'modules'])
 
 /** The values `--effort` takes, lowest first. */
 export const EFFORTS: readonly Effort[] = Object.freeze<Effort[]>(['low', 'medium', 'high', 'xhigh', 'max'])
@@ -531,7 +545,7 @@ function memberOf(raw: unknown, crew: CrewFile, office: string | undefined): Mem
   const sessionId = text(source.sessionId)
 
   // A name that is no seat name cannot be addressed and is a folder name in the office.
-  if (seatNameError(name, crew) !== undefined || sessionId === '') return undefined
+  if (heldNameError(name, crew) !== undefined || sessionId === '') return undefined
 
   const kind = source.kind === 'custom' ? 'custom' : 'service'
   const repo = text(source.source)
@@ -757,9 +771,8 @@ function toldByTools(start: Record<PermissionId, boolean>, tools: string | null 
  * own, what was given to everybody (`/crew allow all agents`) does not come back; what was taken from everybody stays
  * off, whatever the list holds, until it is given to that member by name.
  */
-function mayOf(member: Member, base: MemberSettings, own: Partial<MemberSettings>): Record<PermissionId, boolean> {
-  const kind = member.kind === 'custom' && member.dev !== true ? 'custom' : 'service'
-  const shipped = (kind === 'custom' ? CUSTOM_DEFAULTS : SERVICE_DEFAULTS).tools
+function mayOf(kind: StartKind, base: MemberSettings, own: Partial<MemberSettings>): Record<PermissionId, boolean> {
+  const shipped = (kind === 'sub' ? SUB_SETTINGS : kind === 'custom' ? CUSTOM_DEFAULTS : SERVICE_DEFAULTS).tools
   const tools = own.tools !== undefined ? own.tools : base.tools === shipped ? undefined : base.tools
 
   const kinds = own.tools === undefined ? base.may : Object.fromEntries(Object.entries(base.may).filter(([id, on]) => on === false || !(TOOL_IDS as readonly string[]).includes(id)))
@@ -771,7 +784,7 @@ function mayOf(member: Member, base: MemberSettings, own: Partial<MemberSettings
 export function listedOff(crew: CrewFile, member: Member): PermissionId[] {
   if (member.settings.tools === undefined) return []
 
-  const listed = toldByTools(startMay(rightsKind(member)), member.settings.tools)
+  const listed = toldByTools(startMay(startKind(crew, member)), member.settings.tools)
   const { may } = rightsOf(crew, member)
 
   return TOOL_IDS.filter(id => listed[id] && !may[id])
@@ -787,6 +800,11 @@ export function rightsOf(crew: CrewFile, member: Member): Rights {
 /** The kind whose start and defaults a member has: the member that changes Crew stands with those of a repository. */
 export function rightsKind(member: Pick<Member, 'kind' | 'dev'>): 'service' | 'custom' {
   return member.kind === 'custom' && member.dev !== true ? 'custom' : 'service'
+}
+
+/** Whose start a member has: a submanager has one of its own, which the file of positions alone tells. */
+export function startKind(crew: Pick<CrewFile, 'members' | 'modules'>, member: Pick<Member, 'name' | 'kind' | 'dev'>): StartKind {
+  return isSub(crew, member.name) ? 'sub' : rightsKind(member)
 }
 
 function sameNames(a: readonly string[], b: readonly string[]): boolean {
@@ -831,7 +849,7 @@ export type RightsStep = {
  */
 export function changeRights(crew: CrewFile, verb: 'allow' | 'deny', grants: readonly Grant[]): { crew: CrewFile; steps: RightsStep[] } | { error: string } {
   const steps = new Map<string, RightsStep>()
-  const change = (rights: Rights, kind: 'service' | 'custom', grant: Grant): Omit<RightsStep, 'name' | 'cold'> & { rights: Rights } => {
+  const change = (rights: Rights, kind: StartKind, grant: Grant): Omit<RightsStep, 'name' | 'cold'> & { rights: Rights } => {
     if (verb === 'allow') {
       const { rights: next, added } = allowed(rights, grant.everything ? everyItem() : grant.items)
 
@@ -852,7 +870,7 @@ export function changeRights(crew: CrewFile, verb: 'allow' | 'deny', grants: rea
 
     if (member === undefined || was === undefined) return { error: `No member named ${name}.` }
 
-    const { rights, ...step } = change(rightsOf(from, was), rightsKind(was), grant)
+    const { rights, ...step } = change(rightsOf(from, was), startKind(from, was), grant)
     const before = launchKey(effective(from, was))
 
     out = withRights(out, member, rights)
@@ -938,9 +956,17 @@ export function lostRights(raw: unknown): { name: string; words: string[] }[] | 
   })
 }
 
-/** What a member falls back to for a setting it has no value of its own for: the defaults of its kind are the product team's; the member that changes Crew falls back to what it came with. */
-export function defaultsOf(crew: Pick<CrewFile, 'defaults'>, member: Pick<Member, 'dev' | 'kind'>): MemberSettings {
-  return member.dev === true ? { ...SERVICE_DEFAULTS, ...DEV_SETTINGS } : crew.defaults[member.kind]
+/**
+ * What a member falls back to for a setting it has no value of its own for: the defaults of its kind are the product
+ * team's; the member that changes Crew falls back to what it came with. So does a submanager for what it has of its own
+ * (`SUB_SETTINGS`): a limit or a server given to everybody holds for it as for any custom member.
+ */
+export function defaultsOf(crew: Pick<CrewFile, 'defaults' | 'members' | 'modules'>, member: Pick<Member, 'name' | 'dev' | 'kind'>): MemberSettings {
+  if (member.dev === true) return { ...SERVICE_DEFAULTS, ...DEV_SETTINGS }
+
+  const base = crew.defaults[member.kind]
+
+  return isSub(crew, member.name) ? { ...base, ...SUB_SETTINGS, may: { ...base.may, ...SUB_SETTINGS.may } } : base
 }
 
 /** The settings a member's next run starts with: its own overrides over the defaults of its kind. */
@@ -954,7 +980,7 @@ export function effective(crew: CrewFile, member: Member): MemberSettings {
     effort: own.effort !== undefined ? own.effort : base.effort,
     permissionMode: own.permissionMode ?? base.permissionMode,
     tools: own.tools !== undefined ? own.tools : base.tools,
-    may: mayOf(member, base, own),
+    may: mayOf(startKind(crew, member), base, own),
     skills: own.skills ?? base.skills,
     servers: own.servers ?? base.servers,
     plugins: own.plugins ?? base.plugins,
@@ -1017,26 +1043,50 @@ function isDeviceName(name: string): boolean {
 // The part of PROTOCOL 1 Names that a seat and a product share. A name of either kind is a folder name (a desk, a card
 // file, `<home>/crew/<product>`), and Windows cannot make a folder called `con`, `nul`, `com1` …
 function nameError(name: string, what: 'seat' | 'product'): string | undefined {
-  if (!SEAT_NAME.test(name)) return `A ${what} name is 2 to 24 chars: a-z, 0-9 and "-", starting with a letter.`
+  if (!SEAT_NAME.test(name)) return `A ${what === 'product' ? 'product name' : 'name'} has 2 to 24 characters: a-z, 0-9 and "-", and starts with a letter.`
   if (isDeviceName(name)) return `"${name}" is a device name on Windows.`
   if (isReserved(name)) return `"${name}" is reserved.`
 
   return undefined
 }
 
-/**
- * undefined when `name` can be a new seat (PROTOCOL 1 Names): matches ^[a-z][a-z0-9-]{1,23}$, not reserved, not a
- * Windows device name, not taken, and not the name of a member who was fired (old mail and files carry that name, so
- * it is never given out again). Else one line saying why.
- */
-export function seatNameError(name: string, crew: CrewFile): string | undefined {
+/** Why a seat that stands in crew.json cannot have this name; undefined when it can. What only a new seat may not take is not asked. */
+function heldNameError(name: string, crew: CrewFile): string | undefined {
   const shape = nameError(name, 'seat')
 
   if (shape !== undefined) return shape
-  if (findMember(crew, name) !== undefined) return `"${name}" is already on the crew.`
+
+  return findMember(crew, name) !== undefined ? `"${name}" is already on the crew.` : undefined
+}
+
+/** A name in the file of positions that no seat has: a module that is gone. Older notes and decisions mean its members by it. */
+function wasModule(name: string, crew: CrewFile): boolean {
+  return crew.modules !== undefined && Object.hasOwn(crew.modules, name) && findMember(crew, name) === undefined
+}
+
+/**
+ * undefined when `name` can be a new seat (PROTOCOL 1 Names): matches ^[a-z][a-z0-9-]{1,23}$, not reserved, not a word of
+ * the commands about notes and modules, not a Windows device name, not taken, and not the name of a member who was
+ * fired (old mail and files carry that name, so it is never given out again), nor of a module that is gone. Else one
+ * line saying why. For a submanager: `subNameError`.
+ */
+export function seatNameError(name: string, crew: CrewFile): string | undefined {
+  const held = heldNameError(name, crew)
+
+  if (held !== undefined) return held
+  if (WORDS_OF_NOTES.includes(name)) return `"${name}" is reserved.`
+  if (wasModule(name, crew)) return `"${name}" was a module before; only a submanager can have that name again.`
   if (crew.retired.some(gone => gone.name === name)) return `"${name}" was on the crew before; a name is not used twice.`
 
   return undefined
+}
+
+/**
+ * The same for a new submanager. A module has a natural name: one that is gone is made again under it, and finds what was
+ * written for it. `crew`: as it is before the module is opened, or the name of a former member would look like one.
+ */
+export function subNameError(name: string, crew: CrewFile): string | undefined {
+  return wasModule(name, crew) ? heldNameError(name, crew) : seatNameError(name, crew)
 }
 
 /** undefined when `name` can be a product name: the same pattern and reserved words as a seat name. Else one line saying why. */
@@ -1054,7 +1104,7 @@ function cut(name: string, max: number): string {
  */
 export function nameFromPath(root: string, crew: CrewFile): string {
   const folder = safeName(basename(root))
-  const base = SEAT_NAME.test(folder) && !isReserved(folder) ? folder : cut(`svc-${folder}`, 24)
+  const base = SEAT_NAME.test(folder) && !isReserved(folder) && !WORDS_OF_NOTES.includes(folder) ? folder : cut(`svc-${folder}`, 24)
 
   for (let n = 1; ; n++) {
     const suffix = n === 1 ? '' : `-${n}`
@@ -1242,11 +1292,61 @@ export function addDev(crew: CrewFile, input: { office: string; sessionId: strin
 }
 
 /**
+ * Adds a submanager with an empty module, at the end of the roster: a custom member at a desk of its own in the office,
+ * with settings of its own. The crew that comes back has the positions with it (`modules`). They stand in a file of their
+ * own, which is written before crew.json: cut off between the two, a module without a seat is left, and never a
+ * submanager that nobody knows as one.
+ *
+ * Its name may be that of a module that is gone. The entry of the old seat then keeps the tag alone, and the new one gets
+ * another tag, so no id of a message is given out twice.
+ */
+export function addSub(crew: CrewFile, input: { name: string; office: string; sessionId: string; now: number }): { crew: CrewFile; member: Member } | { error: string } {
+  const name = input.name.trim()
+  const refused = subNameError(name, crew)
+
+  if (refused !== undefined) return { error: refused }
+
+  const { [name]: _gone, ...modules } = crew.modules ?? {}
+  const free: CrewFile = { ...crew, modules, retired: crew.retired.map(gone => (gone.name === name ? { name: '', tag: gone.tag } : gone)) }
+  const added = addMember(free, { name, kind: 'custom', root: memberDir(input.office, name), office: input.office, protect: [], job: `Leads the module ${name}`, sessionId: input.sessionId, now: input.now })
+
+  if ('error' in added) return added
+
+  const member: Member = { ...added.member, settings: { ...SUB_SETTINGS, may: { ...SUB_SETTINGS.may } } }
+
+  return { crew: { ...free, modules: opened(crew, name), members: [...crew.members, member] }, member }
+}
+
+/**
+ * What of the office and of the members' folders a submanager may touch beside its own folder, as the guard takes it
+ * (`GuardCtx.lead`); undefined for any other seat. It reads the folders of its members and of whoever has open work from
+ * it, wherever that one stands by now, the work items it has a part in, and the texts of modules that are gone. In a work
+ * item it writes one folder with its own name: below `modules`, since a module may be called `orders` or `reports`, and
+ * the office keeps files of its own in those.
+ */
+export function leadPlaces(crew: Pick<CrewFile, 'members' | 'modules'>, ledger: Pick<Ledger, 'open'>, office: string, seat: string): { reads: string[]; writes: string[] } | undefined {
+  if (!isSub(crew, seat)) return undefined
+
+  const orders = ledger.open.filter(item => item.kind === 'order' && item.work !== undefined && item.work !== ONBOARD && (item.to === seat || giverOf(item) === seat))
+  const works = [...new Set(orders.flatMap(item => (item.work === undefined || !WORK_ID.test(item.work) ? [] : [item.work])))]
+  const names = new Set([...membersOf(crew, seat), ...orders.filter(item => giverOf(item) === seat).map(item => item.to)])
+  const folders = crew.members.flatMap(member => (!names.has(member.name) || member.dev === true || isSub(crew, member.name) ? [] : [member.worktree === undefined ? member.root : memberDir(office, member.name)]))
+
+  return {
+    reads: [...works.map(work => join(office, 'work', work)), join(office, 'work', 'modules'), ...folders],
+    writes: works.map(work => join(office, 'work', work, 'modules', seat)),
+  }
+}
+
+/**
  * The crew as crew.json holds it in the office `office`. A member that works in a copy is written without `root` and
  * `worktree`, and a custom member whose desk is its own folder in the office without `root`: they follow from the
- * office the file lies in, and are worked out again whenever it is read (`normalizeCrew`).
+ * office the file lies in, and are worked out again whenever it is read (`normalizeCrew`). The positions stand in a file
+ * of their own; a submanager is written with every setting it has as one, since nothing else in this file tells it
+ * from a custom member, whose defaults are the engine's whole set of tools.
  */
-export function storedCrew(crew: CrewFile, office: string): Record<string, unknown> {
+export function storedCrew(whole: CrewFile, office: string): Record<string, unknown> {
+  const { modules: _modules, ...crew } = whole
   // An older Crew that reads this file knows none of the permissions, and takes a switch that is missing for its own
   // default, which is "on" for a custom member: with these it opens nothing.
   const closed = { push: false, mcp: false, userSettings: false }
@@ -1254,7 +1354,9 @@ export function storedCrew(crew: CrewFile, office: string): Record<string, unkno
   return {
     ...crew,
     defaults: { service: { ...crew.defaults.service, ...closed }, custom: { ...crew.defaults.custom, ...closed } },
-    members: crew.members.map(member => {
+    members: crew.members.map(one => {
+      const member = isSub(whole, one.name) ? { ...one, settings: { ...SUB_SETTINGS, ...one.settings } } : one
+
       if (member.source === undefined && !(member.kind === 'custom' && key(member.root) === key(memberDir(office, member.name)))) return member
 
       const { root: _root, worktree: _worktree, ...kept } = member
@@ -1283,7 +1385,9 @@ export function addBring(crew: CrewFile, name: string, file: string): CrewFile |
 }
 
 /**
- * The crew without that member; its name and tag go to `retired`, so neither is given out again (PROTOCOL 1 Names).
+ * The crew without that member; its name and tag go to `retired`, so neither is given out again (PROTOCOL 1 Names; a
+ * submanager's name can be used for a submanager once more, `addSub`). Who stands under one that goes is the caller's
+ * to settle first (`ended` in src/core/circles.ts).
  * Its files in the office and its conversation are not this function's business.
  */
 export function removeMember(crew: CrewFile, name: string): CrewFile | { error: string } {
@@ -1665,6 +1769,7 @@ export function launchArgv(input: { claude: string[]; crew: CrewFile; member: Me
   const settings = effective(crew, member)
   const rights = rightsOf(crew, member)
   const tools = toolsOf(settings)
+  const dirs = extraDirs(input.office, crew, member, input.kit)
   // A settings object built by hand may carry an empty string; an empty argv element is never sent.
   const flag = (name: string, value: string | null): string[] => (value === null || value.trim() === '' ? [] : [name, value])
 
@@ -1683,9 +1788,9 @@ export function launchArgv(input: { claude: string[]; crew: CrewFile; member: Me
     `${crew.product}-${member.name}`,
     ...flag('--model', settings.model),
     ...flag('--effort', settings.effort),
-    // Nobody answers its prompts, so the engine is told that this folder is the member's too. Any number of values: the
-    // next flag ends them.
-    ...flag(ADD_DIR, extraDir(input.office, member, input.kit) ?? null),
+    // Nobody answers its prompts, so the engine is told that these folders are the member's too. Any number of values:
+    // the next flag ends them.
+    ...(dirs.length === 0 ? [] : [ADD_DIR, ...dirs]),
     '--permission-mode',
     settings.permissionMode.trim() === '' ? SERVICE_DEFAULTS.permissionMode : settings.permissionMode,
     // Nobody sees a member's prompt: anything that would ask is denied at once (D17).
@@ -1729,7 +1834,7 @@ export function launchArgv(input: { claude: string[]; crew: CrewFile; member: Me
  * the texts of its tools): counted up whenever one of them changes, so that the books know that no conversation from
  * before reads what it had cached. tests/frames.test.ts holds it to those texts.
  */
-export const START_STAMP = 2
+export const START_STAMP = 3
 
 /**
  * The settings that decide the start of every request of a seat (G1): the model, the effort, the tool list, the MCP
@@ -1763,15 +1868,25 @@ export function launchKey(settings: MemberSettings): string {
 /** A URL rewrite for pushes only: `url.<base>.pushInsteadOf = <prefix>` sends a push to `<prefix>…` to `<base>…`. */
 /** The flags of a run that only a headless start takes; the number is how many values follow the flag. */
 const HEADLESS: Readonly<Record<string, number>> = { '-p': 0, '--input-format': 1, '--output-format': 1, '--verbose': 0, '--permission-prompts': 1 }
-/** The flag that names a folder beside the one a session starts in. */
+/** The flag that names folders beside the one a session starts in. */
 const ADD_DIR = '--add-dir'
 
 /**
- * The folder a member is given beside the one it starts in: one in a copy starts inside it, and its service document lies
- * one folder up; for any other the one its skills were copied below, where there is one.
+ * The folders a member is given beside the one it starts in: one in a copy starts inside it, and its service document lies
+ * one folder up; for any other the one its skills were copied below, where there is one. A submanager is given the
+ * folders its members and the work items lie in, and the roots of members outside the office, everybody's: these words
+ * stand in the start of its conversation, so a move must not change them. Which of it is its to read is the guard's.
  */
-export function extraDir(office: string, member: Member, kit: Pick<Kit, 'dir'> | undefined): string | undefined {
-  return kit?.dir ?? (member.worktree === undefined ? undefined : memberDir(office, member.name))
+export function extraDirs(office: string, crew: Pick<CrewFile, 'members' | 'modules'>, member: Member, kit: Pick<Kit, 'dir'> | undefined): string[] {
+  const own = kit?.dir ?? (member.worktree === undefined ? undefined : memberDir(office, member.name))
+  const led = isSub(crew, member.name) ? [join(office, 'members'), join(office, 'work'), ...crew.members.filter(one => !isUnder(office, one.root)).map(one => one.root)] : []
+
+  return [...(own === undefined ? [] : [own]), ...led]
+}
+
+/** The skills below such a folder come with the flag alone (`KitSettings`), so there a window has it too. One that starts in the folder its skills lie in needs none. */
+export function dirsByFlag(office: string, member: Member, kit: Pick<Kit, 'copied'>): boolean {
+  return kit.copied === true && key(member.root) !== key(memberDir(office, member.name))
 }
 
 /** The two ways a start names its conversation. A window's script tries one, then the other, so its flag list has neither. */
@@ -1790,11 +1905,12 @@ export function windowArgv(input: { claude: string[]; crew: CrewFile; member: Me
   const flags = run.argv.slice(input.claude.length)
   const argv: string[] = [...input.claude]
 
+  // The settings file names the folders, unless skills lie below one (`KitSettings`).
+  const named = input.kit === undefined || dirsByFlag(input.office, input.member, input.kit) ? 0 : extraDirs(input.office, input.crew, input.member, input.kit).length
+
   for (let at = 0; at < flags.length; at++) {
     const flag = flags[at] ?? ''
-    // The settings file names the folder, unless skills lie below it (`KitSettings`).
-    const named = flag === ADD_DIR && input.kit !== undefined && input.kit.copied !== true
-    const skip = NAMES_SESSION.includes(flag) || named ? 1 : Object.hasOwn(HEADLESS, flag) ? HEADLESS[flag] : undefined
+    const skip = NAMES_SESSION.includes(flag) ? 1 : flag === ADD_DIR && named > 0 ? named : Object.hasOwn(HEADLESS, flag) ? HEADLESS[flag] : undefined
 
     if (skip === undefined) argv.push(flag)
     else at += skip

@@ -200,6 +200,28 @@ describe('/crew talk <name>: the office opens a member’s window', () => {
     expect(sim.shown.lines).toHaveLength(2)
   })
 
+  test('a window that opened and was closed again between two looks: nobody waits for it, and mail wakes the seat', async () => {
+    const sim = await simOf({ members: ['orders'] })
+
+    machine(sim)
+    // The beat its last window left does not count for this one.
+    await beats(sim, 'orders', false)
+    await sim.pass(5 * SECOND)
+    await sim.office.open('orders')
+    await sim.pass(5 * SECOND)
+    expect(sim.row('orders')).toMatchObject({ phase: 'elsewhere', note: 'window opening' })
+
+    await beats(sim, 'orders', false)
+    await sim.pass(5 * SECOND)
+    expect(sim.office.input().runtime.opening).toEqual({})
+
+    await order(sim)
+    await sim.settle()
+    expect(sim.woke('orders')[0]).toBe('m1')
+    await sim.pass(65 * SECOND)
+    expect(sim.shown.lines).toEqual([])
+  })
+
   test('`/crew run <name>` ends the wait for a window, and the seat is started', async () => {
     const sim = await simOf({ members: ['orders'] })
 
@@ -309,6 +331,27 @@ describe('the window scripts are kept right', () => {
 })
 
 describe('an open window is known by its beat', () => {
+  test('a window that came and was closed again between two looks: nothing is waited for, and the mail goes out', async () => {
+    const sim = await simOf({ members: ['orders'] })
+
+    machine(sim)
+    // The beat of the window before says nothing about this one.
+    await beats(sim, 'orders', false)
+    await sim.tick(SECOND)
+    await sim.office.open('orders')
+    await sim.settle()
+    expect(sim.office.input().runtime.windows).toEqual({ orders: 'opening' })
+    sim.sys.clock.now += SECOND
+    await beats(sim, 'orders', true)
+    await beats(sim, 'orders', false)
+    await sim.tick(5 * SECOND)
+    expect([sim.office.input().runtime.opening, sim.office.input().runtime.windows]).toEqual([{}, {}])
+    await order(sim)
+    await sim.pass(MINUTE)
+    expect(sim.sys.spawned.length).toBeGreaterThan(0)
+    expect(await sim.office.open('orders')).toBe('orders: opening its window')
+  })
+
   test('a fresh beat turns `opening` into an open window; the seat is not run and no session check is made for it; a beat that goes stale gives the seat back', async () => {
     const sim = await simOf({ members: ['orders'] })
     let agents = 0
@@ -498,7 +541,7 @@ describe('the note to the manager about work the boss did with a member himself'
     const blocks = await sim.boss()
 
     expect(blocks).toHaveLength(1)
-    expect(blocks[0]).toStartWith('Work the boss did with a member himself\n\n#o')
+    expect(blocks[0]).toStartWith('Work the boss did with a member directly\n\n#o')
     expect(blocks[0]).toContain('  payments worked with the boss directly (1 turn): Renamed the queue. · files changed')
     expect(blocks[0]).toContain('  orders worked with the boss directly (3 turns): Tidied up. · branch main, commit ccccccc')
     await sim.settle()
@@ -532,7 +575,7 @@ describe('the note to the manager about work the boss did with a member himself'
 
     expect(sim.handed).toHaveLength(1)
     expect(sim.handed[0]?.frame).toStartWith('[crew] 1 message\n\n#or1 report from orders')
-    expect(sim.handed[0]?.frame).toContain('\n\n[crew] Work the boss did with a member himself\n\n#o1 notice from office\n  payments worked with the boss directly (1 turn): Renamed the queue. · files changed')
+    expect(sim.handed[0]?.frame).toContain('\n\n[crew] Work the boss did with a member directly\n\n#o1 notice from office\n  payments worked with the boss directly (1 turn): Renamed the queue. · files changed')
     expect(notes(sim)).toEqual([])
   })
 

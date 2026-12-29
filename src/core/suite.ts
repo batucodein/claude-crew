@@ -254,15 +254,16 @@ const COMPLAINT_CHARS = 1500
 
 /**
  * The lines of a failed `claude plugin validate --strict` that say what is wrong, at most 1,500 characters: each
- * block of errors and of warnings under the file it is about, with paths below `folder` written from there. The rest of
- * its long output (what the code calls, and what a public plugin directory would like to see) decides nothing. An
- * output without such a block is given from its start.
+ * block of errors and of warnings under the file it is about, with paths below `folder` written from there. A block ends
+ * with an empty line. The rest of its long output (what the code calls, and what a public plugin directory would like to
+ * see) decides nothing. An output without such a block is given from its start.
  */
 export function complaints(output: string, folder: string): string {
   const lines = printed(output)
   const kept: string[] = []
   let about = ''
   let inside = false
+  let begun = false
 
   for (const line of lines) {
     const head = /^Validating [^:]+: (.*)$/.exec(line)?.[1]
@@ -272,11 +273,13 @@ export function complaints(output: string, folder: string): string {
       inside = false
     } else if (/^\S+ Found \d+ (?:error|warning)s?:$/.test(line)) {
       inside = true
+      begun = false
       if (about !== '') kept.push(about)
       about = ''
-    } else if (/^\S/.test(line)) {
+    } else if (/^\S/.test(line) || (begun && line.trim() === '')) {
       inside = false
     } else if (inside && line.trim() !== '') {
+      begun = true
       kept.push(line)
     }
   }
@@ -287,12 +290,26 @@ export function complaints(output: string, folder: string): string {
   return clip(said.map(line => line.split(`${folder}/`).join('').split(`${folder}\\`).join('')).join('\n').trim(), COMPLAINT_CHARS)
 }
 
+/**
+ * Whether all of a complaint is that Crew has too many files for the validator's look at the types: it reads what the
+ * hooks module imports and everything in `tests/`, 8 MB at most, and warns above that. It says nothing about a change.
+ */
+export function tooMany(complaint: string): boolean {
+  const said = complaint.split('\n').filter(line => /^\s/.test(line))
+
+  return said.length > 0 && said.every(line => /not type-checked: .* come to more than \d+ bytes\s*$/.test(line))
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // One headless start (`claude -p … --output-format stream-json`)
 // ---------------------------------------------------------------------------------------------------------------
 
-/** What a headless start showed: Crew's own tools by their bare names, and every line and status Crew put on the screen. */
-export type Start = { tools: string[]; said: string[] }
+/**
+ * What a headless start showed: Crew's own tools by their bare names, and every line and status Crew put on the screen.
+ * `failed`: what the command `/crew` threw. The engine gives it as the answer of the whole start, and no log and no line of
+ * Crew's holds it (seen with Claude Code 2.1.358: `crew: failed: <message>`, exit code 0).
+ */
+export type Start = { tools: string[]; said: string[]; failed?: string }
 
 const PLUGIN_TOOL = 'mcp__crew__'
 
@@ -300,11 +317,14 @@ const PLUGIN_TOOL = 'mcp__crew__'
 export function readStart(stdout: string): Start {
   const tools = new Set<string>()
   const said: string[] = []
+  let failed: string | undefined
 
   for (const line of clean(stdout).split('\n')) {
-    const row = parseJson<{ type?: unknown; subtype?: unknown; plugin?: unknown; text?: unknown; tools?: unknown } | null>(line)
+    const row = parseJson<{ type?: unknown; subtype?: unknown; plugin?: unknown; text?: unknown; tools?: unknown; result?: unknown } | null>(line)
 
-    if (typeof row !== 'object' || row === null || row.type !== 'system') continue
+    if (typeof row !== 'object' || row === null) continue
+    if (row.type === 'result' && typeof row.result === 'string' && row.result.startsWith('crew: failed: ')) failed = row.result
+    if (row.type !== 'system') continue
 
     if (row.subtype === 'init' && Array.isArray(row.tools)) {
       for (const tool of row.tools) if (typeof tool === 'string' && tool.startsWith(PLUGIN_TOOL)) tools.add(tool.slice(PLUGIN_TOOL.length))
@@ -313,7 +333,7 @@ export function readStart(stdout: string): Start {
     }
   }
 
-  return { tools: [...tools], said }
+  return { tools: [...tools], said, ...(failed === undefined ? {} : { failed }) }
 }
 
 /**

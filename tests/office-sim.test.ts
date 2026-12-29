@@ -6,6 +6,7 @@ import { DAY, fire, HOME, latch, MINUTE, NOON, OFFICE, PLUGIN_ROOT, SECOND, simO
 import type { MemberRun, Sim } from './helpers/sim'
 import { SLOW } from './helpers/slow'
 import { wake } from './helpers/wake'
+import { KEEP } from './helpers/lines'
 
 // The whole crew at work: the real office and the real member side of the mod on one machine in memory, with a script
 // in the place of every model (tests/helpers/sim.ts). Each test is a rule of docs/PROTOCOL.md seen from end to end.
@@ -171,8 +172,10 @@ describe('hiring (PROTOCOL 6 Onboarding)', () => {
     expect(argv).toContain('--strict-mcp-config')
     expect(sim.handed.map(one => one.ids)).toEqual([['o2']])
     expect(sim.handed[0]?.frame).toEndWith('  backlog — Keeps the backlog\n  ask me:\n  - what is planned next')
-    expect(await sim.office.hire({ custom: true, name: 'backlog', cwd: HOME })).toBe('usage: /crew hire --custom <name> <job>')
+    expect(await sim.office.hire({ custom: true, name: 'backlog', cwd: HOME })).toBe('usage: /crew hire --custom <name> [--under <submanager>] <job>')
     expect(await sim.office.hire({ path: '/code/nowhere', cwd: HOME })).toBe('no such folder: /code/nowhere')
+    // Typed without quotes, `/code/my work/orders` is a folder and a name.
+    expect(await sim.office.hire({ path: '/code/my', name: 'work/orders', cwd: HOME })).toBe('no such folder: /code/my · a folder with a space goes in quotes')
   })
 
   test('an onboarding report that is not done: the hire is no longer waited for, the boss reads why, and the order stays open without keeping the seat awake', async () => {
@@ -230,7 +233,7 @@ async function checkout(): Promise<Sim> {
   sim.script('orders', async run => {
     if (has(run, 'order')) {
       // PROTOCOL 7: the order's text, the attached contract and the colleague's card are in the prompt.
-      expect(run.frame).toBe('[crew] 1 message\n\n#m1 order from manager · W-1\n  Build POST /orders.\n--- file work/W-1/contracts/payments.md\n  POST /charges { amount, currency }\n--- card payments\n  payments — (no card yet)')
+      expect(run.frame).toBe(`[crew] 1 message\n\n#m1 order from manager · W-1\n  Build POST /orders.\n--- file work/W-1/contracts/payments.md\n  POST /charges { amount, currency }\n--- card payments\n  payments — (no card yet)\n\n${KEEP}`)
       // The team's first run in an hour went alone until the model answered it; payments runs beside it from then on.
       await sim.until(() => sim.runs.some(one => one.seat === 'payments'), 'the run of payments starts once this one has its first answer')
       expect(await run.send({ kind: 'ask', to: 'payments', text: 'Which currency does a charge take?' })).toStartWith('sent #or1 to payments')
@@ -267,7 +270,7 @@ async function checkout(): Promise<Sim> {
   sim.onMail(async turn => {
     // PROTOCOL 3 Work items: mail cannot start a work item; closing one is the manager's to do.
     expect(sim.office.guardCtx(HOME).mailTurn).toBe(true)
-    expect(await turn.work({ action: 'open', title: 'refunds' })).toBe('Work items are opened only in a turn the boss started. Tell him what you would open.')
+    expect(await turn.work({ action: 'open', title: 'refunds' })).toBe('Work items are opened only in a turn the boss started. Tell them what you would open.')
     expect(await turn.work({ action: 'list' })).toBe('W-1 checkout — 3/3 reported, 8/80 messages')
     expect(await turn.work({ action: 'close', work: 'W-1' })).toBe('W-1 closed')
   })
@@ -517,7 +520,7 @@ describe('what the manager gets at once (PROTOCOL 6 Manager delivery)', () => {
       if (!has(run, 'order')) return
 
       expect(await run.send({ kind: 'escalate', category: 'contract', text: 'Which JSON field holds the currency?' })).toBe(
-        'NOT SENT: this reads as an implementation question; ask the colleague who owns it. If it needs a decision from the manager, send it again with force=true and one sentence why.',
+        'NOT SENT: this reads as an implementation question; ask the colleague who owns it. If it needs a decision from whoever gave you the work, send it again with force=true and one sentence why.',
       )
       expect(await run.send({ kind: 'escalate', category: 'contract', force: true, text: 'Which JSON field holds the currency? Two contracts disagree, so it is yours to decide.' })).toStartWith('sent #or1 to manager')
     })
@@ -790,7 +793,7 @@ describe('failed runs (PROTOCOL 6 Failures)', () => {
     expect(sim.runs).toHaveLength(1)
     await sim.tick(1)
     expect(sim.runs).toHaveLength(2)
-    expect(sim.runs[1]?.frame).toBe(`[crew] 1 message ${AGAIN}\n\n#m1 order from manager · W-1\n  Build the orders part of checkout.`)
+    expect(sim.runs[1]?.frame).toBe(`[crew] 1 message ${AGAIN}\n\n#m1 order from manager · W-1\n  Build the orders part of checkout.\n\n${KEEP}`)
 
     // The second: five minutes.
     expect(wait()).toBe(5 * MINUTE)
@@ -851,7 +854,7 @@ describe('failed runs (PROTOCOL 6 Failures)', () => {
 
     expect(sim.woke('orders')).toEqual(['pa1 m1', 'pa1 m2'])
     expect(frameOf(sim, 'orders', 2)).toBe(
-      `[crew] 2 messages ${AGAIN}\n\n#pa1 ask from payments — answer with send kind=reply re=pa1\n  Which currency?\n\n#m2 order from manager · W-1\n  Build the orders part of checkout, with idempotency keys.`,
+      `[crew] 2 messages ${AGAIN}\n\n#pa1 ask from payments — answer with send kind=reply re=pa1\n  Which currency?\n\n#m2 order from manager · W-1\n  Build the orders part of checkout, with idempotency keys.\n\n${KEEP}`,
     )
     expect(sim.open()).toEqual([])
   })
@@ -1192,7 +1195,7 @@ describe('the office starts again (PROTOCOL 1 Lifecycle, PROTOCOL 6 Failures)', 
 
     await sim.tick(30 * SECOND)
     expect(sim.woke('orders')).toEqual(['m1', 'm1'])
-    expect(frameOf(sim, 'orders', 2)).toBe(`[crew] 1 message ${AGAIN}\n\n#m1 order from manager · W-1\n  Build the orders part of checkout.`)
+    expect(frameOf(sim, 'orders', 2)).toBe(`[crew] 1 message ${AGAIN}\n\n#m1 order from manager · W-1\n  Build the orders part of checkout.\n\n${KEEP}`)
     expect(sim.woke('payments')).toEqual(['m2'])
     expect(sim.woke('inventory')).toEqual(['m3'])
     // Every report reached the manager, each one once.
@@ -1643,7 +1646,7 @@ describe('the boss’s hand on the team (PROTOCOL 6 Roster, PROTOCOL 10 Commands
     expect(await wrote(sim)).toEqual(['notice office→orders', 'notice office→manager (urgent)', 'notice office→manager'])
     // The manager hears of the order that is gone at once, and with it that the team changed.
     expect(sim.handed[0]?.ids).toEqual(['o2', 'o3'])
-    expect(sim.handed[0]?.frame).toStartWith('[crew] 2 messages\n\n#o2 notice from office\n  payments was let go. Its open orders: W-1 #m2.\n\n#o3 notice from office\n  the team changed')
+    expect(sim.handed[0]?.frame).toStartWith('[crew] 2 messages\n\n#o2 notice from office\n  payments was let go. Give its open orders to somebody else: W-1 #m2.\n\n#o3 notice from office\n  the team changed')
     expect(sim.woke('orders')).toEqual(['m1', 'o1'])
     expect(sim.handed.flatMap(one => one.ids)).toEqual(['o2', 'o3', 'or2'])
     expect(sim.open()).toEqual([])
@@ -1668,7 +1671,7 @@ describe('the boss’s hand on the team (PROTOCOL 6 Roster, PROTOCOL 10 Commands
     expect(sim.office.view().rows.map(row => row.name)).toEqual(['manager'])
     expect(sim.open()).toEqual([])
     expect(sim.host().inflight).toEqual({})
-    expect(sim.handed[0]?.frame).toStartWith('[crew] 2 messages\n\n#o1 notice from office\n  orders was let go. Its open orders: W-1 #m1.')
+    expect(sim.handed[0]?.frame).toStartWith('[crew] 2 messages\n\n#o1 notice from office\n  orders was let go. Give its open orders to somebody else: W-1 #m1.')
   })
 
   test('pause: a paused seat’s mail waits; resume runs it', async () => {
@@ -1836,6 +1839,48 @@ describe('crew.json edited by hand (PROTOCOL 2 Files, PROTOCOL 6 Roster)', () =>
     expect(sim.crew().members).toHaveLength(3)
   })
 
+  /** The boss saves the file, and the office looks a few times. */
+  async function byHand(sim: Sim, change: Partial<ReturnType<Sim['crew']>> | string): Promise<void> {
+    await sim.sys.write(sim.paths.crew, typeof change === 'string' ? change : `${JSON.stringify({ ...sim.crew(), ...change }, null, 2)}\n`)
+    for (let looks = 0; looks < 3; looks++) await sim.tick(5 * SECOND)
+  }
+
+  test('a slip in the file: what it said when it could be used last holds, the boss reads so once, and mended it counts', async () => {
+    const sim = await simOf({ members: ['orders'] })
+    const said = (): string[] => sim.shown.lines.filter(line => line.includes('cannot be used'))
+
+    await byHand(sim, { serviceDoc: 'docs/ONE.md' })
+    await byHand(sim, '{ "v": 1, "product": "shop",, }')
+    expect(said()).toEqual([`${sim.paths.crew} cannot be used: the settings before it hold, and the next change of one writes over it.`])
+    // The setting of the edit before, not the one the office itself wrote last.
+    expect(sim.crew().serviceDoc).toBe('docs/ONE.md')
+    expect(sim.sys.files.get(sim.paths.crew)).toBe('{ "v": 1, "product": "shop",, }')
+    await byHand(sim, { serviceDoc: 'docs/TWO.md' })
+    expect([sim.crew().serviceDoc, said().length]).toEqual(['docs/TWO.md', 1])
+    await byHand(sim, 'no')
+    expect(said()).toHaveLength(2)
+    // A command changes a setting: the file is whole again, and nothing more is said.
+    expect(await sim.office.pause('orders', true)).toBe('orders: paused')
+    await sim.tick(5 * SECOND)
+    expect(JSON.parse(sim.sys.files.get(sim.paths.crew) ?? '')).toMatchObject({ serviceDoc: 'docs/TWO.md', members: [{ name: 'orders' }] })
+    expect(said()).toHaveLength(2)
+  })
+
+  test('held by another program in the moment it is looked at: the edit counts from the next look on, and nothing is said', async () => {
+    const sim = await simOf({ members: ['orders'] })
+    let closed = true
+
+    await byHand(sim, { serviceDoc: 'docs/ONE.md' })
+    sim.sys.onRead((path, stored) => (closed && path === sim.paths.crew ? undefined : stored))
+    await sim.sys.write(sim.paths.crew, JSON.stringify({ ...sim.crew(), serviceDoc: 'docs/TWO.md' }))
+    await sim.tick(5 * SECOND)
+    expect(sim.crew().serviceDoc).toBe('docs/ONE.md')
+    closed = false
+    await sim.tick(5 * SECOND)
+    expect(sim.crew().serviceDoc).toBe('docs/TWO.md')
+    expect(sim.shown.lines.filter(line => line.includes('cannot be used'))).toEqual([])
+  })
+
   test('a work item closed in the file is settled the same way: its open items are closed, its mail is dropped, nobody is woken for it', async () => {
     const sim = await simOf({ members: ['orders', 'payments'] })
 
@@ -1930,6 +1975,23 @@ describe('files the office cannot work with (PROTOCOL 2 Reader rules, PROTOCOL 8
     await sim.tick(5 * SECOND)
     expect(sim.office.view().halted).toBe('')
     expect(sim.sys.spawned.map(req => req.argv[0])).toEqual(['/opt/claude/bin/claude'])
+    expect(sim.woke('orders')).toEqual(['m1'])
+    expect(sim.open()).toEqual([])
+  })
+
+  test('a claude that did not answer at the start is asked again within a minute, and not at every look', async () => {
+    const init: Parameters<typeof simOf>[0] = { members: ['orders'], claude: '/opt/claude/bin/claude' }
+    const sim = await simOf(init)
+
+    sim.script('orders', diligent)
+    await feature(sim, ['orders'])
+    expect(sim.office.view().halted).toBe('claude not found — set claudePath in crew.json')
+
+    delete init.claude
+    await sim.tick(5 * SECOND)
+    expect(sim.sys.spawned).toEqual([])
+    await sim.pass(MINUTE)
+    expect(sim.office.view().halted).toBe('')
     expect(sim.woke('orders')).toEqual(['m1'])
     expect(sim.open()).toEqual([])
   })
@@ -2050,7 +2112,7 @@ describe('the boss’s prompt carries held mail (PROTOCOL 6 Manager delivery)', 
 
   // The first block: the line the protocol gives it, then the held report as a frame shows a message.
   const carries = (block: string | undefined): void => {
-    expect(block).toStartWith('Team mail the boss has not seen; his message does not answer it.\n\n#or1 report from orders · W-1')
+    expect(block).toStartWith('Team mail the boss has not seen; their message does not answer it.\n\n#or1 report from orders · W-1')
     expect(block).toEndWith('\n  Did what m1 asked.')
   }
 
@@ -2167,7 +2229,7 @@ describe('what a member knows of its colleagues (PROTOCOL 7)', () => {
     await sim.boss(async manager => {
       expect(await manager.send({ kind: 'order', to: 'orders', work: 'W-1', text: 'And gift cards.' })).toStartWith('sent #m3 to orders')
     })
-    expect(frameOf(sim, 'orders', 3)).toBe('[crew] 1 message\n\n#m3 order from manager · W-1\n  And gift cards.')
+    expect(frameOf(sim, 'orders', 3)).toBe(`[crew] 1 message\n\n#m3 order from manager · W-1\n  And gift cards.\n\n${KEEP}`)
   })
 })
 
@@ -2213,7 +2275,7 @@ test('PROTOCOL 6 Failures: “sent again” marks a batch that goes again, not n
   })
   expect(sim.runs).toHaveLength(2)
 
-  expect(sim.runs[1]?.frame).toBe('[crew] 1 message\n\n#m2 order from manager · W-1\n  One more endpoint.')
+  expect(sim.runs[1]?.frame).toBe(`[crew] 1 message\n\n#m2 order from manager · W-1\n  One more endpoint.\n\n${KEEP}`)
 })
 
 describe('a step that fails halfway leaves nothing half done (found by the correctness review: one refused write each)', () => {

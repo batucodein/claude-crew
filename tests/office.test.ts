@@ -329,8 +329,8 @@ describe('crew.json (PROTOCOL 2: written twice, the file then its .bak)', () => 
 
     await expect(saveCrew(dying, OFFICE, { ...crew, serviceDoc: 'docs/NEW.md' })).rejects.toThrow('killed')
 
-    // One generation is lost, the crew is not.
-    expect(await loadCrew(fake, OFFICE)).toEqual({ state: 'ok', crew })
+    // One generation is lost, the crew is not. Whoever reads it is told which file could not be used.
+    expect(await loadCrew(fake, OFFICE)).toEqual({ state: 'ok', crew, spare: CREW })
   })
 
   test('round trip: state ok', async () => {
@@ -393,7 +393,7 @@ describe('crew.json (PROTOCOL 2: written twice, the file then its .bak)', () => 
     // A hand edit gone wrong, or a writer that died half-way.
     sys.files.set(CREW, '{"v":1,"product":"shop",,}')
 
-    expect(await loadCrew(sys, OFFICE)).toEqual({ state: 'ok', crew })
+    expect(await loadCrew(sys, OFFICE)).toEqual({ state: 'ok', crew, spare: CREW })
     expect(sys.logs).toEqual(['/Users/b/crew/shop/crew.json is not usable; read /Users/b/crew/shop/crew.bak.json'])
 
     // Each caller gets a value of its own.
@@ -401,7 +401,7 @@ describe('crew.json (PROTOCOL 2: written twice, the file then its .bak)', () => 
 
     if (first.state === 'ok') first.crew.members.pop()
 
-    expect(await loadCrew(sys, OFFICE)).toEqual({ state: 'ok', crew })
+    expect(await loadCrew(sys, OFFICE)).toEqual({ state: 'ok', crew, spare: CREW })
   })
 
   test('crew.json is given its three retries before the .bak is asked', async () => {
@@ -422,7 +422,8 @@ describe('crew.json (PROTOCOL 2: written twice, the file then its .bak)', () => 
 
     // Caught mid-write three times, whole on the fourth read: the newer file wins and the .bak is never opened.
     expect(await loadCrew(sys, OFFICE)).toEqual({ state: 'ok', crew })
-    expect(asked).toEqual([CREW, CREW, CREW, CREW])
+    // (The positions are a file of their own, read behind it.)
+    expect(asked.filter(path => !path.startsWith('/Users/b/crew/shop/.crew/modules.'))).toEqual([CREW, CREW, CREW, CREW])
     expect(sys.clock.now).toBe(NOON + 150)
   })
 
@@ -445,7 +446,7 @@ describe('crew.json (PROTOCOL 2: written twice, the file then its .bak)', () => 
 
     for (const text of ['{"v":2,"product":"shop"}', '[]', '7', 'null', '{"v":1}']) {
       sys.files.set(CREW, text)
-      expect(await loadCrew(sys, OFFICE)).toEqual({ state: 'ok', crew })
+      expect(await loadCrew(sys, OFFICE)).toEqual({ state: 'ok', crew, spare: CREW })
     }
   })
 

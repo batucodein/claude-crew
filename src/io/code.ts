@@ -1501,7 +1501,7 @@ export function codeOf(sys: Sys): Code | undefined {
 
     const rows = await log(STORE, ['--no-walk', ...gone.map(one => one.commit)])
 
-    if (rows.length !== new Set(gone.map(one => one.commit)).size) return { error: 'what he took back could not be read' }
+    if (rows.length !== new Set(gone.map(one => one.commit)).size) return { error: 'what was taken back could not be read' }
 
     const walked = await git(STORE, ['rev-list', head, '--not', live, '--'])
     const ahead = new Set(walked.stdout.split(/\r?\n/))

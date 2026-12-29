@@ -592,3 +592,92 @@ export async function dropBranch(sys: Sys, source: string, branch: string): Prom
 export async function forgetTree(sys: Sys, source: string, path: string): Promise<boolean> {
   return (await sys.there(path)) === false && (await git(sys, source, ['worktree', 'remove', '--force', '--force', path], LOSS_MS)).code === 0
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// The files that notes name (PROTOCOL 22): which content they have on the disk, and which in the last commit
+// ---------------------------------------------------------------------------------------------------------------
+
+/** What each of these two questions may take: they stand beside the cycle, and the next look asks again. */
+const IDS_MS = 10_000
+/** How many characters of paths one command takes: Windows cuts a command line at 32,767. */
+const LINE_CHARS = 16_000
+
+function inLines(paths: readonly string[]): string[][] {
+  const lines: string[][] = []
+  let room = 0
+
+  for (const path of new Set(paths)) {
+    if (path.length + 1 > room) {
+      lines.push([])
+      room = LINE_CHARS
+    }
+
+    lines[lines.length - 1]?.push(path)
+    room -= path.length + 1
+  }
+
+  return lines
+}
+
+/**
+ * The id git gives the content of each file as it lies on the disk, by its path below `folder`; '' for a path where no file
+ * lies. Git makes it and not Crew: the line ends of a checkout and a filter belong to it. Undefined when git did not say:
+ * one file it cannot open ends the whole command.
+ */
+export async function idsOnDisk(sys: Sys, folder: string, paths: readonly string[]): Promise<Map<string, string> | undefined> {
+  const ids = new Map<string, string>()
+  const there: string[] = []
+
+  for (const path of new Set(paths)) {
+    if ((await sys.real(join(folder, path)))?.kind === 'file') there.push(path)
+    else ids.set(path, '')
+  }
+
+  for (const some of inLines(there)) {
+    const out = await git(sys, folder, ['hash-object', '--', ...some], IDS_MS)
+    const lines = out.stdout.trimEnd().split(/\r?\n/)
+
+    if (out.code !== 0 || lines.length !== some.length || !lines.every(line => /^[0-9a-f]{40,64}$/.test(line))) return undefined
+
+    some.forEach((path, at) => ids.set(path, lines[at] ?? ''))
+  }
+
+  return ids
+}
+
+/**
+ * The id of each file in the last commit of the working tree `folder` lies in, by its path below `folder`; a path that is
+ * not in it is left out. Undefined when git did not say (no commit yet, no repository): that is not the same as absent.
+ */
+export async function idsInHead(sys: Sys, folder: string, paths: readonly string[]): Promise<Map<string, string> | undefined> {
+  const answers = new Map<string, string>()
+
+  for (const some of inLines(paths)) {
+    // Without `-z` a name with other letters than a-z comes back in quotes and numbers. From inside a folder below the top the paths are read, and answered, below that folder.
+    const out = await sys.exec([GIT, '-C', folder, 'ls-tree', '-z', 'HEAD', '--', ...some], { timeoutMs: IDS_MS })
+
+    if (out.code !== 0 || out.cut === true) return undefined
+
+    for (const entry of out.stdout.split('\0')) {
+      const [, id, name] = /^\d+ \w+ ([0-9a-f]{40,64})\t([\s\S]+)$/.exec(entry) ?? []
+
+      if (id !== undefined && name !== undefined) answers.set(name.normalize('NFC'), id)
+    }
+  }
+
+  // Git on a Mac answers a name with its accents composed, whichever way it was asked.
+  return new Map(
+    paths.flatMap(path => {
+      const id = answers.get(path.normalize('NFC'))
+
+      return id === undefined ? [] : [[path, id] as const]
+    }),
+  )
+}
+
+/** The short commit the working tree of `folder` stands on, for the note that is written there; '' in a repository without one, and where git does not say. One command, 5 s at most. */
+export async function shortHead(sys: Sys, folder: string): Promise<string> {
+  const said = await git(sys, folder, ['rev-parse', '--short', 'HEAD'], 5000)
+
+  return said.code === 0 ? said.stdout.trim() : ''
+}

@@ -21,7 +21,7 @@ function desk(rights: RightsRow[]) {
   const kept: GearRow[][] = []
   const hands: (Hand | undefined)[] = []
   const memo: RightsPort['memo'] = {}
-  const at = { ui: { tab: 'permissions', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } as PaneUi, rights, office: true, gearFails: false }
+  const at = { ui: { tab: 'permissions', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [], book: '', note: '', picking: null, naming: false, older: 0, leaf: 0 } as PaneUi, rights, office: true, gearFails: false }
   const office = {
     press: async (verb: 'allow' | 'deny', name: string, items: readonly Item[]) => (calls.push([verb, name, ...items.map(itemWord)]), verb === 'allow' ? 'given' : 'taken'),
     gear: async () => {

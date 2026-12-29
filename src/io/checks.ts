@@ -18,14 +18,14 @@
 
 import { launchArgv } from '../core/config'
 import { basename, isUnder, join, key, resolve } from '../core/paths'
-import { complaints, errorsOf, failedTwice, failuresText, keptOf, keptText, lastFile, newFailures, readStart, readSuite, removedTests, standInText, startedOf, threwIn, trialBooks, trialCounters, trialName, trialText, trialTime, troubleOf } from '../core/suite'
+import { complaints, errorsOf, failedTwice, failuresText, keptOf, keptText, lastFile, newFailures, readStart, readSuite, removedTests, standInText, startedOf, threwIn, tooMany, trialBooks, trialCounters, trialName, trialText, trialTime, troubleOf } from '../core/suite'
 import type { Suite } from '../core/suite'
 import { emptySync } from '../core/sync'
 import { clean, clip, firstLine, uuid } from '../core/text'
 import type { CrewFile, Platform, Sys } from '../core/types'
 import { launcherFile } from '../core/window'
 import { isWindowsHome } from './claude'
-import { loadCrew, loadHost, officePaths, saveCrew } from './office'
+import { loadCrew, loadHost, officePaths, saveCrew, saveModules } from './office'
 import { end as endAll } from './procs'
 import { writeSync } from './refs'
 import { platformOf, writeScript } from './window'
@@ -70,7 +70,7 @@ const VALIDATE_MS = 120_000
 const START_MS = 60_000
 /** The launcher starts a program that ends at once. */
 const LAUNCHER_MS = 20_000
-/** The longest the engine lets a command run that is waited for; the suite takes half a minute. */
+/** The longest the engine lets a command run that is waited for; the suite takes a minute or two. */
 const SUITE_MS = 600_000
 /** How often a running command's time is looked at. */
 const LOOK_MS = 1000
@@ -491,6 +491,8 @@ export function checksOf(sys: Sys, claude: string[]): Checks {
     const { crew, renamed } = trialBooks(input.books.crew, { office, claude: standIn?.program ?? (claude.length === 1 ? (claude[0] ?? null) : null), terminal: standIn === undefined ? null : [standIn.program], next: uuid })
     const { host, ledger } = input.books
 
+    // Who stands under which submanager is a file of its own, and part of what the changed Crew has to work on.
+    if (crew.modules !== undefined) await saveModules(sys, office, crew.modules)
     await saveCrew(sys, office, crew)
     if (host !== undefined) await sys.write(paths.hostFile, trialText(host, renamed))
     if (ledger !== undefined) await sys.write(paths.ledger, trialText(ledger, renamed))
@@ -535,13 +537,13 @@ export function checksOf(sys: Sys, claude: string[]): Checks {
 
   /** What a start showed that speaks against it: its end, a tool that is not there, a line that says the office does not work. Undefined when nothing does. */
   function faultOf(end: Ran & { errors: string[] }, needs: string[]): string | undefined {
-    const { tools, said } = readStart(end.stdout)
+    const { tools, said, failed } = readStart(end.stdout)
     const trouble = troubleOf(said)
     const missing = needs.filter(name => !tools.includes(name))
     const what =
       end.late ? `it did not end within ${START_MS / 1000} seconds`
       : end.code === -1 ? 'it could not be started'
-      : tools.length === 0 && said.length === 0 ? 'Crew did not start: none of its tools is there and it printed no line'
+      : tools.length === 0 && said.length === 0 ? `Crew did not start: none of its tools is there${failed === undefined ? ' and it printed no line' : ''}`
       : trouble !== undefined ? `it says: ${firstLine(trouble, 300)}`
       : end.code !== 0 ? `it ended with exit code ${end.code ?? 'none'}`
       : missing.length > 0 ? `it has no tool ${missing.map(name => `\`${name}\``).join(', ')}`
@@ -559,7 +561,8 @@ export function checksOf(sys: Sys, claude: string[]): Checks {
 
   /** A fault with what the start left to read: Crew's lines, its errors, and what the program itself complained about. */
   function withSeen(what: string, end: Ran & { errors: string[] }): string {
-    const seen = [...readStart(end.stdout).said, ...end.errors, ...end.stderr.split('\n')].filter(line => line.trim() !== '').join('\n')
+    const { said, failed = '' } = readStart(end.stdout)
+    const seen = [...said, failed, ...end.errors, ...end.stderr.split('\n')].filter(line => line.trim() !== '').join('\n')
 
     return `${what}.${seen === '' ? '' : `\nWhat it said:\n${clip(clean(seen), 1200)}`}`
   }
@@ -712,7 +715,8 @@ export function checksOf(sys: Sys, claude: string[]): Checks {
     const wrong = await invalid(root, room(next))
 
     if (wrong !== undefined) {
-      if ((await invalid(root, room(base))) === undefined) return { refused: `\`claude plugin validate --strict\` fails on the changed Crew. Mend this and call release again:\n${wrong}` }
+      // That Crew has too many files for its look at the types is no fault of a change, and neither is what the version before has too.
+      if (!tooMany(wrong) && (await invalid(root, room(base))) === undefined) return { refused: `\`claude plugin validate --strict\` fails on the changed Crew. Mend this and call release again:\n${wrong}` }
 
       known++
     }

@@ -21,8 +21,9 @@ DevOps") is newer than all of these. It was run with the real model on macOS (Cl
 ticket from the MCP server it was given, pushed its branch and opened a pull request; another one without that permission
 did its part and said what is left for the boss. `gh` was a stand-in there. How Crew reads commands was compared with
 what `gh`, `az`, bash, zsh and PowerShell 7 themselves make of them. No command reached a real GitHub or Azure DevOps,
-and nothing of it was run on Windows. The part of Claude Code Crew builds on (plugins with a hooks module) is early
-access and may change between releases.
+and nothing of it was run on Windows. Submanagers and what the crew remembers are the newest parts; one day of work was done
+with them and the real model on macOS (Claude Code 2.1.358), and nothing on Windows: "What was run" in their sections says
+more. The part of Claude Code Crew builds on (plugins with a hooks module) is early access and may change between releases.
 
 Words used on this page: the **office** is the mod's own code inside the manager's terminal. It routes mail, wakes
 members and keeps the books, and it never calls a model. A **seat** is a place on the team: the manager's, or one
@@ -48,7 +49,7 @@ is one thing you asked the manager for: every order, branch and cost of that req
    └────────┘ └────────┘ └──────────┘   its own notes; they write to each other, the manager's model never reads that
 ```
 
-\* A member hired with `--custom` has no repo: its desk is a plain folder for its notes.
+\* A member hired with `--custom` has no repo: its desk is a plain folder for its files.
 
 The examples on this page use Windows paths. On macOS and Linux everything is the same with `/` paths; the launcher
 file is then `open-<product>.command` (macOS) or `open-<product>.sh` (Linux) instead of `.cmd`.
@@ -57,8 +58,10 @@ file is then `open-<product>.command` (macOS) or `open-<product>.sh` (Linux) ins
 
 You need Claude Code 2.1.340 or newer and Git 2.31 or newer (on Windows: Git for Windows, on `PATH`). 2.1.340 is the
 oldest one this version was run with. Older ones do not know everything the pane is drawn with, and those up to 2.1.330 do
-not load Crew at all: `claude --version` says which one you have, `claude update` brings the newest. Crew's own fetch ("Fetching") uses switches of a newer git: on a git that does not know one of
-them you read `fetching needs git 2.41 or newer` and everything else works. Only git 2.50.1 was run.
+not load Crew at all: `claude --version` says which one you have, `claude update` brings the newest. The newest is worth it:
+up to 2.1.341, when a conversation was compacted in the middle of a member's run, the member's next run began with all of
+it again. Crew's own fetch ("Fetching") uses switches of a newer git: on a git that does not know one of them you read
+`fetching needs git 2.41 or newer` and everything else works. Only git 2.50.1 was run.
 
 **From GitHub.** At the prompt of a Claude Code session in a terminal:
 
@@ -84,9 +87,11 @@ Both lines were run on macOS (Claude Code 2.1.358, with the marketplace in a fol
 with this version, with the same members and conversations. They were not run on Windows yet. A clone is updated with
 `git pull` in its folder.
 
-This is version 0.1.7. The pane has a new look: all members in one screen, whoever needs you first, and the details of one
-beside or under them. The menus write the numbers of the models and what each default is, and a limit can be typed ("The
-pane"). Since 0.1.6 you can turn off the questions that stand before the manager's commands ("Commands in plain
+This is version 0.2.0. Two things are new. A **submanager** leads the services of one module, between the manager and its
+members, when you want one ("Submanagers"). And the crew **remembers**: what a member found out, what the team shares and
+what was decided is kept as text files and given to each new conversation ("What the crew remembers"). An office made with an
+older version goes on with the same members and conversations. 0.1.7 gave the pane its look: all members in one screen, whoever
+needs you first, and the details of one beside or under them ("The pane"). Since 0.1.6 you can turn off the questions that stand before the manager's commands ("Commands in plain
 words", Turning the questions off); until you do, a crew asks as before. 0.1.5 was the first in which a member that you
 let go takes its files with it, `/crew delete` removes a whole crew, and every
 command that deletes something asks first ("Let a member go, or delete a crew"). 0.1.4 was the first in which you say
@@ -140,7 +145,7 @@ C:\Users\you\crew\shop\              the office
 ├─ manager\                          the manager's terminal starts here
 └─ members\
    └─ orders\                        one folder per member
-      ├─ SERVICE.md                  the member's own notes about its service
+      ├─ SERVICE.md                  what the member wrote about its service
       └─ repo\                       the member's copy of your repo (a git worktree, see "Hire")
 ```
 
@@ -274,7 +279,7 @@ working.
 |---|---|
 | Its folder `members\orders`: the copy of your repository, `SERVICE.md`, whatever git ignores there, and anything else that lies in that folder | Your own folder of the repository with every file, branch, remote and setting in it |
 | The entry of its copy in your repository (`git worktree list`), and a branch of its whose commits are also somewhere else (in another branch of yours, on the server, in a tag) | A branch of its with commits that are nowhere else. The question and the answer name it |
-| Its card, its mail, its window script, the texts of its first order | The texts of work items, its lines in `/crew spend`, and its name: a name is not used twice |
+| Its card, its notes, its mail, its window script, the texts of its first order | The texts of work items, what it shared of its notes, its lines in `/crew spend`, and its name: a name is not used twice (that of a submanager can be) |
 | Its conversation, with what Claude Code keeps for its folders | Your own conversations in your own folder |
 | Your instructions and hooks that are for this member alone | Those for several members, without its name |
 
@@ -552,6 +557,183 @@ its extension `azure-devops` 1.0.13) asked a stand-in for the server for.
 Ask the manager in plain words: *"Add discount codes to checkout."* It finds the affected services, writes a plan and
 a contract, and sends each member an order. They build on their branches, ask each other what they need, and report.
 
+## Submanagers: a lead for each module
+
+Only when you want them. A crew without submanagers works as it always did, and nothing of this section happens in it.
+
+**One example.** Your shop has 20 services in four modules. The module billing is `payments`, `invoices`, `refunds` and
+`tax`, and most wishes about money touch two or three of them at once. You give them a lead:
+
+```
+/crew submanager billing payments,invoices,refunds,tax
+
+billing leads payments, invoices, refunds and tax. It costs nothing until its first work.
+```
+
+`billing` is a session of its own, and it stands between the manager and the four. You say to the manager: *"split
+refunds by line"*. Then this happens:
+
+```
+you ──► manager ──► billing ──► payments   "payments: …"        each works in its own copy
+                       │   └──► invoices   "invoices: …"
+                       ▼
+        reads the code where the two results meet; what does not fit goes back
+                       ▼
+        one report to the manager, with the first line of each member's own report under it
+```
+
+The manager gives one order and reads one report. What you typed goes along with the order to the submanager and with
+each order it gives (a member reads the first 600 characters of it), so nobody works only from a retold version of your
+wish.
+
+**When it pays, and when not.** Work that goes through a submanager costs at least two runs more, on a strong model: one
+to split it and one to check it. It pays where one wish often touches several services of a module. For a wish about one
+service it brings nothing, so the manager orders that member itself, as before. Many members alone are no reason for
+one: the list of 45 members, which the manager reads, is about 1,400 tokens.
+
+**Who does what:**
+
+| | |
+|---|---|
+| You | Talk to the manager as before. Or open the submanager's own window (`/crew talk billing`) and give it work there: Crew opens a work item with your words, and the manager reads one line about it. Close that window when you have given the work: as long as it is open, the reports of its members wait, and after a quarter of an hour their questions go to the manager |
+| The manager | Orders the submanager where a wish touches two or more services of its module. For one service it orders the member. An order to a second member of the same module in the same work item is refused, with the way: order the submanager |
+| The submanager | Splits, orders its own members, answers their questions, reads their code, checks that the parts fit, reports. It passes on what it cannot decide |
+| A member | Works as always. It reports to whoever gave it the work, and asks there |
+
+**What a submanager may do.** It reads the copies, the documents and the notes of its members, and the work items it has
+a part in. It writes in its own folder and in `work\W-3\modules\billing\`, the files that go with its orders. It has no
+shell and changes no code. It starts on opus with effort high (`/crew set billing model=…` changes that). What a member
+may be allowed, it may be allowed too, with `/crew allow billing <permission>`: from then on it stands in the tab
+`Permissions` of the pane. Its own document is `members\billing\MODULE.md`: who does what in the module, how the work runs through,
+what others get. It writes that before it splits its first order.
+
+**Members change their places** as you like, one at a time or several. Say your crew has a second submanager, `sales`,
+and `orders` stands under it and works on W-3, which `sales` gave it:
+
+```
+/crew move orders billing          orders stands under billing. W-3 stays with sales: /crew hand orders W-3.
+/crew move tax,cart manager        tax and cart stand under the manager.
+```
+
+What a move does, and what it leaves alone:
+
+| | |
+|---|---|
+| New work | Comes from the new lead from now on |
+| Work that runs | Stays with whoever gave it until it is reported. `/crew hand orders W-3` moves this one piece to the new lead: its report and its open questions go there, and everybody concerned reads one line |
+| The member's conversation, copy, branches, card, permissions | Stay as they are |
+| Notes and decisions | From now on the member reads the notes and decisions of the new module. It also goes on reading those of the old module for as long as it has work from there ("What the crew remembers") |
+| There and back again before its next mail | Nobody is told anything |
+
+Nobody is woken for a move, and no run is stopped. Each seat reads where it stands with its next mail.
+
+A new service can stand under a submanager from the start: `/crew hire C:\code\shop-refunds refunds --under billing`.
+The submanager is told of it once the new member has learned its repository.
+
+**To let a submanager go:** `/crew fire billing`, or `/crew fire billing sales` when another submanager takes over (else
+the manager does). You are asked first, with the names of its members and its open work. Its members stay on the team.
+What it gave, the reports and the questions that wait for it, and its open work go to whoever takes over. What it knew
+stays as `work\modules\billing.md`, and the notes and decisions of the module stay for those who stood in it.
+
+**When a submanager cannot work** (paused, at its limit, failing, or its own window is open), its members' work goes on.
+A question that waits for it goes to the manager after a quarter of an hour, and the manager can order its members
+itself meanwhile.
+
+**Where it is kept:** `.crew\modules.json` in the office, each submanager with the names of its members, and a second
+copy beside it (`modules.bak.json`). When you change the file by hand and Crew cannot use it, the positions before it hold,
+and Crew says so. When neither can be read, the pane says `positions unreadable: <path>` and nobody can be moved until the
+file is right again; mail goes on. An older Crew does not know the file and leaves it alone: it treats a submanager as a
+member without a repository.
+
+**What it does not do.** There is one level: a submanager leads members, never another submanager. A member stands under
+one lead. Crew never makes a submanager or moves a member on its own; the manager can do it when you say so, and Crew
+asks you first.
+
+**What was run.** One day of work with the real model on macOS (Claude Code 2.1.358; Sonnet, the submanager on Opus): three
+small services, two of them in a module. The submanager split a wish for both, read their code, and reported that a wrong price
+was now charged where it had been refused before; the manager repaired its plan. A wish typed in the submanager's own window
+became a work item. In the end both services agreed to the cent, and the day came to $1.86 at list price. A crew that was made
+with 0.1.7 was updated and then given a submanager, also with the real model: both members, hired before there was such a
+thing, did what it ordered and reported to it. Moving members,
+handing work over, letting a submanager go, questions that wait, and the windows were run in real sessions with a stand-in for
+the model. Nothing of it was run on Windows or Linux.
+
+## What the crew remembers
+
+A conversation ends one day, and what it had understood ends with it. So a member writes down what the code does not
+show, one fact in one sentence, and its next conversation begins with that.
+
+**One example.** `orders` finds out why a test fails: the payment provider refuses a difference of one cent, so a
+discount has to be rounded for each line. It keeps a note:
+
+```
+Discounts are rounded per line, not per order.
+
+why       The payment provider adds up the lines and refuses a difference of one cent.
+where     src/pricing.ts · roundLine
+for       payments
+from      orders · W-3 · 2026-12-26 15:04Z · bff67ce · mail
+```
+
+Next month its conversation is a new one, and its first mail has the line `14 Discounts are rounded per line, not per
+order. (src/pricing.ts)`. The word `for` proposes the note for others. The manager reads the proposal with its next
+prompt and says yes or no. After a yes it is a shared note, `shared 7`. `payments` has it with its next mail, and so has
+every other member: a crew without submanagers has one list for everybody. From then on `orders` reads it in that list,
+and no longer among its own notes.
+
+**Three kinds:**
+
+| | What it is | Who writes it | Who is given it |
+|---|---|---|---|
+| **Notes** | What one member found out: a reason, a quirk of a service or a machine, what went wrong and why | The member | That member |
+| **Shared notes** | What others need too. There is one list for everybody, and with submanagers one for each module besides | A member proposes it. The manager says yes for everybody's list, a submanager for the list of its module; both can write there themselves | Everybody, or whoever stands in that module |
+| **Decisions** | What was decided and has to hold tomorrow | The manager; a submanager for its module | The members it is about |
+
+A decision that you made yourself is kept with your own words in it, and Crew checks that you typed them. No model
+replaces or drops it unless you say so again in your own words; you can drop it with `/crew drop decision 3`.
+
+**When it is read.** A new conversation is given all of it with its first prompt: its own notes, the shared ones, the
+decisions, newest first, at most 100 lines of each. After that nothing, until something changes: then the shared notes
+and the decisions come once more as whole lists, with a mail that was due anyway. Nobody is woken for a note. After a
+compaction, and after a `/rewind`, each reader gets its lists again.
+
+**The code is right.** The list of a member's own notes says so to the model, and a note about a file gets a mark when
+that file has changed since (`its file changed since`; the pane says `may be old`). The member looks, and writes the
+note again or drops it. Crew asks git about that, not a model.
+
+**When a member changes its mind.** It writes a note again or drops it after that note was shared. Then the shared one
+is marked `in doubt` until whoever keeps that list says yes or no to the change.
+
+**What you see and do:**
+
+| | |
+|---|---|
+| The tab `Notes` of the pane | A row for each book: `Shared`, `Decisions`, each member. Enter opens it, Enter on a note opens the whole note with its buttons: `Accept` and `Refuse` for a proposal, `Drop` for any other, and `Share` too for a member's own note that is not shared yet |
+| `/crew notes` · `/crew notes orders` · `/crew notes shared` · `/crew notes decisions` | The books and how much each holds; one of them; every shared note, or every decision, those of the modules too |
+| `/crew sheet` | What a new conversation of the manager's is given: open work, what waits for it, the modules, decisions, shared notes, proposals |
+| `/crew share orders 14` · `/crew refuse orders 14` | Your own yes or no to a proposal. `share` also takes a note that nobody proposed, or one that was refused before |
+| `/crew drop orders 14` · `/crew drop shared 6` · `/crew drop decision 3` | Takes one out, after a question. Of a member's own note its writer is told with its next mail; of a shared note or a decision everybody who had it gets the lists anew, without it |
+
+You can also say it to the manager: *"remember that the old codes stay valid until January"*, *"what do we know about
+rounding?"*
+
+**What Crew does not do.** No model reads, sorts or sums up notes in the background, and there is no search by meaning:
+a note is found because it stands in a list its reader has. A note holds one sentence of 160 characters, a reason and a
+place. What looks like a key or a password is refused; that is a seat belt, not a wall. Claude Code's own memory
+(`MEMORY.md` of a folder) is not given to the seats of a crew, the manager's included, so that there is one memory and
+not two; your `CLAUDE.md` files are read as ever.
+
+**Where it lies:** `.crew\notes\orders\14.md`, `.crew\notes\_shared\6.md`, `.crew\notes\_decisions\3.md`: plain text,
+one file for each, written once and never changed. `/crew fire` deletes the notes of that member; what it shared stays.
+What was dropped and refused stands in `.crew\notes\state.json`. When a file there cannot be read, the pane says `notes
+unreadable: <path>` and nobody is given a list until it can: else what you dropped would come back.
+
+**What was run.** On the day with the real model that "Submanagers" describes, a member kept a note of its own, the submanager
+shared one with its module and dropped it when it was no longer so, and the manager and the submanager each kept a decision with
+the words that had been typed to them. The manager followed one of them in its next conversation. Proposals, refusals, the mark
+of a changed file, and what comes again after a clear, a compaction, a `/rewind` or a run that failed were run in real sessions
+with a stand-in for the model. Nothing of it was run on Windows or Linux.
+
 ## The pane
 
 `/crew` opens the pane. In Claude Code's fullscreen layout (`"tui": "fullscreen"` in your settings; the layout Crew
@@ -562,7 +744,7 @@ yourself and not closed it since).
 Drawn from the code at 60 columns, not a capture of a terminal, so the colours are missing:
 
 ```
-Team  Work 2  Mail  Rules                   $7.92 this month
+Team  Work 2  Mail  Notes  Rules            $7.92 this month
 
 ▌ payments                                        ━━───  44%
 ▌ Limit reached, $5.02 of $5.00
@@ -636,6 +818,20 @@ terminal of 45 lines, with room for the details of one of them:
 Hire: folder
 ```
 
+**With submanagers** the list stands by module: who needs you first, with its module behind the name; then the manager and those
+directly under it; then each submanager, its row with a line that parts it from the module above, and its members under it.
+A submanager whose members work says whom it waits on, and a member that is blocked waits for its submanager, not for you:
+
+```
+● orders    Edit src/checkout.ts                  ━━───  31%
+◌ manager   idle                           $2.31  ━────   9%
+
+~ billing   waits on payments, invoices ────────  ━────  17%
+● payments  Bash npm test                         ━────  12%
+● invoices  Edit src/lines.ts                     ━────  28%
+◌ tax       idle                           $0.42  ━────   6%
+```
+
 **The details of a member:**
 
 ```
@@ -678,7 +874,7 @@ Window     C:\Users\you\crew\shop\.crew\open\catalog.cmd
 |---|---|
 | `Now` | What it does at this moment, in full: the row may have to cut it. `idle` or `paused` for a member at rest |
 | `Needs you` `Retrying` | In the place of `Now`: why it needs you, or what its last run failed with and when the next try is |
-| `Task` | The work item and the first line of the order its last run worked on |
+| `Task` | The work item and the first line of the order it works on, or that its last run worked on |
 | `Last` | The first line of the last report that run sent (or of its answer, when it sent none) |
 | `Owes` `Waits` `Pending` | What it still has to answer or to do, whom it waits on, and how many messages wait for its next run |
 | `Changed` | What git said of its copy when that run ended: how many files are changed and not committed (new files count), the short commit, and the first three names. The branch stands there only when the folder is on another one now |
@@ -689,6 +885,10 @@ Window     C:\Users\you\crew\shop\.crew\open\catalog.cmd
 | `Spent` | This calendar month, and since the hire |
 | `May` | What the member may do, and under it its `Skills`, `MCP` servers and `Plugins`, each only where it has some. Enter opens the member in the tab `Permissions` ("What a member may do"). In a member's own window it is text and cannot be pressed |
 | `Refused` | What it tried and may not do. Enter leads to the same place |
+| `Under` | Whom it stands under. A menu with the manager, every submanager and `new…`, which asks for the name of a new one |
+| `Given by` | Only for work of somebody else than whom it stands under: `sales · W-3`, with the button `Hand to billing` |
+| `Members` | A submanager's: who stands under it. Enter shows the whole crew as boxes; a tick puts a member there, and taking it away puts it back where it was. Beside a submanager's name stands the button `Fire`: it asks who takes over, where there is another submanager, and then whether you are sure. Its `Spent` also says what its whole module spent this month |
+| `Notes` | How many notes it keeps, and how many may be old. A submanager's also says how many proposals wait for its yes; the manager's has the decisions, the shared notes and the proposals. Enter opens the book in the tab `Notes` |
 | `Folder` `Window` | Where it works, and the script that opens its window |
 
 A line with nothing to say is left out: a member that never ran has little more than `Now`, `Branch`, `Spent` and `May`; a custom
@@ -891,9 +1091,10 @@ their places and while Crew was loaded anew. What is still open:
 The office wakes a cold seat when mail arrives for it, without asking you: the price is then paid with no moment to
 act. What you can do in advance are the controls above: `Compact`, `Clear`, `Compact at` and `Limit`.
 
-**Keys.** `/crew` gives the pane the keyboard, and so does Tab (while the prompt shows a suggestion, Tab takes the
-suggestion instead). Tab and the arrow keys go from one button to the next in the order they are drawn, Enter presses, and
-Esc goes back to the prompt. On a picker the arrow keys move in its menu; Tab goes on to the next one.
+**Keys.** `/crew` gives the pane the keyboard, and so does Ctrl+X and then Tab. While the manager works, `/crew` waits until its
+turn is over; Ctrl+X and Tab does not. Tab and the arrow keys go from one button to the next in the order they are drawn, Enter
+presses, and Esc goes back to the prompt. On a picker the arrow keys move in its menu; Tab goes on to the next one. A button that
+asks you something first has the keyboard again once you have answered.
 
 Enter on a row opens it and puts the keyboard on the name at the top of the details, so the next Tab is on the first button of
 what you opened. Enter there closes it again, and the keyboard is back on the row. Enter on `May` or `Refused` goes to the
@@ -907,7 +1108,28 @@ pane, the keyboard goes to `Team`.
 **The other tabs.** `Work` lists the work items, what is blocked first; the number behind the word is how many are open. In the
 details `+20 messages` raises the budget and `Close` closes the work. `Mail` lists the mail, newest first. `Rules` holds three
 more: `Permissions` (described under "What a member may do"), `Instructions` and `Hooks` (below). The field `Hire` under the
-team hires a folder.
+team hires a folder. `Notes` has a row for each book, with how many notes it holds and how many may be old; how many proposals wait for a yes stands in the row of the list they would go into (`Shared`, or a submanager's);
+with none open it shows the newest of all ("What the crew remembers"):
+
+```
+Team  Work 2  Mail  Notes  Rules            $7.92 this month
+
+Shared     3  1 proposed · 1 may be old
+Decisions  2
+
+orders     3  1 may be old
+
+billing    3  1 proposed ───────────────────────────────────
+payments   1
+────────────────────────────────────────────────────────────
+Latest
+
+18:20  Decisions
+       Old discount codes stay valid until 31 January.
+17:31  payments  proposed
+       A charge can stay “pending” for 30 seconds; do not
+       send it again.
+```
 
 **The left arrow** at an empty prompt, and in the pane, is a key of Claude Code itself (`← for agents` below the
 prompt). It moves the conversation into the background and shows Claude Code's list of sessions. In the manager's
@@ -932,7 +1154,7 @@ and time limit, its `Match` when it has one and its whole command. `Drop` does w
 <id>` does and asks first, as they do.
 
 ```
-Team  Work 2  Mail  Rules                             $7.92 this month
+Team  Work 2  Mail  Notes  Rules                      $7.92 this month
 Permissions  Instructions 2  Hooks 1
 
 1  orders, payments  guard before Bash  node C:\tools\check-commit.js
@@ -1440,7 +1662,7 @@ While the window is open:
 | | |
 |---|---|
 | The manager's pane | Keeps showing the whole team. The member's row reads `» orders  window open`, and `window open · 2 waiting` once mail waits for it |
-| The member's mail | Waits. The office never runs a member whose window is open (one writer per conversation). The window's status line then reads `crew: 2 waiting · close to deliver` |
+| The member's mail | Waits. The office never runs a member whose window is open (one writer per conversation). The window's status line then reads `crew: 2 waiting · close to deliver`, and its model is told once what waits and from whom |
 | A colleague's question to it | Is answered in its name after 15 minutes: `orders is open in another terminal; decide without it and state the assumption` |
 | In the window | `/crew` opens the pane, `/crew status` prints the team, every other `/crew` command answers `the team is run from the manager's terminal` |
 | Its cost | Is booked to the member, as a `window` line in the spend log; its limit holds there too |
@@ -1462,7 +1684,7 @@ note, with no model call:
 orders worked with the boss directly (1 turn): <the start of its answer> · branch crew/orders/direct, commit bff67ce
 ```
 
-It waits for the manager's next turn and stands there under the heading `Work the boss did with a member himself`.
+It waits for the manager's next turn and stands there under the heading `Work the boss did with a member directly`.
 One note per member waits; a newer one replaces it and counts its turns too.
 
 Refusals you can meet: `orders is working: wait, or stop it`, `orders: its window is open`, the limit line, and in the
@@ -1585,12 +1807,12 @@ before instructions existed.
 stays the same:
 
 ```
-[crew] the boss's instructions for you (they hold until he changes them)
+[crew] the boss's instructions for you (they hold until the boss changes them)
   1. Never change a file under migrations/.
   2. Answer the boss in Turkish.
 ```
 
-When the last instruction for a seat is gone, it reads `[crew] the boss took his instructions for you back`.
+When the last instruction for a seat is gone, it reads `[crew] the boss took the instructions for you back`.
 
 | Session | How the list arrives | When |
 |---|---|---|
@@ -1598,9 +1820,9 @@ When the last instruction for a seat is gone, it reads `[crew] the boss took his
 | The manager | As context beside your prompt; a batch of team mail the office hands over is headed with it | With your next prompt, or the next hand-over, whichever comes first |
 | A member's own window | As context beside your prompt, attached by the member's own session from the office's copy | With the next prompt you type there, also while the manager's terminal is closed (the list is then the one the office last wrote) |
 
-A seat gets its list again after its conversation was cleared or lost, and after a compaction the office knows of:
-`/crew compact`, the `compact` button, the `compact at` rule, and one Claude Code made in the middle of a member's
-run. When the office compacts a seat that has instructions, it also asks the summary to keep them.
+A seat gets its list again after its conversation was cleared or lost, after a compaction, whoever asked for it (you with
+`/compact`, the button, the `compact at` rule, Claude Code by itself), and after a `/rewind`. When the office compacts a
+seat that has instructions, it also asks the summary to keep them.
 
 **What it costs.** The tokens of the list, once for each seat each time that seat's list changed (the whole list
 again, not the difference), and nothing else. An instruction is never part of the fixed start of a conversation, so
@@ -1609,9 +1831,10 @@ has no mail and no prompt pays nothing until it has.
 
 **What is not covered.**
 
-- **A compaction you type yourself** (`/compact` in the manager's terminal or in a member's window), and one Claude
-  Code makes by itself in a terminal you sit at. Nobody sees it, so the seat goes on with whatever the summary kept.
-  The list comes back when it next changes, or after a clear.
+- **The rest of a turn that Claude Code compacts in its middle.** The list comes with the next prompt or mail; until then
+  the seat goes on with whatever the summary kept.
+- **A member's window that you close right after a compaction**, before another turn there. The office does not learn of
+  it, and the member's next run is not given the list again.
 - **A subagent.** It reads no prompt of the seat, so it reads no instruction. What has to hold for a subagent needs
   a hook (the next section).
 - An instruction is a text the model reads. Nothing checks that a seat keeps to it.
@@ -1882,8 +2105,9 @@ history altogether.
 | Clear the manager | Claude Code's own `/clear` in its terminal | its seat follows |
 
 A cleared member starts its next wake with an empty conversation and still knows who it is: the office gives it its
-identity, its rules, its open orders and the questions it had not answered yet, the text of its notes (`SERVICE.md`)
-and three lines about what its last conversation left (the next section). Its card is a file. In a member's own
+identity, its rules, its open orders and the questions it had not answered yet, the text of its own document
+(`SERVICE.md`), its notes with those that are shared, the decisions ("What the crew remembers"), and three lines about what
+its last conversation left (the next section). Its card is a file. In a member's own
 window you type `/compact` and `/clear` there; the office follows. `/crew clear` itself starts no session and costs
 nothing.
 
@@ -1912,9 +2136,12 @@ cleared it, and one order is still open:
 
 #m9 tell from manager · W-3
   The discount table is in docs/discounts.md.
+
+[crew] Before you report: a reason you found that the code does not show goes into a note.
 ```
 
-The office writes both parts itself, from what it already has. No model is asked for either.
+The office writes both parts itself, from what it already has. No model is asked for either. Behind them, and before the
+messages, stand the member's notes, the shared notes and the decisions, when there are any ("What the crew remembers").
 
 **The two parts.**
 
@@ -2014,7 +2241,7 @@ manager ran /crew limit orders 5 · orders: limit $5.00 a month · $1.20 spent
 
 | Runs at once | Asks you first | Typed by you only |
 |---|---|---|
-| `status`, `spend`, `changes`, `permissions`, `catalog`, `deny`, `pause <name>`, `stop <name>`, `close <work>` | `allow`, `hire`, `fire`, `bring`, `set`, `fetch`, `sync`, `pause all`, `resume`, `run`, `talk`, `compact <name>`, `clear`, `budget`, `limit`, `instruct`, `instructions`, `uninstruct`, `back`, `now` | `init`, `open`, `delete`, `hook`, `hooks`, `unhook`, `compact manager`, and `/crew` alone (the pane) |
+| `status`, `spend`, `changes`, `permissions`, `catalog`, `notes`, `sheet`, `deny`, `pause <name>`, `stop <name>`, `close <work>` | `allow`, `hire`, `submanager`, `move`, `hand`, `fire`, `share`, `refuse`, `drop`, `bring`, `set`, `fetch`, `sync`, `pause all`, `resume`, `run`, `talk`, `compact <name>`, `clear`, `budget`, `limit`, `instruct`, `instructions`, `uninstruct`, `back`, `now` | `init`, `open`, `delete`, `hook`, `hooks`, `unhook`, `compact manager`, and `/crew` alone (the pane) |
 
 - **Runs at once:** what loses no conversation, opens no door, removes no brake and starts no paid work. A pause or
   a stop of one member is undone with one `resume`. `deny` only takes something from a member, and giving it back asks.
@@ -2061,7 +2288,7 @@ many for you, type this once in the crew:
 /crew set manager ask=off
 ```
 
-It answers `manager: ask off · fire, clear, uninstruct, back, allow, limit and budget still ask`. From then on the commands of
+It answers `manager: ask off · fire, clear, uninstruct, drop, back, allow, limit and budget still ask`. From then on the commands of
 the second column run as soon as the manager sends them: *"hire the search service"* hires it. Each leaves its line in the
 transcript, with the whole command in it. The setting is this crew's alone and stays until you change it. `/crew set
 manager ask=on` brings the questions back. In the pane it is the picker `Ask` in the manager's details, and while it is
@@ -2248,11 +2475,11 @@ a switch.
 
 `/crew` with an unknown word prints the list. The third column of the table says what happens when you say the
 command to the manager in place of typing it ("Commands in plain words", right above). "Asks first" is how a crew starts;
-after `/crew set manager ask=off` only `fire`, `clear`, `uninstruct`, `back`, `allow`, `limit`, `budget` and a `set` that
+after `/crew set manager ask=off` only `fire`, `clear`, `uninstruct`, `drop`, `back`, `allow`, `limit`, `budget` and a `set` that
 gives rights or money do:
 
 ```
-init <product> [folder] · open <product|folder> · delete <product|folder> · hire <path> [name] · hire --custom <name> <job> · fire · bring · set · permissions [name] · catalog [word] · allow <name> <item …> · deny <name> <item …> · fetch [on|off] · sync <name> [later|done|off] · pause · resume · run · stop · talk · compact · clear · budget · close · limit · spend · instruct · instructions · uninstruct · hook · hooks · unhook · changes · back · now · status
+init <product> [folder] · open <product|folder> · delete <product|folder> · hire <path> [name] [--under <submanager>] · hire --custom <name> [--under <submanager>] <job> · submanager <name> [member,…] · move <member,…> <submanager|manager> · hand <member> <W-n> · fire <name> [who takes over] · bring · set · permissions [name] · catalog [word] · allow <name> <item …> · deny <name> <item …> · fetch [on|off] · sync <name> [later|done|off] · pause · resume · run · stop · talk · compact · clear · budget · close · limit · spend · notes [name|shared|decisions] · sheet · share <name> <n> · refuse <name> <n> · drop <name|shared|decision> <n> · instruct · instructions · uninstruct · hook · hooks · unhook · changes · back · now · status
 ```
 
 | Command | What it does | Said to the manager |
@@ -2263,8 +2490,13 @@ init <product> [folder] · open <product|folder> · delete <product|folder> · h
 | `/crew open [product\|folder]` | Opens an office's terminal; with no name, lists the offices | Typed by you |
 | `/crew delete <product\|folder>` | Deletes a crew with all its files, after a question ("Let a member go, or delete a crew") | Typed by you, outside that crew |
 | `/crew hire <path> [name]` | Hires a service: a worktree and a member | Asks first |
-| `/crew hire --custom <name> <job>` | Hires a member with no repo | Asks first |
+| `/crew hire <path> [name] --under <submanager>` | The same, and it stands under that submanager from the start | Asks first |
+| `/crew hire --custom <name> [--under <submanager>] <job>` | Hires a member with no repo | Asks first |
+| `/crew submanager <name> [member,…]` | Makes a submanager and puts these members under it ("Submanagers: a lead for each module"). Several names have no blank between them | Asks first |
+| `/crew move <member,…> <submanager\|manager>` | These members stand under that one from now on | Asks first |
+| `/crew hand <member> <W-n>` | One piece of work that runs goes to whom the member stands under | Asks first |
 | `/crew fire <name>` | Lets a member go and deletes its files, after a question that names what will be lost ("Let a member go, or delete a crew") | Asks first, with that same question |
+| `/crew fire <submanager> [submanager\|manager]` | The same for a submanager; the second name takes over, else the manager | Asks first, with that same question |
 | `/crew bring <name> [file]` | Lists, or copies, a file git does not track into the member's copy | Asks first |
 | `/crew set <name> key=value …` | `model=opus`, `effort=high`, `compactat=40`, `limit=5`, `tools=Read,Glob,Grep` (only these tools; `lean` is the list a member with a repo starts with, `full` is all of them), `mode=acceptEdits` (its permission mode, as in Claude Code). What the member may do is set with the next two. The older words `push=`, `mcp=` and `user=` are still understood, and the answer names the new one | Asks first |
 | `/crew set manager ask=off` · `/crew set manager ask=on` | Turns the questions off and on that stand before the commands the manager runs for you ("Commands in plain words", Turning the questions off). The manager takes `compactat=` too, and nothing else here: its limit is set with `/crew limit manager` | `ask=off` asks first |
@@ -2285,9 +2517,13 @@ init <product> [folder] · open <product|folder> · delete <product|folder> · h
 | `/crew talk <name>` | Opens the member's own window | Asks first |
 | `/crew compact <name\|manager>` · `/crew clear <name>` | See above; typed, `compact` does not ask and `clear` does | Ask first; `compact manager` is typed by you |
 | `/crew budget <work> +20` | Gives a work item more messages | Asks first |
-| `/crew close <work>` | Closes a work item | Runs at once |
+| `/crew close <work>` | Closes a work item. In a crew with submanagers it asks first while somebody still works on it | Runs at once; with somebody still at work the manager is told who, and has to say it again |
 | `/crew limit <name\|manager\|all> <usd\|none\|default>` | The spend limit for a month | Asks first |
 | `/crew spend [month\|last\|YYYY-MM\|all]` | What each seat and each work item cost | Runs at once |
+| `/crew notes [name\|shared\|decisions]` | How many notes each book holds, or the notes of one ("What the crew remembers") | Runs at once |
+| `/crew sheet` | What a new conversation of the manager's is given | Runs at once |
+| `/crew share <name> <n>` · `/crew refuse <name> <n>` | Your yes or no to a member's note for others | Asks first |
+| `/crew drop <name\|shared\|decision> <n>` | Takes a note or a decision out, after a question | Asks first, with that same question |
 | `/crew instruct <all\|manager\|name[,name]> <text>` | Gives the seats named one more instruction of yours ("Your harness: instructions") | Asks first |
 | `/crew instructions` | Lists the instructions in force | Asks first |
 | `/crew uninstruct <id>` | Drops one, after a question | Asks first |
@@ -2340,8 +2576,10 @@ A first session on Windows is best walked in this order, because each step stand
 
 ## Rules it enforces
 
-- A member reads and changes only its own folder `members\<name>` (its copy and its notes). A colleague's folder, a
+- A member reads and changes only its own folder `members\<name>` (its copy and its document). A colleague's folder, a
   colleague's path inside one shared repo and your own real repos are refused for it, with the owner to ask.
+- A submanager reads the folders of its members and the work items it has a part in, and changes nothing there: it writes only its own
+  folder and `work\<W-n>\modules\<name>\`. It starts without a shell.
 - A member ends only its own processes, by pid or by port. `pkill` and `killall` are refused for it.
 - Members commit locally on their branches `crew/<member>/…`. Everything on the server (a push, a pull request, a merge,
   an issue, a pipeline, a release) is refused for a member until you allow that very thing, and so is every skill, MCP
@@ -2366,7 +2604,7 @@ A first session on Windows is best walked in this order, because each step stand
   Fetching, lists what is closed and what is not.
 - Nor does a member write any other git setting that your own git reads. A real git showed why: a program that a
   member's copy had named in `core.fsmonitor` was started by the next `git status` in the owner's own folder, since
-  the copy shares its settings with it. Refused, with `Git's settings are the boss's: his own folder reads them too.
+  the copy shares its settings with it. Refused, with `Git's settings are the boss's: their own folder reads these too.
   For one command: git -c <key>=<value> <command>.`: every `git config` command that writes, into the repository's own
   file, with `--global` or with `--system`. What the text names is the way to do it: `git -c user.name="A B" commit`. A
   member at a desk of its own may set any other setting in a repository it makes there. The limit: a program named in a
@@ -2401,7 +2639,7 @@ build. Not measured again since:
 
 | | Time | Manager | Members |
 |---|---|---|---|
-| Hire three services (read the repo, write notes and card; the manager writes the architecture document) | 30 s | $0.05 | $0.009 |
+| Hire three services (read the repo, write `SERVICE.md` and card; the manager writes the architecture document) | 30 s | $0.05 | $0.009 |
 | One feature across two services: plan, contracts, build, tests, reports | 50–150 s | $0.12–0.14 | $0.012–0.023 |
 | A change that needed one contract decision: ask a colleague, escalate, decide, build | 55–80 s | $0.07–0.09 | $0.008–0.014 |
 
@@ -2410,7 +2648,7 @@ $0.054 to $0.079). A turn in a member's own window shares the cache of its mail 
 55,123 tokens from the cache and wrote 1,609 (its price in dollars was not noted; a mail run of that size cost $0.02).
 
 Why it stays low: no session runs while it has no mail; a service member starts lean (the shell, Read, Edit, Write,
-Glob, Grep and the mod's own two tools; no browser integration), and a member without a repo has Claude Code's own
+Glob, Grep and the mod's own three tools; no browser integration), and a member without a repo has Claude Code's own
 tools beside that; no member loads your global settings, skills, plugins or MCP servers unless you assigned them;
 every member sends
 the same first bytes, so most of a request is read from the cache; the manager is woken once for a batch of reports;
@@ -2426,7 +2664,11 @@ run only when you order it with `now`.
 | The office | `C:\Users\you\crew\<product>\` (see the folder drawing above) |
 | Which session holds which seat, and where your crews are (Crew's, not to edit) | `C:\Users\you\.crew\registry\` |
 | Crew's own code with your changes, one store for all your crews (Crew's, not to edit) | `C:\Users\you\.crew\code.git` |
-| A member's notes | `members\<name>\SERVICE.md` (a custom member: `JOB.md`) |
+| A member's own document | `members\<name>\SERVICE.md` (a custom member: `JOB.md`; a submanager: `MODULE.md`) |
+| Notes, shared notes, decisions (written once, one file each) | `.crew\notes\<name>\`, `.crew\notes\_shared\`, `.crew\notes\_decisions\` |
+| Who stands under which submanager (yours to change with `/crew move`) | `.crew\modules.json` |
+| What you typed for an open work item, and what goes along with its orders (the office's, not to edit; gone when the item is closed) | `.crew\items\` |
+| What a submanager knew that was let go | `work\modules\<name>.md` |
 | The spend log | `.crew\spend\<YYYY-MM>.jsonl` |
 | What each member may do (yours to set with `/crew allow` and `/crew deny`) | `crew.json`: `may`, `skills`, `servers`, `plugins` |
 | What was refused to a member | `.crew\refused\<name>.jsonl` |
@@ -2450,7 +2692,7 @@ the comment or in `docs/PROTOCOL.md`.
 git clone https://github.com/batucodein/claude-crew.git
 cd claude-crew
 claude --plugin-dir .           # once, then leave the session again
-npm run gates                   # claude plugin validate . && tsc -p . && claude plugin test .   (4968 tests)
+npm run gates                   # claude plugin validate . && tsc -p . && claude plugin test .   (more than 5,800 tests)
 python3 -I tests/e2e/run.py     # real sessions on three tiny services (they cost real tokens); rewritten for the current build, not run since
 ```
 
@@ -2458,3 +2700,6 @@ The one session started with `--plugin-dir` is there for the typecheck: Claude C
 `.claude-plugin/types/` when an interactive session loads the mod from the folder, and `tsc` reads them there. They
 are not part of the repository. The mod has no dependencies: the typecheck fetches TypeScript 5.6.3 through `npx`,
 so there is nothing to `npm install`, and installing the mod downloads nothing but the mod.
+
+The tests stand in `tests/`, those of submanagers and of the memory in `tests-modules/`: the validator looks at the types of
+everything in `tests/`, and at none above 8 MB.

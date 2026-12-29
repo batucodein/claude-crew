@@ -6,6 +6,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { flagTable, isWorded, needsOf, readFlags, toolNeeds } from '../src/core/remote'
 import type { How } from '../src/core/remote'
 import { AZ_ROWS, FREE, GH_ROWS, GIT_ROWS, PACKAGE_ROWS } from './helpers/remote-rows'
+import { SLOW } from './helpers/slow'
 
 const HOW: How = { own: 'crew/orders/', sure: true, mine: folder => folder === 'sub' }
 const words = (line: string): string[] => line.split(' ')
@@ -84,7 +85,7 @@ describe('what a command needs', () => {
     expect(needs(['az', 'devops', 'invoke', '--area', 'git', '--resource', 'pullRequestThreads', '--http-method', 'POST', '--route-parameters', 'project=My Shop', 'repositoryId=r'])).toEqual(['pr'])
   })
 
-  test('a long run of one character is read in no time', () => {
+  test('a long run of one character is read in no time', SLOW, () => {
     const began = Date.now()
 
     for (const one of ['-', '@', '/', '"', '$', '.', 'publish:', 'a@/', 'x=@']) {
@@ -96,7 +97,8 @@ describe('what a command needs', () => {
       }
     }
 
-    expect(Date.now() - began).toBeLessThan(5000)
+    // A second on a free machine. Read again from each character on, it would be many minutes.
+    expect(Date.now() - began).toBeLessThan(30_000)
   })
 
   test('a push in another folder of its own is one of its own, and in any other folder it is not', () => {

@@ -2,7 +2,7 @@
 
 import type { Elements, RenderElement } from 'claude-code'
 
-import type { GearRow, PaneUi, View } from '../core/types'
+import type { GearRow, OpenBook, PaneUi, View } from '../core/types'
 import { cut, runs } from './cells'
 import type { Seg } from './cells'
 import type { PaneActions } from './pane'
@@ -73,8 +73,8 @@ export function kitOf(els: PaneElements): Kit {
   }
 }
 
-/** What a tab is drawn from. `width`: the cells of the pane. `viewOnly`: a session that does not run the team, which sets and presses nothing. */
-export type Ctx = { kit: Kit; view: View; ui: PaneUi; act: PaneActions; width: number; viewOnly: boolean; gear: readonly GearRow[] | null }
+/** What a tab is drawn from. `width`: the cells of the pane. `viewOnly`: a session that does not run the team, which sets and presses nothing. `notes`: the open book of the tab `Notes`; null while it is read. */
+export type Ctx = { kit: Kit; view: View; ui: PaneUi; act: PaneActions; width: number; viewOnly: boolean; gear: readonly GearRow[] | null; notes: OpenBook | null }
 
 /**
  * A tab: a list, and the details of what is open in it. The frame (src/ui/pane.tsx) decides where the details stand: beside
@@ -85,9 +85,10 @@ export type Sheet = {
   least: (room: number) => number
   /**
    * The list, as roomy as fits into `lines` lines, else as close as it can stand. The same `lines` give the same list
-   * whether something is open or not, so that no row moves when one opens. `under`: drawn right under the open row.
+   * whether something is open or not, so that no row moves when one opens. `under`: drawn right under the open row. `most`: the
+   * lines it may take at the cost of the details under it, before it stands closer than who works in it can be read.
    */
-  list: (room: number, lines: number, under?: RenderElement) => RenderElement
-  /** The details, their title line first (`title` below); undefined while nothing is open. */
-  detail?: (room: number) => RenderElement
+  list: (room: number, lines: number, under?: RenderElement, most?: number) => RenderElement
+  /** The details, their title line first (`title` below); undefined while nothing is open. `lines`: how many the pane has for them where it can only scroll as a whole, beside the list. */
+  detail?: (room: number, lines?: number) => RenderElement
 }

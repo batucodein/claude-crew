@@ -128,7 +128,7 @@ describe('Work', () => {
       stage.ui = { ...stage.ui, work: 'W-4' }
       const pane = await mount($, surface, 60, 40)
 
-      expect(await details(pane)).toEqual(['W-4 ×', '', 'old search', '', 'Orders     2 · 2 reported', 'Messages   12 of 80', 'Spent      $0.30'])
+      expect(await details(pane)).toEqual(['W-4 ×', '', 'old search', '', 'Orders     2', 'Messages   12 of 80', 'Spent      $0.30'])
       expect((await pressable(pane)).filter(key => /^(budget|close)/.test(key))).toEqual([])
 
       stage.viewOnly = true

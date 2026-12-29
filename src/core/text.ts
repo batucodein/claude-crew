@@ -193,3 +193,13 @@ export function words(text: string): string[] {
 
   return out
 }
+
+/** `payments, orders and tax`. */
+export function andList(names: readonly string[]): string {
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`
+}
+
+/** With a full stop at its end, unless it ends with a quote that has one. */
+export function stopped(text: string): string {
+  return /[.!?…]["’”]?$/.test(text) ? text : `${text}.`
+}

@@ -4,6 +4,7 @@
 // The office folds every envelope it reads. A member folds its own unread envelopes before it validates a send
 // (`policy.ts`), so both sides count the same way with the same code.
 
+import { giverOf, goesAlong, isSub, passOn, subsOf } from './circles'
 import { budgetOf, devOf, findMember, isOpenWork, isSeat, teamOf, workOf } from './config'
 import { isAbs, norm } from './paths'
 import { firstLine, utcDay } from './text'
@@ -64,24 +65,28 @@ export function statsOf(ledger: Ledger, scope: string): ScopeStats {
 // Rules 1–3 of PROTOCOL 4. Each reason is read by the model that sent the envelope: what is wrong, what to do instead.
 // ---------------------------------------------------------------------------------------------------------------
 
-type Role = 'manager' | 'member' | 'office'
+type Role = 'manager' | 'sub' | 'member' | 'office'
 
 function roleOf(crew: CrewFile, seat: string): Role | undefined {
   if (seat === MANAGER) return 'manager'
   if (seat === OFFICE) return 'office'
 
-  return findMember(crew, seat) !== undefined ? 'member' : undefined
+  if (findMember(crew, seat) === undefined) return undefined
+
+  return isSub(crew, seat) ? 'sub' : 'member'
 }
 
 /** PROTOCOL 3, the table's "from" column. */
 const SENDS: Record<Role, readonly Kind[]> = {
   manager: ['order', 'ask', 'reply', 'tell', 'bounce'],
+  sub: ['order', 'ask', 'reply', 'tell', 'report', 'escalate', 'bounce'],
   member: ['ask', 'reply', 'tell', 'report', 'escalate'],
   office: ['order', 'nudge', 'notice'],
 }
 
 const WHO_SENDS: Record<Role, string> = {
   manager: 'the manager sends kind=order, ask, reply, tell or bounce.',
+  sub: 'a submanager sends kind=order, ask, reply, tell, report, escalate or bounce.',
   member: 'a member sends kind=ask, reply, tell, report or escalate.',
   office: 'the office sends order, nudge or notice.',
 }
@@ -144,21 +149,28 @@ function seatsError(ledger: Ledger, env: Envelope, crew: CrewFile): string | und
 
     case 'report':
     case 'escalate':
-      return to === MANAGER ? undefined : `${article(kind)} goes to the manager: leave to out.`
+      if (to === MANAGER || isSub(crew, to)) return undefined
+
+      return subsOf(crew).length === 0 ? `${article(kind)} goes to the manager: leave to out.` : `${article(kind)} goes to whoever gave you the work: leave to out.`
 
     case 'ask':
-    case 'tell':
-      if (to === BOSS) return role === 'member' ? 'only the manager talks to the boss: send a report or an escalate.' : 'the boss reads your own answer: say it there, send is for the team.'
+    case 'tell': {
+      const below = role === 'member' || role === 'sub'
 
-      if (role === 'member' && to === MANAGER) {
+      if (to === BOSS) return below ? 'only the manager talks to the boss: send a report or an escalate.' : 'the boss reads your own answer: say it there, send is for the team.'
+
+      if (below && to === MANAGER) {
         if (from === devOf(crew)?.name) return kind === 'ask' ? 'a question goes to the manager as kind=escalate with a category.' : 'put it in your report.'
 
+        const who = role === 'sub' ? 'a submanager' : 'a member'
+
         return kind === 'ask'
-          ? 'a member reaches the manager with report or escalate: use kind=escalate with a category, or ask the colleague who owns it.'
-          : 'a member reaches the manager with report or escalate: put it in your report.'
+          ? `${who} reaches the manager with report or escalate: use kind=escalate with a category, or ask the colleague who owns it.`
+          : `${who} reaches the manager with report or escalate: put it in your report.`
       }
 
       return isSeat(crew, to) ? undefined : noSeat(crew, from, to)
+    }
 
     default:
       return isSeat(crew, to) ? undefined : noSeat(crew, from, to)
@@ -288,6 +300,13 @@ function needsError(ledger: Ledger, env: Envelope, crew: CrewFile): string | und
 
   switch (kind) {
     case 'order': {
+      if (work === undefined && member) {
+        const mine = ledger.open.flatMap(item => (item.kind === 'order' && item.to === from && item.work !== undefined && item.work !== ONBOARD ? [item.work] : []))
+
+        // Never filled in from the one it has: an order out of a talk with the boss belongs to none of its items.
+        return mine.length > 0 ? `an order needs work=<id>. You have a part in ${mine.join(', ')}.` : 'an order needs work=<id>, and you have a part in no work item: escalate what has to be done.'
+      }
+
       if (work === undefined) {
         const open = openWorks(crew)
 
@@ -301,7 +320,9 @@ function needsError(ledger: Ledger, env: Envelope, crew: CrewFile): string | und
 
       if (attach.length > 3) return 'at most 3 attach files: merge them or put the rest in the text.'
       if (stray !== undefined) {
-        return `attach "${firstLine(stray, 80)}" is not a file under work/${work}/: write it there and give its path from the office folder, like work/${work}/contracts/orders.md.`
+        const own = member ? `modules/${from}` : 'contracts'
+
+        return `attach "${firstLine(stray, 80)}" is not a file under work/${work}/: write it there and give its path from the office folder, like work/${work}/${own}/orders.md.`
       }
       if (names.length > 4) return 'at most 4 names in with.'
       if (stranger !== undefined) return `with: no member named "${stranger}".${team(crew, from)}`
@@ -358,6 +379,19 @@ function bump(table: Record<string, number> | undefined, key: string): Record<st
   return { ...before, [key]: (own(before, key) ?? 0) + 1 }
 }
 
+/**
+ * The key orders are counted under (`ScopeStats.orders`): the member, for those of the manager and the office; a
+ * submanager's apart from them, `billing>orders`, so that a new giver does not find them used up by the one before.
+ */
+export function orderKey(from: string, to: string): string {
+  return from === MANAGER || from === OFFICE ? to : `${from}>${to}`
+}
+
+/** Whether this envelope gives a submanager its first part in a work item: the item then gets more messages (PROTOCOL 21). Asked before the envelope is folded. */
+export function firstPart(ledger: Ledger, env: Envelope, crew: CrewFile): boolean {
+  return env.kind === 'order' && env.from === MANAGER && env.work !== undefined && isSub(crew, env.to) && own(statsOf(ledger, scopeOf(env)).orders, env.to) === undefined
+}
+
 // PROTOCOL 4 Totals: every envelope counts toward its scope (nudges, notices and auto envelopes too: the budget bounds
 // wakes), and the scope pauses when the total reaches its budget.
 function tally(stats: ScopeStats, env: Envelope, budget: number, pauses: boolean): ScopeStats {
@@ -367,7 +401,7 @@ function tally(stats: ScopeStats, env: Envelope, budget: number, pauses: boolean
   if (env.kind === 'ask') return { ...next, asks: bump(stats.asks, pairKey(env.from, env.to)) }
   if (env.kind === 'tell') return { ...next, tells: bump(stats.tells, `${env.from}>${env.to}`) }
   if (env.kind === 'escalate') return { ...next, escalations: bump(stats.escalations, env.from) }
-  if (env.kind === 'order') return { ...next, orders: bump(stats.orders, env.to) }
+  if (env.kind === 'order') return { ...next, orders: bump(stats.orders, orderKey(env.from, env.to)) }
 
   return next
 }
@@ -390,15 +424,23 @@ function itemOf(env: Envelope, kind: OpenItem['kind'], scope: string): OpenItem 
  * Folds one admissible envelope read from `owner`'s outbox (PROTOCOL 5 step 2): `seq[owner]`, the scope's total and
  * counters, the pause at the budget, and the open
  * items it opens, replaces, closes or marks. A `done` report that closes its order adds the order id to `doneOrders`.
+ *
+ * With submanagers (PROTOCOL 21): work that gets another giver by an order takes the open questions about it along; an
+ * order of the manager to a submanager puts what the manager gave its members in that item under it; and its `done`
+ * closes what its members left `partial` or `blocked` there.
  */
 export function fold(ledger: Ledger, env: Envelope, crew: CrewFile, owner: string): Ledger {
   const scope = scopeOf(env)
   const seq = { ...ledger.seq, [owner]: Math.max(own(ledger.seq, owner) ?? 0, env.n) }
-  // The office's note about work the boss did with a member himself (`ride`) is nobody's message: it bounds no wake.
-  const counted = env.ride !== true
+  // The office's note about work the boss did with a member himself (`ride`), and what wakes nobody (`quiet`), is
+  // nobody's message: it bounds no wake.
+  const counted = env.ride !== true && env.quiet !== true
   // `onboard` holds one order and one report per hire for the life of the crew, and no command raises its budget: it
   // is counted and never paused.
-  const scopes = counted ? { ...ledger.scopes, [scope]: tally(statsOf(ledger, scope), env, budgetOf(crew, scope), scope !== ONBOARD) } : ledger.scopes
+  const stats = statsOf(ledger, scope)
+  // A part the office gave is no message either, but that there was one is kept: the item gets its messages once (`firstPart`).
+  const parts = env.kind === 'order' && !counted && own(stats.orders, orderKey(env.from, env.to)) === undefined ? { ...ledger.scopes, [scope]: { ...stats, orders: { ...stats.orders, [orderKey(env.from, env.to)]: 0 } } } : ledger.scopes
+  const scopes = counted ? { ...ledger.scopes, [scope]: tally(stats, env, budgetOf(crew, scope), scope !== ONBOARD) } : parts
 
   let open = ledger.open
   let doneOrders = ledger.doneOrders
@@ -406,13 +448,21 @@ export function fold(ledger: Ledger, env: Envelope, crew: CrewFile, owner: strin
   switch (env.kind) {
     case 'order': {
       // An older open order for the same work and member is replaced (PROTOCOL 3).
-      const old: OpenItem | undefined = open.find(item => item.id !== env.id && item.kind === 'order' && item.to === env.to && item.work === env.work)
+      const before: OpenItem | undefined = open.find(item => item.id !== env.id && item.kind === 'order' && item.to === env.to && item.work === env.work)
+
+      // Another giver takes the piece over: the questions about it are that one's to answer now.
+      if (before !== undefined) open = passOn(ledger, [before.id], giverOf(env)).ledger.open
+
+      const old = before === undefined ? undefined : open.find(item => item.id === before.id)
       const made: OpenItem = itemOf(env, 'order', scope)
 
       // An order the member read ends what came before it; one it has not read yet may still be in a running batch.
       if (old !== undefined) made.replaces = (old.deliveredAt !== undefined ? [old.id] : [...(old.replaces ?? []), old.id]).slice(-REPLACED)
 
       open = [...open.filter(item => item.id !== env.id && item !== old), made]
+
+      if (env.from === MANAGER && env.work !== undefined && isSub(crew, env.to)) open = passOn({ open }, goesAlong(crew, { open }, env.to, env.work), env.to).ledger.open
+
       break
     }
 
@@ -438,7 +488,19 @@ export function fold(ledger: Ledger, env: Envelope, crew: CrewFile, owner: strin
 
       if (env.status === 'done') {
         open = open.filter(item => item !== order)
-        doneOrders = [...doneOrders.filter(id => id !== order.id), order.id].slice(-DONE_ORDERS)
+        const closed = [order.id]
+
+        if (isSub(crew, env.from)) {
+          const gave = open.filter(item => item.kind === 'order' && item.from === env.from && item.work === env.work)
+
+          closed.push(...gave.filter(item => item.state !== undefined).map(item => item.id))
+          open = open.filter(item => !closed.includes(item.id))
+          // `done` is refused while a member has said nothing (`validate`). One that was asked again in the moment
+          // between has nobody above it who still has a part here: its report goes to the manager.
+          open = passOn({ open }, gave.filter(item => item.state === undefined).map(item => item.id), MANAGER).ledger.open
+        }
+
+        doneOrders = [...doneOrders.filter(id => !closed.includes(id)), ...closed].slice(-DONE_ORDERS)
       } else if (env.status === 'blocked' || env.status === 'partial') {
         const marked: OpenItem = { ...order, state: env.status, stateAt: env.ts }
 
@@ -487,9 +549,12 @@ export function reportIsCurrent(ledger: Ledger, report: Envelope): boolean {
 
 /**
  * Whether an envelope still matters to its recipient: false for an order/ask/escalate whose open item is gone
- * (answered, replaced, closed). Everything else is information and stays live.
+ * (answered, replaced, closed), and for the office's word about an order (`re` of a quiet notice: somebody else leads it
+ * now) once that order is reported done: it waited for the next mail, and would ask for a second report. Everything else
+ * is information and stays live.
  */
 export function live(ledger: Ledger, env: Envelope): boolean {
+  if (env.kind === 'notice' && env.quiet === true && env.re !== undefined) return ledger.open.some(item => item.id === env.re)
   if (env.kind !== 'order' && env.kind !== 'ask' && env.kind !== 'escalate') return true
 
   return ledger.open.some(item => item.id === env.id)
@@ -502,9 +567,10 @@ export function live(ledger: Ledger, env: Envelope): boolean {
 // PROTOCOL 3 Reports: "a later envelope in that work" — later than the report that set the state. A run reads its
 // whole batch before it reports, so mail sent before the report is not news; without this, a member that reports
 // `blocked` after a colleague's reply would be asked to report again when that run's batch is marked delivered. The
-// office's own reminder is no news either: it is what `reminded` records.
+// office's own reminder is no news either: it is what `reminded` records. Nor is what wakes nobody (`quiet`): that
+// somebody else leads the work now asks for no second report on it.
 function restarts(env: Envelope, order: OpenItem): boolean {
-  if (env.work === undefined || env.work !== order.work || env.id === order.id || env.kind === 'nudge') return false
+  if (env.work === undefined || env.work !== order.work || env.id === order.id || env.kind === 'nudge' || env.quiet === true) return false
 
   return order.state === undefined || order.stateAt === undefined || env.ts > order.stateAt
 }
@@ -558,9 +624,13 @@ export function remind(ledger: Ledger, ids: string[]): Ledger {
   return { ...ledger, open: ledger.open.map(item => (ids.includes(item.id) && !item.reminded ? { ...item, reminded: true } : item)) }
 }
 
-/** Closes every open item to or from a seat that left (PROTOCOL 6 Roster). The counts stay: they are history. */
+/**
+ * Closes what is open to a seat that left, and its own questions (PROTOCOL 6 Roster). The counts stay: they are history.
+ * The orders a submanager gave stay open, for members work on them: the office gives them to whoever takes over
+ * (`passOn`) before it calls this.
+ */
 export function dropSeat(ledger: Ledger, seat: string): Ledger {
-  return { ...ledger, open: ledger.open.filter(item => item.from !== seat && item.to !== seat) }
+  return { ...ledger, open: ledger.open.filter(item => item.to !== seat && (item.from !== seat || item.kind === 'order')) }
 }
 
 /** Drops the open items of a closed work item (PROTOCOL 3 Work items). */

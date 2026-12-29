@@ -55,6 +55,12 @@ function amount(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
 }
 
+function memoryOf(r: Record<string, unknown>): Pick<WindowLine, 'notesAt' | 'asked'> {
+  const asked = Array.isArray(r.asked) ? r.asked.filter((one): one is string => typeof one === 'string') : []
+
+  return { ...(amount(r.notesAt) === 0 ? {} : { notesAt: amount(r.notesAt) }), ...(asked.length === 0 ? {} : { asked }) }
+}
+
 /** A line with exactly the fields of the type, or undefined when it has no `n`, time or session. A wrongly typed figure reads as 0. */
 export function windowLineOf(raw: unknown): WindowLine | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
@@ -82,6 +88,7 @@ export function windowLineOf(raw: unknown): WindowLine | undefined {
     // Absent is not '': '' says that the conversation was told its instructions are gone (G7).
     ...(typeof r.harness === 'string' ? { harness: r.harness } : {}),
     ...(r.arrival === true ? { arrival: true as const } : {}),
+    ...(typeof r.notes === 'string' && r.notes !== '' ? { notes: r.notes, ...memoryOf(r) } : {}),
   }
 }
 

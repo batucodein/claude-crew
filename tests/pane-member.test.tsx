@@ -64,6 +64,7 @@ const PICTURE = [
   '           [ Compact ] [ Clear ]',
   'Spent      $0.42 this month · $1.10 in all',
   '',
+  'Under      manager ▾',
   'Model      default (sonnet 5.6) ▾',
   'Effort     default (medium) ▾',
   'Compact at default (30k growth) ▾',
@@ -106,6 +107,7 @@ describe('Team: the details of a seat', () => {
         'Button sync:orders',
         'Button compact:orders',
         'Button clear:orders',
+        'Select under:orders',
         'Select model:orders',
         'Select effort:orders',
         'Select compactat:orders',
@@ -120,7 +122,7 @@ describe('Team: the details of a seat', () => {
   test('a seat that never ran: no line for what is not known, the buttons of its conversation all the same, what it spent as $0.00', async ($, on) => {
     const stage = stand(on, viewOf({ rows: [seat({ name: 'billing' })] }), { seat: 'billing' })
     const pane = await mount($, 60)
-    const NEW = ['billing ×                        [ Pause ] [ Stop ] [ Open ]', '', 'Now        idle', '', 'Context', '           [ Compact ] [ Clear ]', 'Spent      $0.00 this month · $0.00 in all', '', 'Model      default (sonnet 5.6) ▾', 'Effort     default (medium) ▾', 'Compact at default (30k growth) ▾', 'Limit      default (none) ▾', '', 'Folder     /code/billing']
+    const NEW = ['billing ×                        [ Pause ] [ Stop ] [ Open ]', '', 'Now        idle', '', 'Context', '           [ Compact ] [ Clear ]', 'Spent      $0.00 this month · $0.00 in all', '', 'Under      manager ▾', 'Model      default (sonnet 5.6) ▾', 'Effort     default (medium) ▾', 'Compact at default (30k growth) ▾', 'Limit      default (none) ▾', '', 'Folder     /code/billing']
 
     expect(await detailsOf(pane, 60)).toEqual([...NEW, 'Window     /home/b/crew/shop/.crew/open/billing.command'])
 
@@ -484,7 +486,7 @@ describe('Team: the settings of a seat', () => {
     const pane = await mount($, 60)
     const lines = (await detailsOf(pane, 60)).filter(line => line.endsWith('▾'))
 
-    expect(lines).toEqual(['Model      opus 4.8 (claude-opus-4-8) ▾', 'Effort     default (medium) ▾', 'Compact at 35% ▾', 'Limit      $12.50 ▾'])
+    expect(lines).toEqual(['Under      manager ▾', 'Model      opus 4.8 (claude-opus-4-8) ▾', 'Effort     default (medium) ▾', 'Compact at 35% ▾', 'Limit      $12.50 ▾'])
 
     for (const [key, value] of [['limit', '$12.50'], ['compactat', '35%'], ['model', 'claude-opus-4-8']] as const) {
       const shownNow = await picker(pane, `${key}:orders`)
@@ -621,7 +623,7 @@ describe('Team: the details for who only looks on', () => {
 
 describe('Team: every line of the details is within its room', () => {
   const drawn = (els: PaneElements, row: SeatRow, rights: ReturnType<typeof rightsRow>, room: number, viewOnly: boolean, typing: '' | 'limit' | 'compactat' = ''): Node =>
-    rootOf(memberDetails({ kit: kitOf(els), view: viewOf({ rows: [row], rights: [rights] }), ui: at({ seat: row.name, typing }), act: IDLE, width: room, viewOnly, gear: null }, row, room))
+    rootOf(memberDetails({ kit: kitOf(els), view: viewOf({ rows: [row], rights: [rights] }), ui: at({ seat: row.name, typing }), act: IDLE, width: room, viewOnly, gear: null, notes: null }, row, room))
 
   /** The lines that are wider than their room, and the texts that hold what would move the cursor. */
   const faults = (root: Node, room: number): string[] => [
@@ -691,7 +693,7 @@ test('a custom member has the same settings and buttons as any other member', as
   stand(on, viewOf({ rows: [seat({ name: 'notes', kind: 'custom' })] }), { seat: 'notes' })
   const pane = await mount($, 60)
 
-  expect((await keys(pane)).filter(key => key.endsWith(':notes'))).toEqual(['Button title:seat:notes', 'Button state:notes', 'Button stop:notes', 'Button open:notes', 'Button compact:notes', 'Button clear:notes', 'Select model:notes', 'Select effort:notes', 'Select compactat:notes', 'Select limit:notes'])
+  expect((await keys(pane)).filter(key => key.endsWith(':notes'))).toEqual(['Button title:seat:notes', 'Button state:notes', 'Button stop:notes', 'Button open:notes', 'Button compact:notes', 'Button clear:notes', 'Select under:notes', 'Select model:notes', 'Select effort:notes', 'Select compactat:notes', 'Select limit:notes'])
   await pane.unmount()
 })
 

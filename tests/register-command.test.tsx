@@ -1,10 +1,11 @@
 import type { On } from 'claude-code'
 import { describe, expect, test } from 'claude-code/testing'
-import type { Engine, TestBody } from 'claude-code/testing'
+import type { Engine, TestBody, TestOptions } from 'claude-code/testing'
 
 import { ASK_ENDED, NO_AGAIN, SAID_NO } from '../src/core/asks'
 import { ALWAYS_ASK, MAIL_TURN, NOT_HIS, NOT_MANAGER, NOT_OWN_CALL, NO_TURN, OFFICE_TYPED, HOOKS_TYPED, OWN_COMPACT, FORMS, STILL_ASK, TYPED_BY_BOSS } from '../src/core/commands'
 import { addMember, effective, findMember, limitOf, newCrew, rightsOf, setAsk } from '../src/core/config'
+import { noteText } from '../src/core/notes'
 import { PERMISSION_IDS } from '../src/core/permissions'
 import { firstLine } from '../src/core/text'
 import type { CrewFile } from '../src/core/types'
@@ -13,6 +14,7 @@ import { appendRefused } from '../src/io/refused'
 import { createMember } from '../src/member/member'
 import { HOME, NOON, machine, rest } from './helpers/kit'
 import type { Machine } from './helpers/kit'
+import { SLOW } from './helpers/slow'
 
 // The manager's tool `command` in the wiring (hooks/register.tsx; PROTOCOL 10 Commands through the manager): when it
 // is open (the manager's seat, the main loop's own call, a turn that holds a prompt of the boss's), what asks him
@@ -30,8 +32,8 @@ const REPOS = { [`${CODE}/orders/go.mod`]: 'module orders\n', [`${CODE}/payments
 /** The reason of a dialog the boss closed with Esc, in words of our own that hold the word the engine's reason holds. */
 const ESC = 'the person rejected the question'
 
-function session(name: string, body: TestBody): void {
-  test(name, async ($, on) => {
+function session(name: string, body: TestBody, limit: TestOptions = {}): void {
+  test(name, limit, async ($, on) => {
     try {
       await body($, on)
     } finally {
@@ -311,6 +313,7 @@ const EVERY: Readonly<Record<string, string>> = {
   status: 'status', spend: 'spend', changes: 'changes', pause: 'pause orders', stop: 'stop orders', close: 'close W-9', permissions: 'permissions', catalog: 'catalog', deny: 'deny orders edit',
   hire: `hire ${CODE}/orders`, fire: 'fire payments', bring: 'bring orders', allow: 'allow orders web', set: 'set orders model=opus', fetch: 'fetch off', sync: 'sync orders done', resume: 'resume orders', run: 'run orders',
   talk: 'talk orders', compact: 'compact orders', clear: 'clear payments', budget: 'budget today +5', limit: 'limit orders 5', instruct: 'instruct orders Answer in one line.', instructions: 'instructions', uninstruct: 'uninstruct 1', back: 'back', now: 'now',
+  notes: 'notes', sheet: 'sheet', submanager: 'submanager billing', move: 'move orders manager', hand: 'hand orders W-9', share: 'share orders 1', refuse: 'refuse orders 1', drop: 'drop orders 1',
 }
 
 describe('`/crew set manager ask=off`: he turned the questions off', () => {
@@ -468,6 +471,7 @@ describe('`/crew set manager ask=off`: he turned the questions off', () => {
     }
 
     expect(Object.keys(EVERY).sort()).toEqual([...forms].sort())
+    await m.sys.write(`${OFFICE}/.crew/notes/orders/1.md`, noteText('own', { says: 'Rounded per line.', why: '', where: '', for: [], said: '', had: [], from: { seat: 'orders', work: '', at: NOON, commit: '', by: 'mail' } }))
     await started($, m)
     await crew($, 'instruct all Never push.')
     // Every question is answered with a no, so what deletes something finds it there the next time.
@@ -492,8 +496,8 @@ describe('`/crew set manager ask=off`: he turned the questions off', () => {
       expect([sub, asks.length >= off.length]).toEqual([sub, true])
     }
 
-    expect(Object.entries(seen).filter(([, one]) => one.typed.length > 0).map(([sub]) => sub).sort()).toEqual(['clear', 'fire', 'uninstruct'])
-  })
+    expect(Object.entries(seen).filter(([, one]) => one.typed.length > 0).map(([sub]) => sub).sort()).toEqual(['clear', 'drop', 'fire', 'uninstruct'])
+  }, SLOW)
 
   session('turned off through the manager it asks, and the question says what still asks; a no leaves it on, a yes counts from the next command on', async ($, on) => {
     const m = await managed(on)
@@ -635,7 +639,7 @@ describe('`/crew set manager ask=off`: he turned the questions off', () => {
     await his($, 'put orders on opus, and clean up', 't1', 'sdk')
     expect(await command($, 'set orders model=opus')).toStartWith('orders: opus')
 
-    for (const line of ['fire orders', 'clear orders', 'uninstruct 1', 'back', 'allow orders push', 'limit orders 5', 'budget today +5']) expect(await command($, line)).toBe(`NOT RUN: the boss could not be asked (this session has no terminal). Tell him the line to type: /crew ${line}`)
+    for (const line of ['fire orders', 'clear orders', 'uninstruct 1', 'back', 'allow orders push', 'limit orders 5', 'budget today +5']) expect(await command($, line)).toBe(`NOT RUN: the boss could not be asked (this session has no terminal). Tell them the line to type: /crew ${line}`)
 
     expect(findMember(await roster(m), 'orders')).toMatchObject({ sessionId: SID_ORDERS })
     expect(await crew($, 'instructions')).toContain('Never push.')
@@ -709,7 +713,7 @@ describe('what he answers', () => {
     await his($, 'raise the limit of orders', 't1')
     m.pick = () => 'make it 3, not 5'
 
-    expect(await command($, 'limit orders 5')).toBe('NOT RUN: the boss answered: make it 3, not 5. He did not choose Run: follow his words, and call again only if they ask for it.')
+    expect(await command($, 'limit orders 5')).toBe('NOT RUN: the boss answered: make it 3, not 5. They did not choose Run: follow their words, and call again only if those ask for it.')
     expect(limitOf(await roster(m), 'orders')).toBeNull()
 
     m.pick = () => 'Run'
@@ -731,7 +735,7 @@ describe('what he answers', () => {
 
     expect(said).toStartWith('NOT RUN: the boss could not be asked (')
     expect(said).toContain('no dialog here')
-    expect(said).toEndWith('). Tell him the line to type: /crew fire orders')
+    expect(said).toEndWith('). Tell them the line to type: /crew fire orders')
     expect(await command($, 'fire orders')).toBe(NO_AGAIN)
     expect((await roster(m)).members.map(one => one.name)).toEqual(['orders', 'payments', 'crew-dev'])
   })
@@ -742,7 +746,7 @@ describe('what he answers', () => {
     await started($, m, false)
     await his($, 'let orders go', 't1', 'sdk')
 
-    expect(await command($, 'fire orders')).toBe('NOT RUN: the boss could not be asked (this session has no terminal). Tell him the line to type: /crew fire orders')
+    expect(await command($, 'fire orders')).toBe('NOT RUN: the boss could not be asked (this session has no terminal). Tell them the line to type: /crew fire orders')
     expect(m.dialogs).toEqual([])
     expect(await command($, 'pause orders')).toBe('orders: paused')
   })
@@ -875,7 +879,7 @@ describe('when the tool is closed', () => {
     m.pick = () => 'Fire'
     expect(await command($, 'fire orders')).toBe(`orders was let go · its files are deleted · its conversation stays with yours of ${CODE}/orders`)
     // The question is the one he gets when he types it, not `Run /crew fire orders?`.
-    expect(m.dialogs).toEqual(Array.from({ length: 2 }, () => ({ question: 'Fire orders and delete its files. Are you sure?\nThis deletes its folder and its card. Its conversation stays: it lies with yours of /home/b/code/orders.\nYour own folder is not touched.', labels: ['Cancel', 'Fire'] })))
+    expect(m.dialogs).toEqual(Array.from({ length: 2 }, () => ({ question: 'Fire orders and delete its files. Are you sure?\nThis deletes its folder, its notes and its card. Its conversation stays: it lies with yours of /home/b/code/orders.\nYour own folder is not touched.', labels: ['Cancel', 'Fire'] })))
   })
 
   session('in a turn that a prompt of another origin started: a task’s notification, a schedule, another session, another plugin', async ($, on) => {

@@ -13,6 +13,7 @@ import type { FakeSys } from './helpers/fakesys'
 import { processOn } from './helpers/reload'
 import type { Load, Process } from './helpers/reload'
 import { withRights } from './helpers/rights'
+import { SLOW } from './helpers/slow'
 
 // A conversation that moves (PROTOCOL 1 and 14): the left arrow at an empty prompt takes it out of its terminal and into
 // a background session. Played by hand as it was measured with Claude Code 2.1.357 on macOS: the old process goes on and
@@ -303,6 +304,8 @@ describe('the manager’s conversation moves to a background session', () => {
     const old = await one.load()
 
     await one.settle()
+    // Its first prompt: what the crew's memory had for it is read.
+    await old.raise('prompt.submit', { text: 'hello', origin: { kind: 'composer' } }, { text: 'hello' })
     one.session.usd = 1
     await turn(old, one, 'first')
     one.session.usd = 1.5
@@ -323,6 +326,7 @@ describe('the manager’s conversation moves to a background session', () => {
 
     expect(books.state === 'ok' ? [books.host.seats.manager?.sessionId, books.host.seats.manager?.sessionUsd, books.host.seats.manager?.costUsd] : []).toEqual([NEXT, 1.75, 0.75])
     expect(books.state === 'ok' ? books.host.briefed.map(entry => entry.split(' ')[0]) : []).toEqual([NEXT])
+    expect(books.state === 'ok' ? books.host.seats.manager?.notesSeen?.sessionId : '').toBe(NEXT)
   })
 
   test('the moved session loads the code anew: it is the manager still, also when the engine’s note is gone, before it has the folder and after', async () => {
@@ -621,7 +625,7 @@ describe('a member’s own window moves', () => {
     expect(windowBeat(sys)).toMatchObject({ sessionId: NEXT, open: true })
   })
 
-  test('mail that waits is run only once the moved window is closed: in its conversation, or in the one before when no turn ended there', async () => {
+  test('mail that waits is run only once the moved window is closed: in its conversation, or in the one before when no turn ended there', SLOW, async () => {
     for (const talked of [true, false]) {
       const { sys, office, main, own } = await open()
       const { moved, load } = await moves(sys, own, '/code/orders')

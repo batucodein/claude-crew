@@ -520,7 +520,7 @@ describe('a session started from inside a member’s run (it has no seat and car
 
     await saveCrew(m.sys, OFFICE, shop())
     await boot($, m, false)
-    expect(m.tools.map(one => one.name)).toEqual(['send', 'card'])
+    expect(m.tools.map(one => one.name)).toEqual(['send', 'card', 'note'])
     await turnStart($, '[crew] 1 message', 't1')
     expect(await step($, 0)).toMatchObject({ answer: 'ok' })
     expect(m.requests).toBe(1)
@@ -589,6 +589,17 @@ describe('/crew init typed in <office>/manager (PROTOCOL 1: an inert session bec
     expect((await roster(m, `${HOME}/crew/billing`)).product).toBe('billing')
     expect(m.registry.get('crew:billing')).toEqual({ office: `${HOME}/crew/billing` })
   })
+
+  for (const [how, quote] of [['typed as it is', ''], ['in quotes', '"']] as const) {
+    session(`a folder with a space ${how} is the whole folder: no office is made in the part before the space`, async ($, on) => {
+      const m = machine(on, { files: REPOS, cwd: '/srv/My crews/the shop/manager' })
+
+      await boot($, m)
+      expect(await crew($, `init shop ${quote}/srv/My crews/the shop${quote}`)).toContain('office at /srv/My crews/the shop')
+      expect((await roster(m, '/srv/My crews/the shop')).manager.sessionId).toBe(SID)
+      expect(m.sys.files.has('/srv/My/crew.json')).toBe(false)
+    })
+  }
 
   session('with no home folder a folder has to be given', async ($, on) => {
     const m = machine(on, { files: REPOS, env: { HOME: '' }, cwd: '/srv/crew/shop/manager' })
@@ -687,7 +698,7 @@ describe('/crew open and a session the registry knows (PROTOCOL 1)', () => {
     expect(m.registry.get(`seat:${SID}`)).toEqual({ office: OFFICE, seat: 'manager' })
     // Two sessions never both claim the seat.
     expect(m.registry.get(`seat:${OLD}`) ?? null).toBeNull()
-    expect(m.tools.map(one => one.name)).toEqual(['send', 'card', 'work', 'status', 'spend', 'command', 'change'])
+    expect(m.tools.map(one => one.name)).toEqual(['send', 'card', 'work', 'status', 'spend', 'command', 'change', 'note', 'decide'])
     expect((m.registry.get(`office:${OFFICE}`) as { nonce: string }).nonce).toMatch(UUID)
     expect(names(await crew($, 'status'))).toEqual(['manager', 'orders', 'payments', 'crew-dev'])
   })
@@ -798,7 +809,7 @@ describe('the office folder: the manager’s seat by its folder, and the launche
     await office(m, OLD)
     await boot($, m)
 
-    expect(m.tools.map(one => one.name)).toEqual(['send', 'card'])
+    expect(m.tools.map(one => one.name)).toEqual(['send', 'card', 'note'])
     expect((await roster(m)).manager.sessionId).toBe(OLD)
   })
 
@@ -1120,8 +1131,8 @@ describe('/crew hire (PROTOCOL 10 Commands, PROTOCOL 6 Onboarding)', () => {
     await crew($, `init shop ${OFFICE}`)
     expect(await crew($, 'hire')).toMatch(/^usage: \/crew hire <path>/)
     expect(await crew($, 'hire nowhere')).toContain(`${OFFICE}/manager/nowhere`)
-    expect(await crew($, 'hire --custom')).toMatch(/^usage: \/crew hire --custom <name> <job>/)
-    expect(await crew($, 'hire --custom notes')).toMatch(/^usage: \/crew hire --custom <name> <job>/)
+    expect(await crew($, 'hire --custom')).toMatch(/^usage: \/crew hire --custom <name> \[--under <submanager>\] <job>/)
+    expect(await crew($, 'hire --custom minutes')).toMatch(/^usage: \/crew hire --custom <name> \[--under <submanager>\] <job>/)
     expect(await hired(m)).toEqual([])
     expect(await mailOf(m, 'office')).toEqual([])
   })
@@ -1132,17 +1143,17 @@ describe('/crew hire (PROTOCOL 10 Commands, PROTOCOL 6 Onboarding)', () => {
 
     await boot($, m)
     await crew($, `init shop ${OFFICE}`)
-    expect(await crew($, `hire --custom notes ${job}`)).toMatch(/hired notes/)
-    expect(m.sys.files.get(`${PATHS.member('notes')}/JOB.md`)).toBe(`${job}\n`)
+    expect(await crew($, `hire --custom minutes ${job}`)).toMatch(/hired minutes/)
+    expect(m.sys.files.get(`${PATHS.member('minutes')}/JOB.md`)).toBe(`${job}\n`)
 
     const made = await roster(m)
     const [member] = teamOf(made)
 
     if (member === undefined) throw new Error('nobody was hired')
 
-    expect(member).toMatchObject({ name: 'notes', kind: 'custom', root: PATHS.member('notes'), job })
+    expect(member).toMatchObject({ name: 'minutes', kind: 'custom', root: PATHS.member('minutes'), job })
     // PROTOCOL 6 Onboarding: a custom member's order text is its job.
-    expect((await mailOf(m, 'office'))[0]).toMatchObject({ to: 'notes', kind: 'order', work: 'onboard', text: onboardText(member, made) })
+    expect((await mailOf(m, 'office'))[0]).toMatchObject({ to: 'minutes', kind: 'order', work: 'onboard', text: onboardText(member, made) })
     expect(onboardText(member, made)).toContain(job)
   })
 })
@@ -1490,7 +1501,7 @@ describe('a run the office started (PROTOCOL 1 Role of a session, rule 1)', () =
 
     expect(await roster(m)).toEqual(before)
     expect(m.sys.files.has('/srv/crew/mine/crew.json')).toBe(false)
-    expect(m.tools.map(one => one.name)).toEqual(['send', 'card'])
+    expect(m.tools.map(one => one.name)).toEqual(['send', 'card', 'note'])
   })
 })
 
@@ -1749,10 +1760,12 @@ describe('a prompt the boss types in the manager’s session (PROTOCOL 10 Direct
     const answered = await typed($, 'how is it going?')
     const context = m.prompts[0]?.context ?? []
 
-    expect(context).toHaveLength(1)
-    expect(context[0]).toStartWith('Team mail the boss has not seen; his message does not answer it.')
-    expect(context[0]).toContain('report from orders')
-    expect(context[0]).toContain('\n  Endpoint built.')
+    // A conversation that is new to the crew's memory reads first where things stand.
+    expect(context).toHaveLength(2)
+    expect(context[0]).toStartWith('[crew] Where things stand\nOpen work:\n  W-1 ')
+    expect(context[1]).toStartWith('Team mail the boss has not seen; their message does not answer it.')
+    expect(context[1]).toContain('report from orders')
+    expect(context[1]).toContain('\n  Endpoint built.')
     expect(answered).toEqual({ text: 'how is it going?', context })
 
     await m.clock.settle()
@@ -1771,7 +1784,7 @@ describe('a prompt the boss types in the manager’s session (PROTOCOL 10 Direct
     m.entering = () => 'a settings hook said no'
     expect(await typed($, 'how is it going?')).toEqual({ drop: 'a settings hook said no' })
     // It was on its way with the prompt, and it is still the office's to deliver.
-    expect(m.prompts[0]?.context).toHaveLength(1)
+    expect(m.prompts[0]?.context).toHaveLength(2)
     await m.clock.settle()
     expect(await heldFor(m, 'manager')).toHaveLength(1)
 
@@ -2870,7 +2883,7 @@ describe('session.append on the door `command` (PROTOCOL 10: none of /crew reach
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('the pane (PROTOCOL 10 Pane)', () => {
-  session('the view the office pushes is kept under the tag view-16, with these fields: a view or a row of other fields is another shape, and gets a new tag', async ($, on) => {
+  session('the view the office pushes is kept under the tag view-17, with these fields: a view or a row of other fields is another shape, and gets a new tag', async ($, on) => {
     const kept: { shape: string; view: Record<string, unknown>; row: Record<string, unknown> }[] = []
 
     // Beneath the plugin: every write of its state passes here on its way to the engine.
@@ -2890,9 +2903,9 @@ describe('the pane (PROTOCOL 10 Pane)', () => {
     expect(kept.length).toBeGreaterThan(0)
     // A reload of the mod's code that names another tag reads a stored view as absent: so the tag moves whenever the
     // fields below do (design, section 2), and both are changed here together.
-    expect([...new Set(kept.map(one => one.shape))]).toEqual(['view-16'])
-    expect(Object.keys(kept.at(-1)?.view ?? {}).sort()).toEqual(['halted', 'hooks', 'instructions', 'mail', 'models', 'monthUsd', 'office', 'product', 'rights', 'rows', 'script', 'works'])
-    expect(Object.keys(kept.at(-1)?.row ?? {}).sort()).toEqual(['action', 'asks', 'behind', 'branch', 'canOpen', 'choices', 'commit', 'compactAt', 'contextBase', 'contextPercent', 'contextTokens', 'core', 'coreBase', 'costUsd', 'effort', 'files', 'head', 'kind', 'last', 'limitUsd', 'model', 'monthUsd', 'name', 'names', 'nextUsd', 'note', 'owes', 'paused', 'pending', 'phase', 'root', 'sessionId', 'task', 'waits', 'warmMin', 'warmth', 'work'])
+    expect([...new Set(kept.map(one => one.shape))]).toEqual(['view-17'])
+    expect(Object.keys(kept.at(-1)?.view ?? {}).sort()).toEqual(['books', 'halted', 'hooks', 'instructions', 'latest', 'mail', 'models', 'monthUsd', 'office', 'product', 'rights', 'rows', 'script', 'works'])
+    expect(Object.keys(kept.at(-1)?.row ?? {}).sort()).toEqual(['action', 'asks', 'behind', 'branch', 'canOpen', 'choices', 'commit', 'compactAt', 'contextBase', 'contextPercent', 'contextTokens', 'core', 'coreBase', 'costUsd', 'effort', 'files', 'given', 'head', 'kind', 'last', 'lead', 'limitUsd', 'model', 'monthUsd', 'name', 'names', 'nextUsd', 'note', 'owes', 'paused', 'pending', 'phase', 'root', 'sessionId', 'task', 'team', 'teamUsd', 'waits', 'warmMin', 'warmth', 'work'])
   })
 
   session('a branch a member switched to reaches the drawn pane at the office’s next look, though nothing else changed (G11)', async ($, on) => {
@@ -3411,8 +3424,15 @@ describe('a member’s own window (design E20, E21): the session the boss opened
     })
   }
 
-  session('the manager’s session and a session on no crew keep the memory section', async ($, on) => {
+  session('the manager’s session gets no memory section either: its notes and decisions are the crew’s', async ($, on) => {
     const m = await managed(on)
+
+    await boot($, m)
+    expect(await $.prompt.section({ name: 'memory', text: 'Keep a memory folder.' })).toEqual({ text: null })
+  })
+
+  session('a session on no crew keeps the memory section', async ($, on) => {
+    const m = machine(on)
 
     await boot($, m)
     expect(await $.prompt.section({ name: 'memory', text: 'Keep a memory folder.' })).toEqual({ text: 'Keep a memory folder.' })

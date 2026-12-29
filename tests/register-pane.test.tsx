@@ -127,7 +127,7 @@ function keyboard(on: On): string[] {
   return asked
 }
 
-const TABS = ['Button tab:team', 'Button tab:work', 'Button tab:mail', 'Button tab:rules']
+const TABS = ['Button tab:team', 'Button tab:work', 'Button tab:mail', 'Button tab:notes', 'Button tab:rules']
 /** The controls above each of the three tabs that stand under `Rules`. */
 const RULES = [...TABS, 'Button tab:permissions', 'Button tab:instructions', 'Button tab:hooks']
 
@@ -1125,7 +1125,7 @@ describe('the keyboard stays on its button (PROTOCOL 10 Pane)', () => {
     // `payments` reaches its limit: it goes to the top, and two buttons stand under it.
     await crew($, 'limit payments 1')
     await settled(m)
-    expect((await keys(drawn)).slice(4, 8)).toEqual(['Button seat:payments', 'Button raise:payments', 'Button card-open:payments', 'Button seat:manager'])
+    expect((await keys(drawn)).slice(TABS.length, TABS.length + 4)).toEqual(['Button seat:payments', 'Button raise:payments', 'Button card-open:payments', 'Button seat:manager'])
     expect([...new Set(asked)]).toEqual(['seat:manager'])
 
     // A drawing with the same buttons moves nothing.
@@ -1351,7 +1351,7 @@ describe('the keyboard stays on its button (PROTOCOL 10 Pane)', () => {
 })
 
 describe('the stored tags (design E17)', () => {
-  session('where the boss is in the pane is kept under the tag pane-8: a fourth tab, and the instruction whose row is open', async ($, on) => {
+  session('where the boss is in the pane is kept under the tag pane-9: a fourth tab, and the instruction whose row is open', async ($, on) => {
     const kept: { shape: string; value: Record<string, unknown> }[] = []
 
     on('state.set', { plugin: 'crew', key: 'pane' }, (_, e, next) => {
@@ -1369,8 +1369,8 @@ describe('the stored tags (design E17)', () => {
     await drawn.press({ key: 'seat:orders' })
     await drawn.press({ key: 'tab:mail' })
     expect(kept).toEqual([
-      { shape: 'pane-8', value: { tab: 'team', seat: 'orders', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } },
-      { shape: 'pane-8', value: { tab: 'mail', seat: 'orders', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } },
+      { shape: 'pane-9', value: { tab: 'team', seat: 'orders', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [], book: '', note: '', picking: null, naming: false, older: 0, leaf: 0 } },
+      { shape: 'pane-9', value: { tab: 'mail', seat: 'orders', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [], book: '', note: '', picking: null, naming: false, older: 0, leaf: 0 } },
     ])
     await drawn.unmount()
   })
@@ -1423,7 +1423,7 @@ describe('the tabs `Instructions` and `Hooks` (G7, G8)', () => {
     await drawn.unmount()
   })
 
-  session('which instruction is open is kept with the tab, under the tag pane-8; a second press closes it', async ($, on) => {
+  session('which instruction is open is kept with the tab, under the tag pane-9; a second press closes it', async ($, on) => {
     const kept: { shape: string; value: Record<string, unknown> }[] = []
 
     on('state.set', { plugin: 'crew', key: 'pane' }, (_, e, next) => {
@@ -1444,10 +1444,10 @@ describe('the tabs `Instructions` and `Hooks` (G7, G8)', () => {
     await drawn.press({ key: 'instruction:2' })
     await drawn.press({ key: 'instruction:2:open' })
     expect(kept).toEqual([
-      { shape: 'pane-8', value: { tab: 'permissions', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } },
-      { shape: 'pane-8', value: { tab: 'instructions', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } },
-      { shape: 'pane-8', value: { tab: 'instructions', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 2, hook: 0, member: '', list: '', page: 0, kept: [] } },
-      { shape: 'pane-8', value: { tab: 'instructions', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } },
+      { shape: 'pane-9', value: { tab: 'permissions', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [], book: '', note: '', picking: null, naming: false, older: 0, leaf: 0 } },
+      { shape: 'pane-9', value: { tab: 'instructions', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [], book: '', note: '', picking: null, naming: false, older: 0, leaf: 0 } },
+      { shape: 'pane-9', value: { tab: 'instructions', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 2, hook: 0, member: '', list: '', page: 0, kept: [], book: '', note: '', picking: null, naming: false, older: 0, leaf: 0 } },
+      { shape: 'pane-9', value: { tab: 'instructions', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [], book: '', note: '', picking: null, naming: false, older: 0, leaf: 0 } },
     ])
     await drawn.unmount()
   })
@@ -1644,7 +1644,7 @@ describe('the tabs `Instructions` and `Hooks` (G7, G8)', () => {
 // that the pane, its state and the answer hang together in a session.
 describe('the permissions tab (PROTOCOL 19)', () => {
 
-  session('a row for each member; an open one has its lines, a press on one is answered in a toast, and where the boss is in the tab is kept under the tag pane-8', async ($, on) => {
+  session('a row for each member; an open one has its lines, a press on one is answered in a toast, and where the boss is in the tab is kept under the tag pane-9', async ($, on) => {
     const kept: { shape: string; value: Record<string, unknown> }[] = []
 
     on('state.set', { plugin: 'crew', key: 'pane' }, (_, e, next) => {
@@ -1667,9 +1667,9 @@ describe('the permissions tab (PROTOCOL 19)', () => {
       await drawn.press({ key: 'rights:orders' })
       expect((await drawn.find({ key: 'right:orders:push' }))?.text).toBe('[ ] push its own branches, never with force')
       expect(kept.map(one => [one.shape, one.value.tab, one.value.member, one.value.list, one.value.page])).toEqual([
-        ['pane-8', 'permissions', '', '', 0],
-        ['pane-8', 'permissions', '', '', 0],
-        ['pane-8', 'permissions', 'orders', '', 0],
+        ['pane-9', 'permissions', '', '', 0],
+        ['pane-9', 'permissions', '', '', 0],
+        ['pane-9', 'permissions', 'orders', '', 0],
       ])
 
       const toasts = m.toasts.length

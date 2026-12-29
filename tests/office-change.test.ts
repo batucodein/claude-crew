@@ -136,7 +136,7 @@ describe('the tool `change`', () => {
   test('the first wish: the store and the live folder are made, a work item is opened, the order carries his words and the answer says when he sees it', SLOW, async () => {
     const sim = await office()
 
-    expect(await wish(sim, 'A star behind each tab name.\nNow there is none.', {}, [{ text: 'the tabs look dull' }, { text: 'put a star on the tab' }])).toBe('W-1: crew-dev gets it when this turn ends. It builds, tests and releases it itself. The boss sees it once it is released and he has reopened this crew with its launcher: the pane says when. Reopening earlier cuts the work off; it goes on once the crew is open again.')
+    expect(await wish(sim, 'A star behind each tab name.\nNow there is none.', {}, [{ text: 'the tabs look dull' }, { text: 'put a star on the tab' }])).toBe('W-1: crew-dev gets it when this turn ends. It builds, tests and releases it itself. The boss sees it once it is released and they have reopened this crew with its launcher: the pane says when. Reopening earlier cuts the work off; it goes on once the crew is open again.')
     await sim.settle()
     expect(sim.crew().works).toMatchObject([{ id: 'W-1', title: 'Crew: A star behind each tab name.', closedAt: null }])
     expect(await sim.sent('manager')).toMatchObject([
@@ -149,7 +149,7 @@ describe('the tool `change`', () => {
   test('refused, with what to do, and nothing is opened: no text, too much text, a work item that is no open wish', SLOW, async () => {
     const sim = await office()
 
-    expect(await wish(sim, '  ')).toBe('NOT SENT: text is empty: write what he sees now and what he wants to see.')
+    expect(await wish(sim, '  ')).toBe('NOT SENT: text is empty: write what the boss sees now and what they want to see.')
     expect(await wish(sim, 'x'.repeat(4001))).toBe('NOT SENT: text has 4001 characters, 4000 are allowed. Write a shorter one.')
     await sim.boss(async manager => void (await manager.work({ action: 'open', title: 'checkout' })))
     expect(await wish(sim, 'A star', { change: 'W-1' })).toBe('NOT SENT: W-1 is no wish about Crew. Leave change out for a new wish.')
@@ -211,7 +211,7 @@ describe('the tool `change`', () => {
     // Only on the boss's word, also where the answer names its recipient by the question alone.
     for (const answer of [{ to: DEV, kind: 'reply', re: asked?.id, text: 'All of them.' }, { kind: 'reply', re: asked?.id, text: 'All of them.' }, { kind: 'bounce', re: asked?.id, colleague: 'orders' }]) {
       await sim.boss(async () => void said.push(await sim.office.send(answer)))
-      expect(said.at(-1)).toBe("NOT SENT: crew-dev's question is the boss's to answer: tell him what it asks, and answer in the turn he does.")
+      expect(said.at(-1)).toBe("NOT SENT: crew-dev's question is the boss's to answer: tell them what it asks, and answer in the turn they do.")
     }
 
     await sim.boss(async () => void said.push(await sim.office.send({ kind: 'reply', re: asked?.id, text: 'All of them.' }, true)))
@@ -474,10 +474,11 @@ describe('which conversation of the manager’s has read the rules', () => {
     expect(entry).toMatch(new RegExp(`^${MANAGER_SESSION} [0-9a-f]{16}$`))
     expect(await sim.boss()).toEqual([])
 
-    for (const old of [MANAGER_SESSION, `${MANAGER_SESSION} 0123456789abcdef`]) {
+    // It says how they reached it, too: beside a prompt, which a `/rewind` can take away with them.
+    for (const old of [MANAGER_SESSION, `${MANAGER_SESSION} 0123456789abcdef`, `${MANAGER_SESSION} 0123456789abcdef beside`]) {
       sim.office.input().host.briefed = [old]
       expect(await sim.boss()).toEqual([rules])
-      expect(sim.office.input().host.briefed).toEqual([entry])
+      expect(sim.office.input().host.briefed).toEqual([`${entry} beside`])
       expect(await sim.boss()).toEqual([])
     }
 

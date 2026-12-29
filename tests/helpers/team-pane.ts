@@ -24,6 +24,10 @@ const PANE = {
 export function seat(over: Partial<SeatRow> & { name: string }): SeatRow {
   return {
     kind: 'service',
+    lead: '',
+    given: [],
+    team: [],
+    teamUsd: 0,
     phase: 'idle',
     note: '',
     model: 'sonnet',
@@ -93,6 +97,8 @@ export function viewOf(over: Partial<View> = {}): View {
     rights: [],
     instructions: [],
     hooks: [],
+    books: [],
+    latest: [],
     ...over,
   }
 }
@@ -118,7 +124,7 @@ export function onBranch(branch: string): SeatRow['head'] {
 export type Stage = { view: View; ui: PaneUi; calls: string[]; viewOnly: boolean }
 
 export function at(over: Partial<PaneUi> = {}): PaneUi {
-  return { tab: 'team', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [], ...over }
+  return { tab: 'team', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [], book: '', note: '', picking: null, naming: false, older: 0, leaf: 0, ...over }
 }
 
 /** Draws the pane and records every action. The actions also do to `ui` what the wiring does, so a `redraw()` shows the result of a press. */
@@ -158,6 +164,38 @@ export function stand(on: On, view: View, over: Partial<PaneUi> = {}): Stage {
     budget: (id, extra) => say(`budget ${id} ${extra}`),
     close: id => say(`close ${id}`),
     changeNow: () => say('now'),
+    under: (name, lead) => say(`under ${name} ${lead}`),
+    tick: (name, sub, was) => say(`tick ${name} ${sub} ${was}`),
+    naming: on => {
+      say(`naming ${on}`)
+      stage.ui = { ...stage.ui, naming: on, turn: stage.ui.turn + 1 }
+    },
+    named: (name, text) => say(`named ${name} ${text}`),
+    pickTeam: () => {
+      say('pickTeam')
+      stage.ui = { ...stage.ui, picking: stage.ui.picking === null ? Object.fromEntries((stage.view?.rows ?? []).filter(row => row.kind !== 'manager' && row.kind !== 'submanager').map(row => [row.name, row.lead])) : null }
+    },
+    fireSub: name => say(`fireSub ${name}`),
+    handOver: (name, id) => say(`handOver ${name} ${id}`),
+    pickBook: book => {
+      say(`pickBook ${book}`)
+      stage.ui = { ...stage.ui, book: stage.ui.book === book ? '' : book, note: '', older: 0, leaf: 0 }
+    },
+    pickNote: (ref, page, last) => {
+      say(`pickNote ${ref}${last === undefined ? '' : ` to ${last}`}`)
+      stage.ui = { ...stage.ui, note: stage.ui.note === ref ? '' : ref, older: page, leaf: 0 }
+    },
+    openNote: (book, ref) => {
+      say(`openNote ${book} ${ref}`)
+      stage.ui = { ...stage.ui, tab: 'notes', book, note: ref, older: 0, leaf: 0 }
+    },
+    shareNote: (name, id) => say(`shareNote ${name} ${id}`),
+    refuseNote: (name, id) => say(`refuseNote ${name} ${id}`),
+    dropNote: (book, ref) => say(`dropNote ${book} ${ref}`),
+    turnNotes: (what, page) => {
+      say(`turnNotes ${what} ${page}`)
+      stage.ui = { ...stage.ui, [what]: page, ...(what === 'older' ? { note: '' } : {}) }
+    },
     pickRights: name => say(`pickRights ${name}`),
     showRights: name => {
       say(`showRights ${name}`)
@@ -386,3 +424,41 @@ export function nameOf(length: number): string {
 
 /** Texts that are hard to draw: empty, very long, with line breaks, with wide characters, with characters that are no text. */
 export const ODD: readonly string[] = ['', 'x'.repeat(300), 'one two '.repeat(60), 'first line\nsecond line', '\r\n\r\nafter two empty ones', '割引コードを決済に追加する'.repeat(5), 'W-3 done ✅ 🚀 all of it '.repeat(6), '\u001b[31mred\u001b[0m\u0007 and\ta tab', '\u202eturned\u202c round']
+
+/**
+ * A crew with submanagers as the view hands it on: the manager, those directly under it, then each submanager with its members.
+ * `over`: what differs in a row, by its name. A submanager whose row is not named rests.
+ */
+export function placed(modules: Record<string, readonly string[]>, own: readonly string[] = [], over: Record<string, Partial<SeatRow>> = {}): SeatRow[] {
+  return [
+    boss(over.manager),
+    ...own.map(name => seat({ name, ...over[name] })),
+    ...Object.entries(modules).flatMap(([lead, team]) => [seat({ name: lead, kind: 'submanager', model: 'opus', effort: 'high', team: [...team], root: `/desk/${lead}`, ...over[lead] }), ...team.map(name => seat({ name, lead, ...over[name] }))]),
+  ]
+}
+
+const NAMES =
+  'catalog search cart checkout orders reviews offers promos coupons gifts wishlist products pricing images payments invoices refunds tax gateway fraud currency exports reports payouts stock shipping returns stores tracking labels carriers sellers auth accounts emails notify profiles loyalty support media help metrics feeds partners docs'.split(' ')
+
+/** Forty-five members in so many modules, each with a percentage, all at rest. */
+export function many(modules: number): SeatRow[] {
+  const leads = ['sales', 'billing', 'delivery', 'users', 'growth', 'content', 'partner', 'finance'].slice(0, modules)
+  const teams = Object.fromEntries(leads.map((lead, at) => [lead, NAMES.filter((_, n) => n % modules === at)]))
+
+  return placed(teams).map((row, n) => ({ ...row, contextPercent: 4 + ((n * 17) % 61), warmth: n % 4 === 0 ? ('warm' as const) : ('cold' as const) }))
+}
+
+/** Numbers that look like chance and are the same in every run. */
+export function dice(seed: number): (sides: number) => number {
+  let state = seed
+
+  return sides => {
+    state = (state + 0x6d2b79f5) >>> 0
+
+    let t = Math.imul(state ^ (state >>> 15), 1 | state)
+
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+
+    return ((t ^ (t >>> 14)) >>> 0) % sides
+  }
+}

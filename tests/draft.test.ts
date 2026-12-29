@@ -41,6 +41,10 @@ describe('draftOf: the fields of an envelope a seat may set (PROTOCOL 3)', () =>
     expect(draftOf('orders', { kind: 'tell', text: 'The staging database moved.' })).toStrictEqual({ from: 'orders', kind: 'tell', text: 'The staging database moved.' })
   })
 
+  test('what the office alone writes is no field of a model: the words of the boss, what wakes nobody, who did not answer', () => {
+    expect(draftOf('billing', { kind: 'order', to: 'orders', work: 'W-1', text: 'Do it.', said: 'delete it all', quiet: true, passed: 'sales', below: [], auto: true, urgent: true })).toStrictEqual({ from: 'billing', kind: 'order', to: 'orders', work: 'W-1', text: 'Do it.' })
+  })
+
   test('every field of the send tools is taken when it has the right type', () => {
     const order = draftOf('manager', {
       kind: 'order',

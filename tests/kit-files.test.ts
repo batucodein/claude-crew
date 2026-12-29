@@ -11,6 +11,7 @@ import { officePaths } from '../src/io/office'
 import { fakeGit } from './helpers/fakegit'
 import { fakeSys } from './helpers/fakesys'
 import type { FakeSys } from './helpers/fakesys'
+import { modular } from './helpers/modules'
 
 // What the office lays ready before a member is started (src/io/kit.ts): the two files and the copies of the skills.
 
@@ -281,6 +282,26 @@ describe('what is laid ready before a start', () => {
       expect(settings(sys)).not.toHaveProperty('permissions')
       expect(flags(at, window, true).includes('--add-dir')).toBe(inWindow === 'flag')
       expect(settings(sys, 'window').permissions).toEqual(inWindow === 'file' ? { additionalDirectories: [OWN] } : undefined)
+    }
+  })
+
+  test('a submanager’s window has all its folders in the settings file, with copied skills too: it starts in the folder those lie in', async () => {
+    const led = modular()
+    const crew = setMember(led, 'billing', { skills: ['looks'] })
+
+    if ('error' in crew) throw new Error(crew.error)
+
+    for (const team of [led, crew]) {
+      const sys = machine()
+      const member = team.members.find(one => one.name === 'billing')
+
+      if (member === undefined) throw new Error('no billing')
+
+      const { kit } = laid(await lay(sys, { crew: team, member }, 'window'))
+
+      expect(kit.copied).toBe(team === crew ? true : undefined)
+      expect((JSON.parse(sys.files.get(PATHS.kitSettings('billing', 'window')) ?? '{}') as { permissions?: object }).permissions).toEqual({ additionalDirectories: [`${OFFICE}/members`, `${OFFICE}/work`, '/Users/b/code/invoices'] })
+      expect(windowArgv({ claude: ['claude'], crew: team, member, pluginRoot: '/crew', office: OFFICE, kit }).argv).not.toContain('--add-dir')
     }
   })
 

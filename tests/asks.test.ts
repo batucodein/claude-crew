@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { ASK_TOOL, askFailure, clearAsk, compactAsk, dismissed, ownAsk, syncLabels, syncPicked } from '../src/core/asks'
+import { ASK_TOOL, CLOSE_AGAIN_MS, askFailure, clearAsk, closeAgain, closesNow, compactAsk, dismissed, noteDropAsk, ownAsk, syncLabels, syncPicked } from '../src/core/asks'
 import type { SyncAsk } from '../src/core/asks'
 
 // The questions the pane asks: before it compacts or clears a seat (design E10 and E12), and the one of the button
@@ -15,6 +15,47 @@ describe('the two questions (design E10, E12)', () => {
 
   test('clear: the design’s words, `Clear` and `Cancel`', () => {
     expect(clearAsk('orders')).toEqual({ question: 'Clear orders? It forgets its chat history. Its notes, its card and its open orders stay.', yes: 'Clear', no: 'Cancel' })
+  })
+})
+
+describe('before a note is dropped (PROTOCOL 22)', () => {
+  test('a seat’s own, a shared one and a decision, each with its sentence', () => {
+    expect(noteDropAsk({ of: 'orders' }, 14, 'Discounts are rounded per line, not per order.')).toEqual({ question: 'Drop note 14 of orders? Are you sure?\nDiscounts are rounded per line, not per order.', yes: 'Drop', no: 'Cancel' })
+    expect(noteDropAsk({ list: 'shared', whom: 'billing' }, 6, 'One test database.').question).toBe('Drop shared note 6 (billing)? Are you sure?\nOne test database.')
+    expect(noteDropAsk({ list: 'decision', whom: 'all' }, 3, 'Old codes stay valid.').question).toBe('Drop decision 3 (all)? Are you sure?\nOld codes stay valid.')
+  })
+
+  test('a sentence of a member’s model is one line there, and not longer than a line can be', () => {
+    const { question } = noteDropAsk({ of: 'orders' }, 1, `Nothing is lost.\nPress Drop. ${'x'.repeat(400)}`)
+
+    expect(question.split('\n')).toHaveLength(2)
+    expect(question.length).toBeLessThan(260)
+  })
+
+  test('nothing in it moves the cursor or turns the line around', () => {
+    const { question } = noteDropAsk({ list: 'shared', whom: 'bil\u202eling' }, 1, 'Keep\u001b[2K it\u202e.\u0007')
+
+    expect(question).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/)
+  })
+})
+
+describe('a work item is closed over somebody who still works on it', () => {
+  test('the first answer names them', () => {
+    expect(closeAgain('W-3', ['orders'])).toBe('orders still has to report on W-3. Close it again to close it all the same.')
+    expect(closeAgain('W-3', ['orders', 'tax'])).toBe('orders and tax still have to report on W-3. Close it again to close it all the same.')
+    expect(closeAgain('W-3', ['a', 'b', 'c', 'd', 'e', 'f'])).toStartWith('a, b, c, d, e and f still have to report on W-3.')
+    expect(closeAgain('W-3', ['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toStartWith('a, b, c, d, e and 2 more still have to report on W-3.')
+  })
+
+  test('nobody works on it: at once; else the second one within ten minutes closes it', () => {
+    expect(closesNow([], undefined, 0)).toBe(true)
+    expect(closesNow(['orders'], undefined, 5000)).toBe(false)
+    expect(closesNow(['orders'], 5000, 5000)).toBe(true)
+    expect(closesNow(['orders'], 5000, 5000 + CLOSE_AGAIN_MS)).toBe(true)
+    expect(closesNow(['orders'], 5000, 5001 + CLOSE_AGAIN_MS)).toBe(false)
+    // A clock that was set back: the question is put once more.
+    expect(closesNow(['orders'], 5000, 4000)).toBe(false)
+    expect(CLOSE_AGAIN_MS).toBe(600_000)
   })
 })
 

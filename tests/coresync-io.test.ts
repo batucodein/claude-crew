@@ -14,6 +14,7 @@ import { newLedger } from '../src/core/ledger'
 import type { Envelope, ExecEnd, ExecOpts } from '../src/core/types'
 import { CORE_ASK_MS, CORE_ENV, LOOK_ERROR_MS, LOOK_GAP_MS, LOOK_MISS_MS, LOOK_UNNAMED_MS, coreAsk, coreSys, coresOf, lookDue } from '../src/io/coresync'
 import { fakeSys } from './helpers/fakesys'
+import { KEEP } from './helpers/lines'
 
 const SOURCE = '/code/payments'
 const T = '9f8e7d6c5b4a39281706f5e4d3c2b1a098765432'
@@ -191,6 +192,6 @@ describe('what a member’s mail carries for a sync and for an order’s branch'
     const line = `[crew] If crew/payments/W-3 does not exist yet, make it from this commit and not from main: git switch -c crew/payments/W-3 ${T}`
     const frame = renderBatch([env('m4', 'order', { work: 'W-3', text: 'Add the refund endpoint.' }), env('m5', 'ask', { text: 'Which port?' })], ctx({ after: { m4: line, toString: 'never' } }))
 
-    expect(frame).toBe(['[crew] 2 messages', '', '#m4 order from manager · W-3', '  Add the refund endpoint.', line, '', '#m5 ask from manager — answer with send kind=reply re=m5', '  Which port?'].join('\n'))
+    expect(frame).toBe(['[crew] 2 messages', '', '#m4 order from manager · W-3', '  Add the refund endpoint.', line, '', '#m5 ask from manager — answer with send kind=reply re=m5', '  Which port?', '', KEEP].join('\n'))
   })
 })

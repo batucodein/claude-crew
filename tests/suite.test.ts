@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import { DEFAULT_POLICY, newCrew, normalizeCrew } from '../src/core/config'
-import { NOT_LOADED, complaints, errorsOf, failedTwice, failuresText, keptOf, keptText, lastFile, newFailures, readStart, readSuite, removedTests, standInText, startedOf, threwIn, trialBooks, trialCounters, trialName, trialText, trialTime, troubleOf } from '../src/core/suite'
+import { NOT_LOADED, complaints, errorsOf, failedTwice, failuresText, keptOf, keptText, lastFile, newFailures, readStart, readSuite, removedTests, standInText, startedOf, threwIn, tooMany, trialBooks, trialCounters, trialName, trialText, trialTime, troubleOf } from '../src/core/suite'
 import type { CrewFile, Member } from '../src/core/types'
 
 // Printed by `claude plugin test` 2.1.355 on macOS, for a mod made to fail in each way; only the folder is another.
@@ -192,6 +192,12 @@ Plugin directory checks for /t/live/v/abc. The plugin directory is the catalog t
   test('an output of another form is given as it is, and never more than 1,500 characters', () => {
     expect(complaints('claude: no such command\n', '/t')).toBe('claude: no such command')
     expect(complaints('x'.repeat(9000), '/t').length <= 1500).toBe(true)
+
+    // Too many files for its look at the types, as Claude Code 2.1.358 says it: no fault of a change, unless there is another one beside it.
+    const many = complaints('Validating hooks: /t/hooks/hooks.json\n\n⚠ Found 1 warning:\n\n  ❯ modules../register.tsx: not type-checked: crew: its TypeScript files come to more than 8388608 bytes\n\n  ❯ ./register.tsx hooks: session.start\n', '/t')
+
+    expect(many).toStartWith('hooks/hooks.json\n  ❯ modules../register.tsx: not type-checked')
+    expect([tooMany(many), tooMany(`${many}\n  ❯ line 3: no such name`), tooMany(complaints(OUTPUT, '/t/live/v/abc')), tooMany('')]).toEqual([true, false, false, false])
   })
 })
 
@@ -210,6 +216,9 @@ describe('a headless start', () => {
 
     expect(readStart(`a warning\nnull\n${out}{"type":"sys`)).toEqual({ tools: ['send', 'change'], said: ["shop: this is the manager's terminal", '2 paused'] })
     expect(readStart('')).toEqual({ tools: [], said: [] })
+    // A command that throws answers for the whole start; what it says when it works is no fault.
+    expect(readStart(rows({ type: 'result', subtype: 'success', result: 'crew: failed: no such field' }))).toEqual({ tools: [], said: [], failed: 'crew: failed: no such field' })
+    expect(readStart(rows({ type: 'result', subtype: 'success', result: "crew: shop: this is the manager's terminal" }))).toEqual({ tools: [], said: [] })
   })
 
   test('the lines of an office that does not work', () => {

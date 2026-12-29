@@ -6,13 +6,14 @@
 // Every function takes a world and answers a new one. Time is the world's own: each envelope and each start and end of
 // a run moves the clock one second, so no two things happen at the same instant; nothing else moves it but `advance`.
 
+import { askInstead, superiorOf } from '../../src/core/circles'
 import { DEFAULT_POLICY, findMember, limitOf, newCrew, tagFor, tagOf } from '../../src/core/config'
 import { admissible, deliver, fold, handed, newLedger, remind } from '../../src/core/ledger'
 import { complete } from '../../src/core/policy'
 import { plan, retryDelay } from '../../src/core/schedule'
 import { firstLine, localMonth } from '../../src/core/text'
 import { MANAGER, OFFICE, ONBOARD } from '../../src/core/types'
-import type { CrewFile, Draft, Envelope, HostFile, Member, PlanInput, Policy, Ready, Runtime, SeatStats } from '../../src/core/types'
+import type { CrewFile, Draft, Envelope, HostFile, Member, Modules, PlanInput, Policy, Ready, Runtime, SeatStats } from '../../src/core/types'
 
 /** One action of a plan (the `drop` action included). */
 export type Step = ReturnType<typeof plan>[number]
@@ -100,9 +101,10 @@ function memberOf(name: string, crew: CrewFile, now: number, more: Partial<Membe
 
 /**
  * A crew at rest: the named members (already onboarded: `started`, no onboarding order), the named work items open,
- * nothing pending, nobody running, the liveness check answering "nobody is open elsewhere".
+ * nothing pending, nobody running, the liveness check answering "nobody is open elsewhere". `modules`: each submanager
+ * with its members; those named there that are no member yet are added as custom ones.
  */
-export function newWorld(init: { members?: (string | (Partial<Member> & { name: string }))[]; works?: string[]; policy?: Partial<Policy>; now?: number } = {}): World {
+export function newWorld(init: { members?: (string | (Partial<Member> & { name: string }))[]; works?: string[]; policy?: Partial<Policy>; now?: number; modules?: Modules } = {}): World {
   const now = init.now ?? START
   let crew: CrewFile = { ...newCrew('shop', 's-manager', now), policy: { ...DEFAULT_POLICY, ...init.policy } }
 
@@ -110,6 +112,12 @@ export function newWorld(init: { members?: (string | (Partial<Member> & { name: 
     const given = typeof one === 'string' ? { name: one } : one
 
     crew = { ...crew, members: [...crew.members, memberOf(given.name, crew, now, given)] }
+  }
+
+  if (init.modules !== undefined) {
+    for (const name of Object.keys(init.modules)) if (findMember(crew, name) === undefined) crew = { ...crew, members: [...crew.members, memberOf(name, crew, now, { kind: 'custom' })] }
+
+    crew = { ...crew, modules: init.modules }
   }
 
   const works = (init.works ?? ['W-1']).map(id => ({ id, title: `work ${id}`, openedAt: now, closedAt: null, extraBudget: 0 }))
@@ -214,7 +222,9 @@ function emit(w: World, owner: string, draft: Draft): Envelope | undefined {
   }
 
   const n = (w.host.ledger.seq[owner] ?? 0) + 1
-  const env: Envelope = { ...ready, id: `${tagOf(w.crew, owner)}${n}`, n, ts: w.now }
+  const written: Envelope = { ...ready, id: `${tagOf(w.crew, owner)}${n}`, n, ts: w.now }
+  // PROTOCOL 21: who reads a report or a question is looked up when it is taken in.
+  const env: Envelope = written.kind === 'report' || written.kind === 'escalate' ? { ...written, to: superiorOf(w.crew, w.host.ledger, written.from, written.work) } : written
   const reason = admissible(w.host.ledger, env, w.crew)
 
   w.now += SECOND
@@ -255,6 +265,16 @@ function act(w: World, action: Step): void {
     case 'drop':
       w.host.pending[action.seat] = (w.host.pending[action.seat] ?? []).filter(env => !action.ids.includes(env.id))
       break
+
+    case 'pass': {
+      // The envelope of one that was read is no longer in the queue: the office finds it where it was sent.
+      const found = action.ids.flatMap(id => w.sent.filter(env => env.id === id))
+
+      w.host.ledger = askInstead(w.host.ledger, action.ids, MANAGER)
+      w.host.pending[action.seat] = (w.host.pending[action.seat] ?? []).filter(env => !action.ids.includes(env.id))
+      for (const env of found) queue(w.host.pending, MANAGER, { ...env, to: MANAGER, passed: action.seat })
+      break
+    }
 
     case 'remind':
       w.host.ledger = remind(w.host.ledger, action.ids)

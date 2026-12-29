@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { nudgeText } from '../src/core/frames'
 import { live } from '../src/core/ledger'
-import { able, batchFor, frameSize, isUrgent, plan, retryDelay, rideAlong, startable } from '../src/core/schedule'
+import { able, batchFor, canLead, frameSize, isUrgent, plan, retryDelay, rideAlong, startable } from '../src/core/schedule'
 import { MANAGER, OFFICE, ONBOARD } from '../src/core/types'
 import type { Envelope, Kind, OpenItem } from '../src/core/types'
 import { advance, apply, cardChanged, COMPACT, finish, hire, inputOf, last, MINUTE, newWorld, openIds, pendingIds, post, runsOf, SECOND, setMember, settle, step, steps, written } from './helpers/world'
@@ -110,6 +110,8 @@ describe('isUrgent (PROTOCOL 6 Manager delivery)', () => {
 
   test('a forced escalate rides the held batch; done and partial reports, replies and plain notices wait', () => {
     expect(isUrgent(env('escalate', { category: 'contract', force: true }))).toBe(false)
+    // Its submanager had it first and said nothing: the member waits no second time.
+    expect(isUrgent(env('escalate', { category: 'contract', force: true, passed: 'billing' }))).toBe(true)
     expect(isUrgent(env('report', { status: 'done' }))).toBe(false)
     expect(isUrgent(env('report', { status: 'partial' }))).toBe(false)
     expect(isUrgent(env('reply'))).toBe(false)
@@ -2052,5 +2054,471 @@ describe('08 cost', () => {
     expect(openIds(w)).toEqual(['m1', 'or1'])
     expect(w.runs.some(run => run.compact)).toBe(false)
     expect(actionsOf(advance(w, HOUR)).filter(action => action.do === 'compact')).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// Submanagers (PROTOCOL 21)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** billing leads orders and payments; inventory stands under the manager. The manager gave billing W-1. */
+const module = (more: Parameters<typeof newWorld>[0] = {}): World => newWorld({ modules: { billing: ['orders', 'payments'] }, ...more })
+const from = (world: World, giver: string, to: string, work = 'W-1'): World => post(world, giver, { kind: 'order', to, work, text: `${giver} to ${to}` })
+/** A submanager that splits its order between its two members and says no more. */
+const splits: Behaviour = batch => (has(batch, 'order') ? { sends: ['orders', 'payments'].map(to => ({ kind: 'order', to, work: 'W-1', text: 'your part' })) } : {})
+const passes = (actions: Step[]): { seat: string; ids: string[] }[] => actions.flatMap(action => (action.do === 'pass' ? [{ seat: action.seat, ids: action.ids }] : []))
+/** billing has read its order and given both members theirs, which they have read and work on. */
+const split = (more: Parameters<typeof newWorld>[0] = {}): World => {
+  const w = steps(from(module(more), MANAGER, 'billing'), 2, { billing: splits, orders: slow, payments: slow })
+
+  if (Object.keys(w.runtime.running).sort().join() !== 'orders,payments') throw new Error('both members should be at work')
+
+  return w
+}
+const saysNow = (world: World, status: 'done' | 'blocked' | 'partial'): Did => (world.host.ledger.open.length > 0 ? { sends: [{ kind: 'report', status, work: 'W-1', text: status }] } : {})
+const says =
+  (status: 'done' | 'blocked' | 'partial'): Behaviour =>
+  (_batch, world) =>
+    saysNow(world, status)
+
+describe('plan: a submanager is woken once for all reports', () => {
+  test('the first of two reports does not wake it; the second does, and it reads both in one run', () => {
+    let w = finish(split(), { orders: says('done'), payments: slow })
+
+    expect(pendingIds(w, 'billing')).toHaveLength(1)
+    expect(runsIn(actionsOf(w))).toEqual([])
+    expect(actionsOf(advance(w, 3 * HOUR))).toEqual([])
+
+    w = finish(w, { payments: says('done') })
+    expect(runsIn(actionsOf(w))).toEqual([{ seat: 'billing', batch: pendingIds(w, 'billing') }])
+    expect(pendingIds(w, 'billing')).toHaveLength(2)
+  })
+
+  test('from the manager\'s order to its report: billing runs twice, the manager has one turn', () => {
+    const w = settle(from(module(), MANAGER, 'billing'), { billing: (batch, world, seat) => (has(batch, 'order') ? splits(batch, world, seat) : saysNow(world, 'done')), orders: says('done'), payments: says('done') })
+
+    expect(w.refused).toEqual([])
+    expect(runsOf(w, 'billing')).toBe(2)
+    expect(w.turns).toHaveLength(1)
+    expect(openIds(w)).toEqual([])
+    expect(nudges(w)).toEqual([])
+    expect(w.sent.filter(env => env.kind === 'report').map(env => [env.from, env.to])).toEqual([['orders', 'billing'], ['payments', 'billing'], ['billing', MANAGER]])
+  })
+
+  test('a report that is written but has not left its sender\'s run holds it: the others are not read a moment before', () => {
+    let w = finish(split(), { orders: says('done'), payments: slow })
+
+    w = tweak(w, draft => {
+      const order = draft.host.ledger.open.find(item => item.to === 'payments')
+
+      if (order === undefined) throw new Error('no order')
+
+      // The report of payments is in the books; its run goes on.
+      order.state = 'partial'
+      draft.host.outgoing.payments = [{ id: 'pa9', n: 9, ts: draft.now, from: 'payments', to: 'billing', kind: 'report', work: 'W-1', re: order.id, status: 'partial', text: 'half' }]
+    })
+
+    expect(runsIn(actionsOf(w))).toEqual([])
+  })
+
+  test('a member that cannot say anything holds nobody up: paused, at its limit, in an error; one whose run has begun still does', () => {
+    const reported = finish(split(), { orders: says('done'), payments: nothing })
+
+    // payments ended without a word and can still be asked: billing waits.
+    expect(runsIn(actionsOf(reported)).map(run => run.seat)).not.toContain('billing')
+    expect(runsIn(actionsOf(setMember(reported, 'payments', { paused: true }))).map(run => run.seat)).toEqual(['billing'])
+    expect(
+      runsIn(
+        actionsOf(
+          tweak(reported, draft => {
+            draft.host.seats.payments = { ...(draft.host.seats.payments as (typeof draft.host.seats)[string]), hold: 'no mod' }
+          }),
+        ),
+      ).map(run => run.seat),
+    ).toEqual(['billing'])
+
+    // Paused in the middle of its run: it goes on to its end, and may still report.
+    const running = setMember(finish(split(), { orders: says('done'), payments: slow }), 'payments', { paused: true })
+
+    expect(runsIn(actionsOf(running))).toEqual([])
+  })
+
+  test('a partial report that is ten minutes old is read without the others; a done one waits as long as it takes', () => {
+    const partial = finish(split(), { orders: says('partial'), payments: slow })
+    const written = partial.sent.find(env => env.kind === 'report')?.ts ?? 0
+    const at = (ms: number): World => ({ ...partial, now: written + ms })
+
+    expect(runsIn(actionsOf(at(10 * MINUTE - 1)))).toEqual([])
+    expect(runsIn(actionsOf(at(10 * MINUTE)))).toHaveLength(1)
+  })
+
+  test('anything else wakes it at once, and what it held goes along: a blocked report, a question, an ask, an urgent notice', () => {
+    const held = finish(split(), { orders: says('done'), payments: slow })
+    const wakesOn = (world: World): string[][] => runsIn(actionsOf(world)).filter(run => run.seat === 'billing').map(run => run.batch)
+
+    expect(wakesOn(finish(split(), { orders: says('blocked'), payments: slow }))).toHaveLength(1)
+
+    for (const send of [
+      { from: 'inventory', kind: 'ask' as const, to: 'billing', text: 'which currency?' },
+      { from: 'orders', kind: 'escalate' as const, category: 'scope' as const, text: 'which one?' },
+      { from: 'orders', kind: 'escalate' as const, category: 'scope' as const, force: true, text: 'which other one?' },
+      { from: OFFICE, kind: 'notice' as const, to: 'billing', urgent: true, text: 'payments is paused' },
+    ]) {
+      const w = post(held, send.from, send)
+
+      expect(wakesOn(w)).toEqual([pendingIds(w, 'billing')])
+      expect(pendingIds(w, 'billing')).toHaveLength(2)
+    }
+  })
+
+  test('a tell wakes it as it wakes any member with an order it has read', () => {
+    const w = post(finish(split(), { orders: slow, payments: slow }), 'inventory', { kind: 'tell', to: 'billing', text: 'stock is live' })
+
+    expect(runsIn(actionsOf(w)).map(run => run.seat)).toEqual(['billing'])
+  })
+
+  test('it waits for what is still open in the works of the held reports alone, an answer to its own question included', () => {
+    let w = from(from(split({ works: ['W-1', 'W-2'] }), MANAGER, 'billing', 'W-2'), 'billing', 'inventory', 'W-2')
+
+    // The order of W-2 is loud; once billing has read it, W-2 is nobody's to wait for here.
+    w = finish(apply(finish(w, { orders: says('done'), payments: says('done') }), []), {})
+    w = tweak(w, draft => {
+      draft.host.pending.billing = (draft.host.pending.billing ?? []).filter(env => env.kind === 'report')
+    })
+    expect(runsIn(actionsOf(w)).map(run => run.seat)).toContain('billing')
+
+    const asking = tweak(w, draft => {
+      draft.host.ledger.open.push({ id: 'bi9', kind: 'ask', from: 'billing', to: 'payments', work: 'W-1', scope: 'W-1', ts: draft.now, first: '', reminded: false })
+    })
+
+    expect(runsIn(actionsOf(asking)).map(run => run.seat)).not.toContain('billing')
+    expect(runsIn(actionsOf(setMember(asking, 'payments', { paused: true }))).map(run => run.seat)).toContain('billing')
+  })
+
+  test('a long line of reports is one batch: they are outside maxBatch, and a done one counts with what is read of it', () => {
+    const report = (n: number, text: string, status: 'done' | 'partial' = 'done'): Envelope => ({ id: `x${n}`, n, ts: n, from: 'orders', to: 'billing', kind: 'report', work: 'W-1', status, re: 'bi1', text })
+    const policy = newWorld().crew.policy
+    const ledger = newWorld().host.ledger
+
+    expect(batchFor(Array.from({ length: 14 }, (_unused, n) => report(n, 'r'.repeat(4000))), ledger, policy)).toHaveLength(14)
+    // Nor do they take the room of what else is there.
+    expect(batchFor([...Array.from({ length: 12 }, (_unused, n) => report(n, 'built')), { ...report(20, 'which?'), kind: 'tell' }], ledger, policy)).toHaveLength(13)
+    // A partial one is read whole: 6 of 4,000 characters fill the 24,000.
+    expect(batchFor(Array.from({ length: 14 }, (_unused, n) => report(n, 'r'.repeat(4000), 'partial')), ledger, policy)).toHaveLength(6)
+    expect(frameSize(report(1, 'r'.repeat(4000)), policy)).toBe(600)
+    expect(frameSize({ ...report(1, 'text'), kind: 'order', said: 'x'.repeat(50) }, policy)).toBe(54)
+  })
+})
+
+describe('plan: what a submanager owes', () => {
+  test('it is not asked for its report while somebody who works for it can still speak: at rest, or waiting a day for the manager', () => {
+    // payments reported and orders waits for the manager's answer to its own question.
+    let w = finish(split(), { orders: () => ({ sends: [{ kind: 'escalate', category: 'scope', text: 'which one?' }] }), payments: says('done') })
+
+    w = settle(w, { billing: batch => (has(batch, 'escalate') ? { sends: [{ kind: 'escalate', category: 'scope', text: 'which one, for orders?' }] } : {}) })
+    expect(nudges(w)).toEqual([])
+    expect(actionsOf(advance(w, 24 * HOUR))).toEqual([])
+  })
+
+  test('its member works on without a word: the member is asked, not billing', () => {
+    const w = settle(from(module(), MANAGER, 'billing'), { billing: splits, payments: says('done') })
+    const billing = nudges(w).filter(env => env.to === 'billing')
+
+    expect(nudges(w)[0]?.to).toBe('orders')
+    // The office said `blocked` for orders, and that woke billing. Only then is billing asked for its own word.
+    expect(autos(w)[0]).toMatchObject({ from: 'orders', to: 'billing', kind: 'report', status: 'blocked', text: 'stopped without reporting' })
+    expect(billing).toHaveLength(1)
+
+    // It is written to the giver: the office's own lookup when it takes the line in is not what gets it there.
+    const step1 = w.actions.find(action => action.do === 'write' && action.draft.auto === true)
+
+    expect(step1).toMatchObject({ draft: { from: 'orders', to: 'billing' } })
+    expect((billing[0]?.ts ?? 0) > (autos(w)[0]?.ts ?? Infinity)).toBe(true)
+    expect(autos(w)[1]).toMatchObject({ from: 'billing', to: MANAGER, status: 'blocked' })
+  })
+
+  test('when its member is paused it is reminded, and can say so', () => {
+    const w = setMember(finish(split(), { orders: says('done'), payments: nothing }), 'payments', { paused: true })
+    const after = settle(w, { billing: (batch, world) => (has(batch, 'nudge') ? saysNow(world, 'partial') : {}) })
+
+    // It is told why: nobody else says that payments is paused, and its `done` would be refused.
+    expect(nudges(after).map(env => [env.to, env.text])).toEqual([['billing', 'report on W-1: blocked or partial, since payments is paused']])
+    expect(autos(after)).toEqual([])
+    expect(after.sent.filter(env => env.from === 'billing' && env.kind === 'report').map(env => [env.to, env.status])).toEqual([[MANAGER, 'partial']])
+  })
+
+  test('a member whose run was cut off goes on by itself in a moment: billing is not asked meanwhile, and reads no report without it; after the third failure it is', () => {
+    const failed = (attempts: number, orders: Behaviour): World =>
+      tweak(finish(split(), { orders, payments: nothing }), draft => {
+        draft.runtime.retryAt.payments = draft.now + MINUTE
+        draft.host.seats.payments = { ...(draft.host.seats.payments as (typeof draft.host.seats)[string]), attempts }
+      })
+    const asked = (world: World): string[] => written(actionsOf(world)).filter(draft => draft.to === 'billing').map(draft => draft.text)
+    const quiet = (world: World): World => tweak(world, draft => void (draft.host.ledger.open = draft.host.ledger.open.filter(item => item.to !== 'orders')))
+
+    // An office that ended and starts again finds the runs it had at work, and counts each as failed once.
+    for (const attempts of [1, 2]) expect(asked(quiet(failed(attempts, nothing)))).toEqual([])
+    expect(asked(quiet(failed(3, nothing)))).toEqual(['report on W-1: blocked or partial, since payments is in error'])
+    expect(runsIn(actionsOf(failed(1, says('done')))).map(run => run.seat)).toEqual([])
+    expect(runsIn(actionsOf(failed(3, says('done')))).map(run => run.seat)).toEqual(['billing'])
+  })
+
+  test('a member that said `blocked` or `partial` does not keep it from being asked', () => {
+    const w = settle(split(), { orders: says('done'), payments: says('partial') })
+
+    expect(nudges(w).filter(env => env.to === 'billing')).toHaveLength(1)
+  })
+
+  test('a question it read and forgot: one reminder, then it goes to the manager, once', () => {
+    const asking = post(module(), 'orders', { kind: 'escalate', category: 'scope', text: 'which currency?' })
+    const w = settle(asking)
+
+    expect(asking.sent[0]?.to).toBe('billing')
+    expect(nudges(w).map(env => [env.to, env.text])).toEqual([['billing', unanswered(['or1', 'orders'])]])
+    expect(passes(w.actions)).toEqual([{ seat: 'billing', ids: ['or1'] }])
+    // The manager reads it with the name of the one that did not answer, at once, and it is the manager's to answer.
+    expect(w.turns).toEqual([['or1']])
+    expect(w.host.ledger.open).toMatchObject([{ id: 'or1', to: MANAGER, reminded: false }])
+    expect(autos(w)).toEqual([])
+    expect(actionsOf(advance(w, 24 * HOUR))).toEqual([])
+  })
+
+  test('a question it answers is over; one it passed up itself is left alone until the answer has come', () => {
+    const asking = post(module(), 'orders', { kind: 'escalate', category: 'scope', text: 'which currency?' })
+    const answered = settle(asking, { billing: batch => ({ sends: batch.filter(env => env.kind === 'escalate').map(env => ({ kind: 'reply', re: env.id, text: 'euro' })) }) })
+
+    expect(openIds(answered)).toEqual([])
+    expect(passes(answered.actions)).toEqual([])
+
+    const up = settle(asking, { billing: batch => (has(batch, 'escalate') ? { sends: [{ kind: 'escalate', category: 'scope', text: 'which currency, for orders?' }] } : {}) })
+
+    expect(nudges(up)).toEqual([])
+    expect(openIds(up)).toEqual(['or1', 'bi1'])
+    expect(actionsOf(advance(up, 24 * HOUR))).toEqual([])
+
+    // The manager answers billing, and billing forgets to tell orders.
+    const forgot = settle(post(up, MANAGER, { kind: 'reply', re: 'bi1', text: 'euro' }))
+
+    expect(nudges(forgot)).toHaveLength(1)
+    expect(passes(forgot.actions)).toEqual([{ seat: 'billing', ids: ['or1'] }])
+  })
+
+  test('questions the manager was asked are followed up by nobody: the boss sees those', () => {
+    const w = settle(post(module(), 'inventory', { kind: 'escalate', category: 'scope', text: 'which?' }))
+
+    expect(nudges(w)).toEqual([])
+    expect(passes(advance(w, 24 * HOUR).actions)).toEqual([])
+    expect(actionsOf(advance(w, 24 * HOUR))).toEqual([])
+  })
+
+  test('behind a submanager that cannot run a question waits a quarter of an hour, read or not, then the manager has it', () => {
+    const asked = setMember(post(module(), 'orders', { kind: 'escalate', category: 'scope', text: 'which?' }), 'billing', { paused: true })
+
+    expect(actionsOf(advance(asked, 15 * MINUTE - 2 * SECOND))).toEqual([])
+    expect(passes(actionsOf(advance(asked, 15 * MINUTE)))).toEqual([{ seat: 'billing', ids: ['or1'] }])
+    expect(settle(advance(asked, 15 * MINUTE)).turns).toEqual([['or1']])
+
+    const read = tweak(asked, draft => {
+      draft.host.pending.billing = []
+      ;(draft.host.ledger.open[0] as OpenItem).deliveredAt = draft.now
+    })
+
+    expect(passes(actionsOf(advance(read, 15 * MINUTE - SECOND)))).toEqual([])
+    expect(passes(actionsOf(advance(read, 15 * MINUTE)))).toEqual([{ seat: 'billing', ids: ['or1'] }])
+
+    // The boss talks to billing in its window: the same.
+    const window = tweak(asked, draft => {
+      ;(draft.crew.members.find(member => member.name === 'billing') as { paused: boolean }).paused = false
+      draft.runtime.windows.billing = 'open'
+    })
+
+    expect(passes(actionsOf(advance(window, 15 * MINUTE)))).toEqual([{ seat: 'billing', ids: ['or1'] }])
+  })
+
+  test('so does an unread `blocked` report, as long as the piece still stands so; done and partial ones wait for billing', () => {
+    const stuck = setMember(finish(split(), { orders: says('blocked'), payments: says('partial') }), 'billing', { paused: true })
+    const blocked = stuck.sent.find(env => env.status === 'blocked')?.id ?? ''
+
+    expect(passes(actionsOf(advance(stuck, 15 * MINUTE - 5 * SECOND)))).toEqual([])
+    expect(passes(actionsOf(advance(stuck, 15 * MINUTE)))).toEqual([{ seat: 'billing', ids: [blocked] }])
+
+    const w = settle(advance(stuck, 15 * MINUTE))
+
+    expect(w.turns).toEqual([[blocked]])
+    // The piece is still billing's: a report is passed on, not the work.
+    expect(w.host.ledger.open.find(item => item.to === 'orders')).toMatchObject({ from: 'billing', state: 'blocked' })
+
+    // The manager took the piece over in the meantime: the report about it is history.
+    const taken = from(stuck, MANAGER, 'orders')
+
+    expect(passes(actionsOf(advance(taken, 15 * MINUTE)))).toEqual([])
+  })
+})
+
+describe('plan: whom the office tells, and who else may run', () => {
+  test('an order that has not reached a paused member is told to whoever gave it, and wakes it', () => {
+    const w = settle(advance(setMember(settle(from(module(), MANAGER, 'billing'), { billing: splits, orders: slow, payments: slow }), 'payments', { paused: true }), 0), { orders: slow, payments: slow })
+    const parked = from(setMember(module({ works: ['W-2'] }), 'payments', { paused: true }), 'billing', 'payments', 'W-2')
+    const told = written(actionsOf(advance(parked, 15 * MINUTE)))
+
+    expect(w.sent.filter(env => env.kind === 'notice')).toEqual([])
+    expect(told).toEqual([{ from: OFFICE, to: 'billing', kind: 'notice', work: 'W-2', urgent: true, text: 'payments is paused: order #bi1 (W-2) has not reached it' }])
+    expect(runsIn(actionsOf(apply(advance(parked, 15 * MINUTE), actionsOf(advance(parked, 15 * MINUTE))))).map(run => run.seat)).toEqual(['billing'])
+  })
+
+  test('an order in the queue of a member that is gone is told to whoever leads the piece now', () => {
+    const parked = tweak(from(module(), 'billing', 'payments'), draft => {
+      draft.crew.members = draft.crew.members.filter(member => member.name !== 'payments')
+    })
+
+    expect(written(actionsOf(parked))).toEqual([{ from: OFFICE, to: 'billing', kind: 'notice', urgent: true, text: 'payments was let go: order #bi1 (W-1) reached nobody' }])
+
+    const taken = tweak(parked, draft => {
+      ;(draft.host.ledger.open[0] as OpenItem).from = MANAGER
+    })
+
+    expect(written(actionsOf(taken))[0]?.to).toBe(MANAGER)
+  })
+
+  test('what waits for a submanager that is gone is the manager\'s: its members\' questions and reports are passed on, the rest is dropped', () => {
+    let w = post(from(module(), 'billing', 'orders'), 'payments', { kind: 'escalate', category: 'scope', text: 'which?' })
+
+    w = post(w, 'orders', { kind: 'report', status: 'done', text: 'built' })
+    w = post(w, 'inventory', { kind: 'tell', to: 'billing', text: 'fyi' })
+    w = tweak(w, draft => {
+      draft.crew.members = draft.crew.members.filter(member => member.name !== 'billing')
+    })
+
+    const actions = actionsOf(w)
+
+    expect(passes(actions)).toEqual([{ seat: 'billing', ids: ['pa1', 'or1'] }])
+    expect(dropped(actions).billing).toEqual(['in1'])
+    expect(settle(w).turns).toEqual([['pa1', 'or1']])
+  })
+
+  test('all places taken: one submanager more may run, no member and no second submanager', () => {
+    const names = ['a1', 'a2', 'a3', 'a4', 'a5']
+    let w = newWorld({ members: names, modules: { billing: [], sales: [] }, works: ['W-1'] })
+
+    for (const name of names) w = order(w, name)
+    w = steps(w, 1, Object.fromEntries(names.map(name => [name, slow])))
+    expect(Object.keys(w.runtime.running)).toHaveLength(4)
+
+    w = order(order(w, 'billing'), 'sales')
+    expect(runsIn(actionsOf(w)).map(run => run.seat)).toEqual(['billing'])
+
+    w = steps(w, 1, Object.fromEntries([...names, 'billing'].map(name => [name, slow])))
+    expect(Object.keys(w.runtime.running)).toHaveLength(5)
+    expect(runsIn(actionsOf(w))).toEqual([])
+
+    // One of the five ends: that place is the one beside the four, so it goes to the other submanager and to no member.
+    const one = Object.keys(w.runtime.running).find(name => name.startsWith('a')) ?? ''
+
+    w = finish(w, Object.fromEntries([...names, 'billing'].filter(name => name !== one).map(name => [name, slow])))
+    expect(runsIn(actionsOf(w)).map(run => run.seat)).toEqual(['sales'])
+  })
+
+  test('the manager waits for the orders it gave itself, not for those of a submanager', () => {
+    // billing said `done` in an older way: a member of its still has an open order in that item.
+    let w = from(from(module(), MANAGER, 'billing'), MANAGER, 'inventory')
+
+    w = from(w, 'billing', 'orders')
+    w = post(w, 'inventory', { kind: 'report', status: 'done', text: 'built' })
+    expect(handed(actionsOf(w))).toEqual([])
+
+    w = tweak(w, draft => {
+      draft.host.ledger.open = draft.host.ledger.open.filter(item => item.to !== 'billing')
+    })
+    expect(w.host.ledger.open.map(item => [item.from, item.to, item.state])).toEqual([['billing', 'orders', undefined]])
+    expect(handed(actionsOf(w))).toEqual([['in1']])
+  })
+
+  test('a mail that passes goes to the manager with what is due: one turn, not two', () => {
+    let w = order(newWorld({ modules: { billing: ['orders'] }, members: ['orders', 'inventory'] }), 'inventory')
+
+    w = post(w, 'inventory', { kind: 'report', status: 'done', text: 'built' })
+    w = tweak(post(w, 'orders', { kind: 'escalate', category: 'scope', text: 'which?' }), draft => {
+      draft.host.pending.billing = []
+      Object.assign(draft.host.ledger.open.find(item => item.kind === 'escalate') as OpenItem, { deliveredAt: draft.now, reminded: true })
+    })
+
+    expect(handed(actionsOf(w))).toEqual([])
+    expect(settle(w).turns).toEqual([['in1', 'or1']])
+  })
+})
+
+describe('plan: mail that wakes nobody (`quiet`)', () => {
+  const quiet = (world: World, to: string): World => post(world, OFFICE, { kind: 'notice', to, quiet: true, work: 'W-1', text: 'W-1 is led by billing now' })
+
+  test('alone, or with an order the seat has read: no run, no turn, however long it waits', () => {
+    const w = quiet(quiet(quiet(split(), 'inventory'), MANAGER), 'billing')
+
+    expect(kinds(actionsOf(finish(w, { orders: slow, payments: slow })))).toEqual([])
+
+    const reading = settle(quiet(settle(order(newWorld(), 'orders'), { orders: slow }), 'orders'), { orders: slow })
+    const rest = tweak(finish(reading, { orders: () => ({ sends: [{ kind: 'ask', to: 'payments', text: 'which?' }] }) }), draft => {
+      draft.host.pending = { orders: draft.host.pending.orders ?? [] }
+    })
+
+    expect(pendingIds(rest, 'orders')).toHaveLength(1)
+    expect(runsIn(actionsOf(rest))).toEqual([])
+    // A plain tell would: the order it has read may wait for it.
+    expect(runsIn(actionsOf(tweak(rest, draft => {
+      delete ((draft.host.pending.orders ?? [])[0] as { quiet?: true }).quiet
+    })))).toHaveLength(1)
+  })
+
+  test('nor does it call anybody when it is marked urgent as well', () => {
+    const w = post(post(newWorld(), OFFICE, { kind: 'notice', to: 'orders', quiet: true, urgent: true, text: 'x' }), OFFICE, { kind: 'notice', to: MANAGER, quiet: true, urgent: true, text: 'x' })
+
+    expect(actionsOf(w)).toEqual([])
+  })
+
+  test('it goes along with the next mail, the next hand-over, the next prompt of the boss', () => {
+    const w = ask(quiet(newWorld(), 'orders'), 'payments', 'orders')
+
+    expect(runsIn(actionsOf(w))[0]?.batch).toEqual(['o1', 'pa1'])
+
+    const manager = quiet(newWorld(), MANAGER)
+
+    expect(handed(actionsOf(manager))).toEqual([])
+    expect(rideAlong(manager.host.pending[MANAGER] ?? []).map(env => env.id)).toEqual(['o1'])
+    expect(handed(actionsOf(post(manager, 'orders', { kind: 'escalate', category: 'scope', text: 'which?' })))).toEqual([['o1', 'or1']])
+  })
+})
+
+describe('canLead: whether the manager may step in for a submanager', () => {
+  const w = module()
+  const can = (world: World): boolean => canLead(inputOf(world), 'billing')
+
+  test('not paused, not at its limit, not in an error, not open in a window or elsewhere', () => {
+    expect(can(w)).toBe(true)
+    expect(can(setMember(w, 'billing', { paused: true }))).toBe(false)
+    expect(can({ ...w, runtime: { ...w.runtime, windows: { billing: 'open' } } })).toBe(false)
+    expect(can({ ...w, runtime: { ...w.runtime, elsewhere: ['billing'] } })).toBe(false)
+    expect(canLead(inputOf(w), 'nobody')).toBe(false)
+  })
+
+  test('a check of the sessions that failed, and the short waits after a failed run, let nobody pass it by; a long one does', () => {
+    const failed = (attempts: number): World => tweak(w, draft => {
+      draft.runtime.retryAt.billing = draft.now + MINUTE
+      draft.host.seats.billing = { ...(draft.host.seats.billing as (typeof draft.host.seats)[string]), attempts }
+    })
+
+    expect(can({ ...w, runtime: { ...w.runtime, elsewhere: undefined } })).toBe(true)
+    expect([1, 2, 3].map(attempts => can(failed(attempts)))).toEqual([true, true, false])
+  })
+})
+
+describe('plan: a crew without submanagers is planned as ever', () => {
+  test('a file of positions that names no seat changes no action, on any step', () => {
+    let plain = order(order(newWorld(), 'orders'), 'payments')
+    let other: World = { ...plain, crew: { ...plain.crew, modules: { gone: ['orders', 'payments'] } } }
+
+    for (let at = 0; at < 12; at++) {
+      expect(actionsOf(other)).toEqual(actionsOf(plain))
+      plain = step(plain, { orders: reports('partial'), payments: nothing }).world
+      other = step(other, { orders: reports('partial'), payments: nothing }).world
+    }
   })
 })

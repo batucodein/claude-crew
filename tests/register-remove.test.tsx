@@ -7,6 +7,7 @@ import { addMember, newCrew } from '../src/core/config'
 import { loadCrew, saveCrew } from '../src/io/office'
 import { HOME, NOON, machine, rest } from './helpers/kit'
 import type { Machine } from './helpers/kit'
+import { SLOW } from './helpers/slow'
 
 // The commands that delete something, as the boss types them (hooks/register.tsx; PROTOCOL 10 and 20): who may type them, what
 // is asked, and what he reads. What is deleted is in tests/office-remove.test.ts and tests/crew-remove.test.ts.
@@ -19,8 +20,8 @@ const SID_ORDERS = '11111111-1111-4111-8111-111111111111'
 const COPY = `${OFFICE}/members/orders/repo`
 const QUESTION = `Delete the crew shop and all its files. Are you sure?\nThis deletes ${OFFICE}: 1 member (orders), their copies and notes, all conversations, the cost history.\nYour own folders and branches are not touched.`
 
-function session(name: string, body: TestBody): void {
-  test(name, async ($, on) => {
+function session(name: string, body: TestBody, limit: { timeoutMs?: number } = {}): void {
+  test(name, limit, async ($, on) => {
     try {
       await body($, on)
     } finally {
@@ -305,7 +306,7 @@ describe('/crew fire <name> as he types it', () => {
     await m.clock.settle()
     expect(m.lines).toContain('orders was let go · its files are deleted')
     expect(lying(m).filter(path => path.includes('orders'))).toEqual([])
-  })
+  }, SLOW)
 
   session('a member the older Crew let go: after a no nothing reads as if it were still on the team', async ($, on) => {
     const m = await shop(on)

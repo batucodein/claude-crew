@@ -157,7 +157,7 @@ describe('the session of the member that changes Crew', () => {
   session('it has the tools `send` and `release` and no card; the tool `change` is not open there', async ($, on) => {
     const m = await dev($, on, 'run', 'W-1')
 
-    expect(m.tools.map(tool => tool.name)).toEqual(['send', 'release'])
+    expect(m.tools.map(tool => tool.name)).toEqual(['send', 'release', 'note'])
     expect(m.env.has('CREW_CHANGE')).toBe(false)
     expect(await call($, 'change', { text: 'x' })).toBe(CHANGE_REFUSALS.seat)
   })
@@ -173,7 +173,7 @@ describe('the session of the member that changes Crew', () => {
 
     await saveCrew(m.sys, OFFICE, shop())
     await $.session.start({ cwd: m.session.cwd, surface: null, isInteractive: false })
-    expect(m.tools.map(tool => tool.name)).toEqual(['send', 'card'])
+    expect(m.tools.map(tool => tool.name)).toEqual(['send', 'card', 'note'])
     expect(await call($, 'release', { note: 'x' })).toBe('NOT RELEASED: this member changes nothing of Crew.')
   })
 
@@ -206,7 +206,7 @@ describe('the session of the member that changes Crew', () => {
     const said = m.prompts.at(-1)?.context.at(-1) ?? ''
 
     expect(said).toStartWith('code/ is not ready: ')
-    expect(said).toEndWith('Tell the boss; his next prompt tries again.')
+    expect(said).toEndWith('Tell the boss; their next prompt tries again.')
     expect(await call($, 'release', { note: 'a star' })).toBe('NOT RELEASED: in this window only what the boss typed here is released.')
   })
 

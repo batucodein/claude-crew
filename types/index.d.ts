@@ -19,9 +19,20 @@ export type ModelName = { word: string; name: string; listed: boolean }
 
 export type SeatRow = {
   name: string
-  kind: 'manager' | 'service' | 'custom'
+  /** A submanager leads a module: it gives work to its members and writes no code itself. */
+  kind: 'manager' | 'submanager' | 'service' | 'custom'
+  /** The member that changes Crew itself: it stands under nobody but the manager and cannot be moved. Absent on every other row. */
+  dev?: true
+  /** The submanager it stands under; '' = the manager. */
+  lead: string
+  /** The orders open to it, oldest first: the work item, and who gave it (`manager`, or a submanager, which need not be the one it stands under now). */
+  given: { work: string; from: string }[]
+  /** The members of a submanager, in the order of the team; empty for everybody else. */
+  team: string[]
+  /** What a submanager and its members spent in the current calendar month, in US dollars; 0 for everybody else. */
+  teamUsd: number
   phase: Phase
-  /** What it is doing, who it waits on, or why it needs the boss. */
+  /** What it is doing (`Bash npm test`), who it waits on (`on payments #or7`, `on 3 members`) or for (`for billing`), or why it needs the boss. */
   note: string
   model: string
   effort: string
@@ -143,6 +154,7 @@ export type WorkRow = {
   id: string
   title: string
   open: boolean
+  /** How many members were ordered in it, submanagers not counted; how many of them have reported; and how many of those say that they cannot go on. */
   orders: number
   reported: number
   blocked: number
@@ -187,13 +199,80 @@ export type RightsRow = {
 /** One skill, MCP server or plugin the boss has and can assign, and where it comes from. `of`, with `repository`: the member whose repository holds it. */
 export type GearRow = { kind: 'skill' | 'mcp' | 'plugin'; name: string; from: 'yours' | 'plugin' | 'built-in' | 'connector' | 'repository'; of?: string }
 
+/** One note, or one decision, as the pane draws it. */
+export type NoteRow = {
+  /** In the book of a submanager: which of its two lists the note stands in. Absent in every other book, and for a note that the submanager wrote for itself. */
+  part?: 'Notes' | 'Decisions'
+  /** Its number in the list it stands in (`14`). A proposal has none there yet: it is named by its member and the number it has in that member's own book (`payments 9`). */
+  ref: string
+  /** The fact, or what was decided: one sentence. */
+  says: string
+  why: string
+  /** Of a decision, the boss's own words it rests on; '' = none. */
+  said: string
+  /** The file, and the function in it, with ` · ` between; '' = none. */
+  where: string
+  /** Whom it concerns, as a line says it; '' = nobody but its writer. */
+  whom: string
+  /** Who wrote it, and in which work item; '' = not known, or none. */
+  from: string
+  work: string
+  /** When: the time (`17:31`) for today, else the day (`26 Dec`). */
+  when: string
+  /** The short commit its writer stood on; '' = none. */
+  commit: string
+  /** The note it took the place of, with its sentence; '' = none. */
+  replaces: string
+  /** Its file changed since, so it may be old. */
+  old: boolean
+  /**
+   * `proposed`: its writer would share it, and whoever keeps that list has not answered. `shared`: a member's own note that
+   * stands in a shared list too. `doubt`: a shared one whose writer says something else by now. Of a decision who made it:
+   * `yours` (the boss), `manager` or `submanager`. '' = none of these.
+   */
+  state: '' | 'proposed' | 'shared' | 'doubt' | 'yours' | 'manager' | 'submanager'
+}
+
+/** A book of notes as the list draws it. */
+export type BookRow = {
+  /** `*shared` (what everybody is given), `*decisions` (those the manager keeps), or a member's name. */
+  book: string
+  /** The submanager a member stands under; '' = the manager, and for every book that is no member's. */
+  lead: string
+  /** The book of a submanager: the notes and the decisions it keeps for its module. */
+  module: boolean
+  /** How many notes and decisions are in force in it, proposals to its keeper not counted. */
+  count: number
+  /** How many of them name a file that changed since. */
+  old: number
+  /** How many wait for a yes. */
+  proposed: number
+}
+
+/**
+ * One of the newest notes of all books: what the tab shows while no book is open. `book` and `ref`: where it is found, `ref` as
+ * the pane names a note of an open book: its `ref`, and in the book of a submanager `s` (a note) or `d` (a decision) before it.
+ * A member's note that is shared stands there once, as the shared one.
+ */
+export type LatestRow = { book: string; ref: string; says: string; when: string; proposed: boolean }
+
+/** The book that is open in the tab `notes`. `all`: its notes, newest first, those of one `part` together. `text`: the document of a member (`SERVICE.md`, `JOB.md`) or of a module (`MODULE.md`): its file's name, the day it was written, and the whole of it. */
+export type OpenBook = { book: string; all: NoteRow[]; text?: { name: string; when: string; body: string } }
+
 export type View = {
+  /** The books of notes: the shared one, the decisions, then the seats. Empty while none was read. */
+  books: BookRow[]
+  /** Newest first. */
+  latest: LatestRow[]
+  /** Why the notes or the positions of the members cannot be trusted now, as one line: a file of Crew's own is there and cannot be read. Absent when all is well. */
+  broken?: string
   product: string
   office: string
   /** Why the office is not working; empty when it is. */
   halted: string
   /** The path of a member's window script, the file that opens its own session, `{name}` standing for the member's name; empty while the kind of machine is not known. */
   script: string
+  /** The manager first. Then the members in the order of the team; with submanagers those directly under the manager, then each submanager with its members behind it. The member that changes Crew last. */
   rows: SeatRow[]
   /** What the whole team spent in the current calendar month, in US dollars: also what a member spent that is gone since. */
   monthUsd: number
@@ -206,7 +285,7 @@ export type View = {
   instructions: InstructionRow[]
   /** The hooks in force, in the order of the office's copy of the harness; empty when there is none or the copy's hooks cannot be read. */
   hooks: HookRow[]
-  /** What each member may do, in the order of the team; the member that changes Crew last. */
+  /** What each member may do, in the order of the team; the member that changes Crew last. A submanager has no row. */
   rights: RightsRow[]
   /** A changed Crew that waits to go live in this crew, as one line; `until`: the end of that line, which says what it waits for and is not cut where the pane is narrow; `now`: `/crew now` would not wait for the members at work. Absent when none waits. */
   change?: { text: string; until: string; now: boolean }
@@ -240,10 +319,20 @@ export type KeptName = { word: string; at: 'had' | 'refused' | 'list' | 'late' }
  * the names whose line stays where it is.
  */
 export type PaneUi = {
-  tab: 'team' | 'work' | 'mail' | 'permissions' | 'instructions' | 'hooks'
+  tab: 'team' | 'work' | 'mail' | 'notes' | 'permissions' | 'instructions' | 'hooks'
+  /** Of the tab `notes`: the open book ('' = none), and the open note in it, named as in `LatestRow`, or the name of the open document (`SERVICE.md`); '' = none. */
+  book: string
+  note: string
+  /** Of the open book: the page of its notes where they stand in pages, and the page of its document. 0 = the first. */
+  older: number
+  leaf: number
+  /** The members of the open submanager stand open, to be ticked: whom each stood under when they were opened ('' = the manager), so that a tick that is taken back brings it there again. null = closed. */
+  picking: Record<string, string> | null
+  /** The field in which the name of a new submanager is typed stands in the place of the picker `Under` of the open seat. */
+  naming: boolean
   seat: string
   typing: '' | 'limit' | 'compactat'
-  /** What was typed in that field and the setting cannot have: it stands there to be corrected. '' = nothing. */
+  /** What was typed in that field, or in the one for a name (`naming`), and cannot be: it stands there to be corrected. '' = nothing. */
   amount: string
   /** How often such a field was opened: the picker that comes back in its place is a new one each time (src/ui/keys.ts). */
   turn: number
@@ -270,6 +359,8 @@ declare module 'claude-code' {
     mcp__crew__command: { [key: string]: unknown }
     mcp__crew__change: { [key: string]: unknown }
     mcp__crew__release: { [key: string]: unknown }
+    mcp__crew__note: { [key: string]: unknown }
+    mcp__crew__decide: { [key: string]: unknown }
   }
 
   interface PluginState {
@@ -279,6 +370,8 @@ declare module 'claude-code' {
       pane: Shaped<PaneUi>
       /** What the boss has that can be assigned, as last read; null = not read yet. Apart from the view: it can be a few hundred names, and it changes seldom. */
       gear: Shaped<GearRow[] | null>
+      /** The book that is open in the tab `notes`; null = none is, or it is being read. Apart from the view: a member can have a few hundred notes. */
+      notes: Shaped<OpenBook | null>
       /** What tells this process's office from any other on the same folder; made at first use, kept across a hot reload. */
       nonce: Shaped<string>
       /** This session has had a terminal; a hot reload keeps it. */

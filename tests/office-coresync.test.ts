@@ -589,6 +589,15 @@ describe('the look at a core', () => {
 })
 
 describe('`/crew sync <name>`: a sync now', () => {
+  test('a run for a sync alone carries what is new of the crew’s memory too, in front of the sync', async () => {
+    const w = await world()
+
+    w.sys.files.set(`${OFFICE}/.crew/notes/_shared/1.md`, 'Amounts are in cents.\n\nfor       all\nfrom      manager · - · 2026-11-10 12:00Z · - · boss\n')
+    expect(await w.office.coreSync('orders', [])).toStartWith('orders: ')
+    await w.settle()
+    expect(w.frame(2)).toStartWith(`[crew] Shared notes, for everybody.\n  shared 1 Amounts are in cents.\n\n${FIRST}`)
+  })
+
   test('it starts a run with no message: the prompt carries the sync’s text and no count of messages; with the run’s result git is asked, and on its yes the target is the commit the core is checked against', async () => {
     const w = await world()
 

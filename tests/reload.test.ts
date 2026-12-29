@@ -197,6 +197,39 @@ describe('`/clear` in the manager’s session', () => {
     expect(await crew(load, 'status')).not.toContain(LOOKS_ON)
   })
 
+  test('the new conversation has the manager’s rules in its system prompt: they do not stand beside its first prompt too, nor after a reload', async () => {
+    const sys = await machine()
+    const one = manager(sys)
+    const load = await one.load()
+    /** Whether the rules stand beside a prompt of the boss's. */
+    const beside = async (at: Load): Promise<boolean> => {
+      const entered = (await at.raise('prompt.submit', { text: 'go on', origin: { kind: 'composer' } }, (e: unknown) => e)) as { context?: string[] }
+
+      return (entered.context ?? []).some(block => block.startsWith('# Crew'))
+    }
+
+    await one.settle()
+    // The engine counts a turn in it before its first prompt (measured).
+    one.session.turns = 1
+    await one.clear(load, NEXT)
+    await one.settle()
+    expect(await beside(load)).toBe(false)
+
+    await one.clear(load, 'ffffffff-0000-4000-8000-000000000001')
+    await one.settle()
+
+    const fresh = await one.load()
+
+    await one.settle()
+    expect(await beside(fresh)).toBe(false)
+
+    // A conversation that began elsewhere has never read them.
+    one.session.id = 'ffffffff-0000-4000-8000-000000000002'
+    sys.store.set(`seat:${one.session.id}`, { office: OFFICE, seat: 'manager' })
+    await one.settle()
+    expect(await beside(fresh)).toBe(true)
+  })
+
   test('a reload right after it goes on at once, in the same process: nobody waits 45 s for a beat to go stale', async () => {
     const sys = await machine()
     const one = manager(sys)

@@ -49,7 +49,7 @@ const run = (ctx: GuardCtx, command: string, tool = 'Bash'): Refusal | undefined
 const FORM = 'You may push only branches of your own, each by its name and without force: git push -u origin crew/orders/<work>.'
 const OFFICE_DENY = "That is the team's office or the crew tool itself; use the crew tools."
 const FETCH_DENY = "These git settings are the boss's: remotes, and what a fetch runs by."
-const CONFIG_DENY = "Git's settings are the boss's: his own folder reads them too. For one command: git -c <key>=<value> <command>."
+const CONFIG_DENY = "Git's settings are the boss's: their own folder reads these too. For one command: git -c <key>=<value> <command>."
 const NOBODY = member()
 const ANYWHERE = member(withRights('push-any'))
 const ROWS = [...GIT_ROWS, ...GH_ROWS, ...AZ_ROWS, ...PACKAGE_ROWS]
@@ -412,7 +412,7 @@ test('a member with every permission is still kept out of what no permission ope
     [`gh pr create --body-file ${dir('payments')}/repo/x.md`, `${dir('payments')}/repo/x.md belongs to payments. Ask payments with the crew send tool (kind=ask).`],
     ['git -C /code/shop push', "That folder is the owner's own copy. Work in your worktree."],
     [`cat ${OFFICE}/crew.json`, OFFICE_DENY],
-    ['git config user.name x', "Git's settings are the boss's: his own folder reads them too. For one command: git -c <key>=<value> <command>."],
+    ['git config user.name x', "Git's settings are the boss's: their own folder reads these too. For one command: git -c <key>=<value> <command>."],
     ['git remote set-url origin https://x', "These git settings are the boss's: remotes, and what a fetch runs by."],
     ['git stash', 'Commit to your branch instead.'],
     ['pkill node', "That ends every process of that name: a colleague's and the boss's too. End your own by its pid (keep $! when you start it) or by the port it listens on."],

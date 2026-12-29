@@ -19,7 +19,7 @@ function hire(crew: CrewFile, name: string, kind: 'service' | 'custom'): CrewFil
 }
 
 function team(): CrewFile {
-  const made = addDev(hire(hire(hire(newCrew('shop', 's-manager', 1000), 'orders', 'service'), 'payments', 'service'), 'notes', 'custom'), { office: OFFICE, sessionId: 's-dev', now: 2000 })
+  const made = addDev(hire(hire(hire(newCrew('shop', 's-manager', 1000), 'orders', 'service'), 'payments', 'service'), 'minutes', 'custom'), { office: OFFICE, sessionId: 's-dev', now: 2000 })
 
   if ('error' in made) throw new Error(made.error)
 
@@ -86,9 +86,9 @@ describe('one member', () => {
 
   test('several in one line, a member named twice told once; a name that is none changes nothing', () => {
     const crew = team()
-    const done = change(crew, 'allow', 'orders push / payments,notes read / orders skill:a')
+    const done = change(crew, 'allow', 'orders push / payments,minutes read / orders skill:a')
 
-    expect(done.steps.map(step => [step.name, step.items.length])).toEqual([['orders', 2], ['payments', 1], ['notes', 1]])
+    expect(done.steps.map(step => [step.name, step.items.length])).toEqual([['orders', 2], ['payments', 1], ['minutes', 1]])
     expect(changeRights(crew, 'allow', grants('orders push / ghost push'))).toEqual({ error: 'No member named ghost.' })
     expect(changeRights(crew, 'allow', grants('manager push'))).toMatchObject({ error: expect.stringContaining('the manager is your own session') })
   })
@@ -101,12 +101,12 @@ describe('one member', () => {
   })
 
   test('everything, and back to the start of its kind', () => {
-    const all = change(team(), 'allow', 'notes everything').crew
+    const all = change(team(), 'allow', 'minutes everything').crew
 
-    expect(on(all, 'notes')).toEqual([...PERMISSION_IDS])
-    expect(rights(all, 'notes')).toMatchObject({ skills: [EVERY], servers: [EVERY], plugins: [EVERY] })
-    expect(change(all, 'deny', 'notes everything').crew).toEqual(team())
-    expect(on(change(all, 'deny', 'notes everything,web').crew, 'notes')).toEqual(['edit', 'run', 'agents'])
+    expect(on(all, 'minutes')).toEqual([...PERMISSION_IDS])
+    expect(rights(all, 'minutes')).toMatchObject({ skills: [EVERY], servers: [EVERY], plugins: [EVERY] })
+    expect(change(all, 'deny', 'minutes everything').crew).toEqual(team())
+    expect(on(change(all, 'deny', 'minutes everything,web').crew, 'minutes')).toEqual(['edit', 'run', 'agents'])
   })
 })
 
@@ -114,8 +114,8 @@ describe('all', () => {
   test('given to everybody: to those who are there and to whoever is hired later, not to the member that changes Crew', () => {
     const given = change(team(), 'allow', 'all read')
 
-    expect(given.steps.map(step => step.name)).toEqual(['orders', 'payments', 'notes'])
-    for (const name of ['orders', 'payments', 'notes']) expect(rights(given.crew, name).may['read-remote']).toBe(true)
+    expect(given.steps.map(step => step.name)).toEqual(['orders', 'payments', 'minutes'])
+    for (const name of ['orders', 'payments', 'minutes']) expect(rights(given.crew, name).may['read-remote']).toBe(true)
     expect(rights(given.crew, 'crew-dev').may['read-remote']).toBe(false)
     // Nothing is written for a member that has it with its kind.
     expect(findMember(given.crew, 'orders')?.settings).toEqual({})
@@ -130,7 +130,7 @@ describe('all', () => {
     const some = change(change(team(), 'allow', 'orders pr / crew-dev push').crew, 'allow', 'all push').crew
     const none = change(some, 'deny', 'all push')
 
-    for (const name of ['orders', 'payments', 'notes', 'crew-dev']) expect(on(none.crew, name).filter(id => id === 'push' || id === 'pr')).toEqual([])
+    for (const name of ['orders', 'payments', 'minutes', 'crew-dev']) expect(on(none.crew, name).filter(id => id === 'push' || id === 'pr')).toEqual([])
     expect(none.steps.find(step => step.name === 'orders')).toMatchObject({ items: [{ kind: 'may', id: 'push' }, { kind: 'may', id: 'pr' }], still: ['read-remote'] })
     expect(rights(hire(none.crew, 'catalog', 'service'), 'catalog').may.push).toBe(false)
   })
@@ -191,7 +191,7 @@ describe('a crew.json of a Crew from before the catalog', () => {
   const old = (settings: object = {}, custom: object = { mcp: true, userSettings: true }): unknown => ({
     ...JSON.parse(JSON.stringify(team())),
     defaults: { service: { model: 'sonnet', push: false, mcp: false, userSettings: false }, custom: { model: 'sonnet', push: false, ...custom } },
-    members: [{ name: 'notes', kind: 'custom', root: `${OFFICE}/members/notes`, sessionId: 's-notes', tag: 'no', job: 'Notes.', settings }],
+    members: [{ name: 'minutes', kind: 'custom', root: `${OFFICE}/members/minutes`, sessionId: 's-minutes', tag: 'no', job: 'Notes.', settings }],
   })
 
   test('what custom members had by default is not taken over, and is named once', () => {
@@ -199,9 +199,9 @@ describe('a crew.json of a Crew from before the catalog', () => {
 
     if (crew === undefined) throw new Error('no crew')
 
-    expect(rights(crew, 'notes')).toMatchObject({ skills: [], servers: [], plugins: [] })
-    expect(on(crew, 'notes')).toEqual(['edit', 'run', 'web', 'agents'])
-    expect(lostRights(old())).toEqual([{ name: 'notes', words: ['mcp:*', 'settings', 'skill:*', 'plugin:*'] }])
+    expect(rights(crew, 'minutes')).toMatchObject({ skills: [], servers: [], plugins: [] })
+    expect(on(crew, 'minutes')).toEqual(['edit', 'run', 'web', 'agents'])
+    expect(lostRights(old())).toEqual([{ name: 'minutes', words: ['mcp:*', 'settings', 'skill:*', 'plugin:*'] }])
     // Turned off for all of them, or for this one: nothing was lost.
     expect(lostRights(old({}, { mcp: false, userSettings: false }))).toEqual([])
     expect(lostRights(old({ mcp: false, userSettings: false }))).toEqual([])
@@ -220,21 +220,21 @@ describe('a crew.json of a Crew from before the catalog', () => {
     expect(lostRights(file({ userSettings: true }))).toEqual([{ name: 'orders', words: ['plugin:*'] }])
     expect(lostRights(file({ userSettings: true, tools: null }))).toEqual([{ name: 'orders', words: ['skill:*', 'plugin:*'] }])
     expect(lostRights(file({ tools: 'Read,Skill' }, { userSettings: true }))).toEqual([{ name: 'orders', words: ['skill:*', 'plugin:*'] }])
-    expect(lostRights(old({ tools: 'Bash,Read' }))).toEqual([{ name: 'notes', words: ['mcp:*', 'settings', 'plugin:*'] }])
+    expect(lostRights(old({ tools: 'Bash,Read' }))).toEqual([{ name: 'minutes', words: ['mcp:*', 'settings', 'plugin:*'] }])
   })
 
   test('a member’s own "no" stands before a "yes" of its kind, as it did', () => {
-    const crew = normalizeCrew({ ...(old() as object), defaults: { service: { push: true }, custom: { push: true, mcp: false, userSettings: false } }, members: [{ name: 'notes', kind: 'custom', root: `${OFFICE}/members/notes`, sessionId: 's-notes', tag: 'no', job: 'Notes.', settings: { push: false } }, { name: 'orders', kind: 'service', root: '/code/orders', sessionId: 's-orders', tag: 'or', settings: { mcp: false, userSettings: false } }] }, OFFICE)
+    const crew = normalizeCrew({ ...(old() as object), defaults: { service: { push: true }, custom: { push: true, mcp: false, userSettings: false } }, members: [{ name: 'minutes', kind: 'custom', root: `${OFFICE}/members/minutes`, sessionId: 's-minutes', tag: 'no', job: 'Notes.', settings: { push: false } }, { name: 'orders', kind: 'service', root: '/code/orders', sessionId: 's-orders', tag: 'or', settings: { mcp: false, userSettings: false } }] }, OFFICE)
 
     if (crew === undefined) throw new Error('no crew')
 
-    expect(on(crew, 'notes')).toEqual(['edit', 'run', 'web', 'agents'])
+    expect(on(crew, 'minutes')).toEqual(['edit', 'run', 'web', 'agents'])
     expect(on(crew, 'orders')).toEqual(['edit', 'run', 'push', 'push-any', 'read-remote', 'pr', 'merge', 'issues', 'pipelines', 'publish', 'admin'])
     expect(rights(change(crew, 'allow', 'all settings').crew, 'orders').may.settings).toBe(true)
   })
 
   test('what this Crew writes opens nothing in an older one: its three switches stand there shut', () => {
-    const stored = storedCrew(change(team(), 'allow', 'notes everything').crew, OFFICE) as { defaults: Record<string, object>; members: { settings: object }[] }
+    const stored = storedCrew(change(team(), 'allow', 'minutes everything').crew, OFFICE) as { defaults: Record<string, object>; members: { settings: object }[] }
 
     for (const kind of ['service', 'custom']) expect(stored.defaults[kind]).toMatchObject({ push: false, mcp: false, userSettings: false })
     for (const member of stored.members) for (const key of ['push', 'mcp', 'userSettings']) expect(member.settings).not.toHaveProperty(key)

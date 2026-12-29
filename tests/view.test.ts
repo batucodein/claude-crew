@@ -3,7 +3,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { effective, findMember, launchKey } from '../src/core/config'
 import type { Harness } from '../src/core/harness'
 import { MANAGER, OFFICE } from '../src/core/types'
-import type { Envelope, Kind, Member, SeatRecord, SeatRow, SeatStats, View, WorkRow } from '../src/core/types'
+import type { Envelope, Kind, Member, OpenItem, SeatRecord, SeatRow, SeatStats, View, WorkRow } from '../src/core/types'
 import { OFFICE_ELSEWHERE, buildView, instructionRows, phaseOf, statusLine, statusText } from '../src/core/view'
 import { advance, apply, finish, hire, inputOf, MINUTE, newWorld, post, SECOND, setMember, settle, steps } from './helpers/world'
 import type { Behaviour, Send, World } from './helpers/world'
@@ -282,6 +282,10 @@ describe('buildView', () => {
     expect(row(newWorld(), 'orders')).toEqual({
       name: 'orders',
       kind: 'service',
+      lead: '',
+      given: [],
+      team: [],
+      teamUsd: 0,
       phase: 'idle',
       note: '',
       model: 'sonnet',
@@ -328,6 +332,10 @@ describe('buildView', () => {
     expect(row(w, MANAGER)).toEqual({
       name: 'manager',
       kind: 'manager',
+      lead: '',
+      given: [],
+      team: [],
+      teamUsd: 0,
       phase: 'needs you',
       note: '#or1 escalate from orders · W-1',
       model: '',
@@ -737,6 +745,41 @@ describe('buildView: warm or cold, the price of the next prompt, what the seat l
     expect(row(w, 'payments')).toMatchObject({ task: '', last: '', files: null, branch: '', commit: '', names: [] })
   })
 
+  test('a run is about the order its mail holds, or the one its mail goes back to; without such a one, and at rest, it is what the last run worked on', () => {
+    const order = (id: string, work: string, first: string): OpenItem => ({ id, kind: 'order', from: MANAGER, to: 'orders', work, scope: work, ts: 1, first, reminded: false })
+    const mail = (id: string, kind: Envelope['kind'], work: string): Envelope => ({ id, n: 1, ts: 1, from: MANAGER, to: 'orders', kind, work, text: 'x' })
+    const at = (batch?: string[]) =>
+      row(
+        tweak(newWorld(), d => {
+          ;(d.host.seats.orders as SeatStats).record = { ...RECORD, task: 'W-1 The first one' }
+          d.host.ledger.open = [order('m1', 'W-3', 'Add discount codes'), order('m4', 'W-5', 'Round per line')]
+          d.host.pending.orders = [mail('m4', 'order', 'W-5'), mail('m7', 'reply', 'W-3')]
+          if (batch !== undefined) d.runtime.running.orders = { startedAt: 0, activity: '', compact: false, batch }
+        }),
+        'orders',
+      ).task
+
+    expect(at(['m4'])).toBe('W-5 Round per line')
+    // The answer to its question about W-3: it goes on with that.
+    expect(at(['m7'])).toBe('W-3 Add discount codes')
+    // Mail for the next run says nothing of this one.
+    expect([at(['m9']), at([]), at()]).toEqual(Array(3).fill('W-1 The first one'))
+  })
+
+  test('the member that changes Crew works on a wish, and the wish is what its row says: its order begins with a heading', () => {
+    const seen = row(
+      tweak(newWorld({ works: ['W-1'] }), d => {
+        ;(d.crew.members.find(one => one.name === 'orders') as Member).dev = true
+        ;(d.crew.works[0] as { title: string }).title = 'Crew: a star on the open tab'
+        d.host.ledger.open = [{ id: 'm1', kind: 'order', from: MANAGER, to: 'orders', work: 'W-1', scope: 'W-1', ts: 1, first: 'The boss typed, oldest first:', reminded: false }]
+        d.runtime.running.orders = { startedAt: 0, activity: '', compact: false, batch: ['m1'] }
+      }),
+      'orders',
+    )
+
+    expect(seen.task).toBe('W-1 Crew: a star on the open tab')
+  })
+
   test('a member git was not asked about (a custom member has no repository) has no count: null, which is not 0', () => {
     const asked = (files: number | null) => tweak(newWorld(), d => void ((d.host.seats.orders as SeatStats).record = { ...RECORD, files, branch: '', commit: '', names: [] }))
 
@@ -915,6 +958,7 @@ describe('statusLine', () => {
 
     w = settle(w, { orders: reports('blocked'), payments: slow, inventory: slow })
     expect(statusLine(view(w))).toBe('2 working · 1 needs you')
+    expect(statusLine(view(tweak(newWorld(), d => void ['orders', 'payments'].forEach(name => (d.host.seats[name] = { ...d.host.seats[name], hold: 'no mod' } as SeatStats)))))).toBe('2 need you')
   })
 
   test('every phase that is not idle is counted, in a fixed order', () => {

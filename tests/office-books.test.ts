@@ -1187,7 +1187,9 @@ describe('the manager’s own spend, from readings of its session (PROTOCOL 10 S
     const plain = await simOf({ members: ['orders'] })
 
     await plain.boss()
-    expect(plain.host().seats.manager).toBeUndefined()
+    // (What its conversation has read of the memory is no figure of its spend.)
+    expect(plain.host().seats.manager).toMatchObject({ runs: 0, costUsd: 0, contextTokens: 0 })
+    expect(plain.host().seats.manager?.sessionUsd).toBeUndefined()
     expect(plain.sys.files.has(NOV)).toBe(false)
   })
 

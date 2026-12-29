@@ -7,12 +7,13 @@
 import type { RenderElement } from 'claude-code'
 
 import { firstLine, usd } from '../core/text'
-import type { GearRow, PaneUi, View } from '../core/types'
-import { size } from './cells'
+import type { GearRow, OpenBook, PaneUi, View } from '../core/types'
+import { cutStart, plain, size } from './cells'
 import type { Seg } from './cells'
 import { kitOf } from './kit'
 import type { Ctx, Kit, PaneElements, Sheet } from './kit'
 import { hooksSheet, instructionsSheet, mailLines, mailSheet, workSheet } from './lists'
+import { notesSheet } from './notes'
 import { permissionsSheet } from './permissions'
 import { teamSheet } from './team'
 
@@ -53,6 +54,39 @@ export type PaneActions = {
   close: (work: string) => void
   /** The button `Now` beside a change to Crew that waits: what `/crew now` does. It asks nothing. */
   changeNow: () => void
+  /** Puts a member under a submanager, or back under the manager ('manager'). Nothing is lost by it, so nothing is asked. */
+  under: (seat: string, lead: string) => void
+  /** A box of a submanager's members: puts that member under it, or, where it stands there, back to `was`. */
+  tick: (seat: string, sub: string, was: string) => void
+  /** `new…` in that picker opens the field for a name in its place, and `Cancel` closes it. */
+  naming: (on: boolean) => void
+  /** What was typed in that field: a submanager of that name, with this member under it. A name that cannot be leaves the field open and says why. */
+  named: (seat: string, name: string) => void
+  /** The line `Members` of a submanager: opens the list in which they are ticked, and closes it. It keeps whom each stands under at that moment (`PaneUi.picking`). */
+  pickTeam: () => void
+  /** Fires a submanager, after a question: its members and its work go to the manager, or to another one. */
+  fireSub: (seat: string) => void
+  /** Hands a work item that a member does for somebody else to the one it stands under. */
+  handOver: (seat: string, work: string) => void
+  /** A book of the tab `notes`: `*shared`, `*decisions`, or a member's name. A second press closes it. */
+  pickBook: (book: string) => void
+  /**
+   * A note of the open book, or its document by the file's name. `ref` as in `LatestRow`: its number (`14`), in the book of a
+   * submanager with `s` (a note) or `d` (a decision) before it; a proposal is `payments 9`, or `spayments 9` there. `page`: the page
+   * of notes that is drawn (`PaneUi.older`): it stays, whether the note opens or closes. `last`: the key of the last button an
+   * opening note gets: it is brought into view, or a note at the lower edge would open below it.
+   */
+  pickNote: (ref: string, page: number, last?: string) => void
+  /** One of the newest notes, or a seat's line `Notes` (`ref` ''): that book, open in the tab `notes`, with that note open. */
+  openNote: (book: string, ref: string) => void
+  /** A member's note, by the number it has in that member's own book, goes into a shared list: what the member proposed, or what the boss wants others to know. */
+  shareNote: (member: string, id: string) => void
+  /** What the member proposed stays its own. */
+  refuseNote: (member: string, id: string) => void
+  /** Takes a note out of its book, after a question. `ref` as in `pickNote`. */
+  dropNote: (book: string, ref: string) => void
+  /** `More` and `Back` under the notes of the open book (`older`) or under its document (`leaf`): the page that is drawn next, 0 being the first. With `older` no note stays open. */
+  turnNotes: (what: 'older' | 'leaf', page: number) => void
   /** A member's row in the tab `permissions`. */
   pickRights: (seat: string) => void
   /** The lines `May` and `Refused` of an open seat: that member, open in the tab `permissions`. */
@@ -83,6 +117,7 @@ const SHEETS: Record<PaneUi['tab'], (ctx: Ctx) => Sheet> = {
   team: teamSheet,
   work: workSheet,
   mail: mailSheet,
+  notes: notesSheet,
   permissions: permissionsSheet,
   instructions: instructionsSheet,
   hooks: hooksSheet,
@@ -92,6 +127,13 @@ const SHEETS: Record<PaneUi['tab'], (ctx: Ctx) => Sheet> = {
 const RULES: readonly PaneUi['tab'][] = ['permissions', 'instructions', 'hooks']
 
 type Tab = { key: string; to: PaneUi['tab']; label: string; count: number; on: boolean }
+
+/** `notes unreadable: <path>`: which file it is stands at the end of the path, so the start of it is what goes. */
+function cutReason(text: string, width: number): string {
+  const [what = '', ...path] = text.split(': ')
+
+  return path.length === 0 ? text : `${what}: ${cutStart(path.join(': '), width - size([{ text: what }]) - 2)}`
+}
 
 function tabWidth(tab: Tab): number {
   return tab.label.length + (tab.count > 0 ? 1 + String(tab.count).length : 0)
@@ -155,6 +197,7 @@ export function drawPane(
   rows: number,
   viewOnly = false,
   gear: readonly GearRow[] | null = null,
+  notes: OpenBook | null = null,
 ): RenderElement {
   const { Box } = els
   const kit = kitOf(els)
@@ -169,12 +212,13 @@ export function drawPane(
     )
   }
 
-  const ctx: Ctx = { kit, view, ui, act, width, viewOnly, gear }
+  const ctx: Ctx = { kit, view, ui, act, width, viewOnly, gear, notes }
   const rules = RULES.includes(ui.tab)
   const top: Tab[] = [
     { key: 'tab:team', to: 'team', label: 'Team', count: 0, on: ui.tab === 'team' },
     { key: 'tab:work', to: 'work', label: 'Work', count: view.works.filter(work => work.open).length, on: ui.tab === 'work' },
     { key: 'tab:mail', to: 'mail', label: 'Mail', count: 0, on: ui.tab === 'mail' },
+    { key: 'tab:notes', to: 'notes', label: 'Notes', count: 0, on: ui.tab === 'notes' },
     { key: 'tab:rules', to: 'permissions', label: 'Rules', count: 0, on: rules },
   ]
   const below: Tab[] = [
@@ -189,6 +233,7 @@ export function drawPane(
   const head = (
     <Box flexDirection="column" width={width}>
       {view.halted !== '' && kit.line([{ text: firstLine(view.halted, 400), color: 'warning' }], width)}
+      {view.broken !== undefined && kit.line([{ text: cutReason(plain(view.broken), width), color: 'warning' }], width)}
       <Box width={width} justifyContent="space-between">
         {tabRow(kit, top, width, act.tab)}
         {sum !== undefined && kit.line(sum, size(sum))}
@@ -197,7 +242,7 @@ export function drawPane(
       {kit.gap()}
     </Box>
   )
-  const used = (view.halted === '' ? 0 : 1) + linesOf(top.map(tabWidth), width) + (rules ? linesOf(below.map(tabWidth), width) : 0) + 1
+  const used = (view.halted === '' ? 0 : 1) + (view.broken === undefined ? 0 : 1) + linesOf(top.map(tabWidth), width) + (rules ? linesOf(below.map(tabWidth), width) : 0) + 1
   const free = height - used
   const sheet = SHEETS[ui.tab](ctx)
   const detail = sheet.detail
@@ -213,7 +258,7 @@ export function drawPane(
           <Box flexDirection="column" width={LEFT}>
             {sheet.list(LEFT, free)}
           </Box>
-          {detail !== undefined ? detail(room) : ui.tab === 'team' && latest(ctx, room, free)}
+          {detail !== undefined ? detail(room, free) : ui.tab === 'team' && latest(ctx, room, free)}
         </Box>
       </Box>
     )
@@ -221,13 +266,14 @@ export function drawPane(
 
   // Under each other. How close the list stands is the same whether something is open or not, so that no row moves.
   const both = width < SIDE && sheet.least(width) <= free - 1 - LEAST_DETAILS
+  const most = both ? free - 1 - LEAST_DETAILS : undefined
   const lines = both ? free - 1 - Math.min(DETAILS, Math.max(LEAST_DETAILS, Math.floor(free * DETAILS_SHARE))) : free
 
   if (detail === undefined || !both) {
     return (
       <Box flexDirection="column" width={width}>
         {head}
-        {sheet.list(width, lines, detail?.(width))}
+        {sheet.list(width, lines, detail?.(width), most)}
       </Box>
     )
   }
@@ -235,7 +281,7 @@ export function drawPane(
   return (
     <Box flexDirection="column" width={width}>
       {head}
-      {sheet.list(width, lines)}
+      {sheet.list(width, lines, undefined, most)}
       {kit.line([{ text: '─'.repeat(width), dim: true }], width)}
       <Box flexDirection="column" overflowY="scroll">
         {detail(width)}

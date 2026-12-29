@@ -2,7 +2,7 @@
 // session reads its lists from, the settings file it is started with, and the copies of the boss's skills that are
 // assigned to it. The shapes, and what of the assigned names a start brings, are src/core/kit.ts.
 
-import { extraDir, memberDir, rightsOf } from '../core/config'
+import { dirsByFlag, extraDirs, memberDir, rightsOf } from '../core/config'
 import type { Kit } from '../core/config'
 import { copied } from '../core/copies'
 import type { Gear } from '../core/gear'
@@ -320,8 +320,8 @@ export function layKit(
         ...(copied ? { copied } : {}),
       }
       const known = gear.items.filter(item => item.kind === 'mcp').map(item => item.name)
-      const folder = start === 'window' && !copied ? extraDir(office, member, kit) : undefined
-      const settings = kitSettings({ env: input.env(kit), rights: kept, plugins: found.plugins, known: [...new Set(known)].sort(), connectors: found.connectors, ...(folder === undefined ? {} : { folder }), ...(input.fullscreen === true ? { fullscreen: true } : {}) })
+      const folders = start === 'window' && !dirsByFlag(office, member, kit) ? extraDirs(office, crew, member, kit) : []
+      const settings = kitSettings({ env: input.env(kit), rights: kept, plugins: found.plugins, known: [...new Set(known)].sort(), connectors: found.connectors, folders, ...(input.fullscreen === true ? { fullscreen: true } : {}) })
 
       await put(sys, kit.file, `${JSON.stringify(file)}\n`)
       await put(sys, kit.settings, `${JSON.stringify(settings, null, 2)}\n`)

@@ -1359,7 +1359,162 @@ describe('triage (PROTOCOL 4 rule 7)', () => {
 
   test('the refusal is worded as PROTOCOL 4 has it', () => {
     expect(TRIAGE_REFUSAL).toBe(
-      'this reads as an implementation question; ask the colleague who owns it. If it needs a decision from the manager, send it again with force=true and one sentence why.',
+      'this reads as an implementation question; ask the colleague who owns it. If it needs a decision from whoever gave you the work, send it again with force=true and one sentence why.',
     )
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// Submanagers (PROTOCOL 21)
+// ---------------------------------------------------------------------------------------------------------------
+
+describe('sends in a crew with submanagers', () => {
+  const lead = (name: string, tag: string): Member => ({ ...member(name, tag), kind: 'custom' })
+  /** billing leads orders and payments, sales leads inventory; stock stands under the manager. */
+  const TEAM = crewOf({
+    members: [member('orders', 'or'), member('payments', 'pa'), member('inventory', 'in'), member('stock', 'st'), lead('billing', 'bi'), lead('sales', 'sa'), { ...lead('crew-dev', 'cd'), dev: true }],
+    retired: [],
+    modules: { billing: ['orders', 'payments'], sales: ['inventory'] },
+  })
+  const gives = (id: string, from: string, to: string, work = 'W-1'): Envelope => mail(id, from, to, 'order', { work })
+  const said = (id: string, from: string, to: string, status: 'done' | 'blocked' | 'partial', re: string, work = 'W-1'): Envelope => mail(id, from, to, 'report', { work, status, re })
+  const books = (...envs: Envelope[]): Ledger => folded(envs, TEAM)
+  const at = (from: string, ledger: Ledger, more: Partial<SendCtx> = {}): SendCtx => ctxOf(from, ledger, { crew: TEAM, ...more })
+  const to = (input: Draft, ledger: Ledger): string => sent(input, at(input.from, ledger)).to
+  const no = (input: Draft, ledger: Ledger, more: Partial<SendCtx> = {}): string => refused(input, at(input.from, ledger, more))
+
+  const LED = books(gives('m1', 'manager', 'billing'), gives('bi1', 'billing', 'payments'), gives('m2', 'manager', 'stock'))
+
+  test('a report goes to whoever gave the order, wherever the member stands', () => {
+    expect(to(draft('payments', 'report', { status: 'done' }), LED)).toBe('billing')
+    expect(to(draft('stock', 'report', { status: 'done' }), LED)).toBe('manager')
+    expect(to(draft('billing', 'report', { status: 'partial' }), LED)).toBe('manager')
+    // The manager stepped in: a member of billing that works for the manager reports to it.
+    expect(to(draft('orders', 'report', { status: 'done' }), books(gives('m1', 'manager', 'orders')))).toBe('manager')
+    // It moved to sales with the work of billing still open.
+    expect(sent(draft('payments', 'report', { status: 'done' }), at('payments', LED, { crew: { ...TEAM, modules: { billing: ['orders'], sales: ['inventory', 'payments'] } } })).to).toBe('billing')
+  })
+
+  test('a recipient the model typed is not what decides', () => {
+    expect(to(draft('payments', 'report', { status: 'done', to: 'manager' }), LED)).toBe('billing')
+    expect(to(draft('payments', 'escalate', { category: 'scope', to: 'sales' }), LED)).toBe('billing')
+  })
+
+  test('a question goes to whoever gave the piece it is about, without one to whom the seat stands under', () => {
+    const both = books(gives('m1', 'manager', 'billing'), gives('bi1', 'billing', 'payments'), gives('m2', 'manager', 'payments', 'W-2'))
+
+    expect(to(draft('payments', 'escalate', { category: 'scope' }), LED)).toBe('billing')
+    expect(to(draft('payments', 'escalate', { category: 'scope', work: 'W-1' }), both)).toBe('billing')
+    expect(to(draft('payments', 'escalate', { category: 'scope', work: 'W-2' }), both)).toBe('manager')
+    expect(no(draft('payments', 'escalate', { category: 'scope' }), both)).toBe('name the work: work=W-1 or work=W-2.')
+    expect(to(draft('orders', 'escalate', { category: 'scope' }), LED)).toBe('billing')
+    expect(to(draft('stock', 'escalate', { category: 'scope' }), newLedger())).toBe('manager')
+    expect(to(draft('billing', 'escalate', { category: 'scope' }), LED)).toBe('manager')
+    expect(to(draft('crew-dev', 'escalate', { category: 'scope' }), LED)).toBe('manager')
+  })
+
+  test('the report on `onboard` goes to the manager, whomever the hire stands under', () => {
+    expect(to(draft('orders', 'report', { status: 'done' }), books(gives('o1', 'office', 'orders', 'onboard')))).toBe('manager')
+  })
+
+  test('a giver that leads no module any more gets nothing: the report goes to whom the member stands under', () => {
+    const crew = { ...TEAM, modules: { sales: ['inventory', 'payments'] } }
+
+    expect(sent(draft('payments', 'report', { status: 'done' }), at('payments', LED, { crew })).to).toBe('sales')
+    expect(sent(draft('payments', 'report', { status: 'done' }), at('payments', LED, { crew: { ...TEAM, modules: undefined } })).to).toBe('manager')
+  })
+
+  test('orders: whoever may not give this member work is told what to do instead', () => {
+    expect(no(draft('billing', 'order', { to: 'orders', work: 'W-1' }), LED)).toBe('')
+    expect(no(draft('billing', 'order', { to: 'payments', work: 'W-1' }), LED)).toBe('')
+    expect(no(draft('billing', 'order', { to: 'inventory', work: 'W-1' }), LED)).toBe('inventory does not stand under you: ask sales, its submanager.')
+    expect(no(draft('billing', 'order', { to: 'stock', work: 'W-1' }), LED)).toBe('stock works on W-1 for the manager: ask it, or escalate.')
+    expect(no(draft('billing', 'order', { to: 'sales', work: 'W-1' }), LED)).toContain('sales is a submanager')
+    expect(no(draft('billing', 'order', { to: 'orders', work: 'W-2' }), LED)).toBe('you have no part in W-2: only the manager gives you one.')
+    expect(no(draft('manager', 'order', { to: 'orders', work: 'W-1' }), LED)).toBe('billing leads its module in W-1: order billing, or tell it what orders has to do.')
+    expect(no(draft('manager', 'order', { to: 'orders', work: 'W-2' }), LED)).toBe('')
+  })
+
+  test('the second service of a module in one item is its submanager\'s, also when the first order was sent a moment ago', () => {
+    const first = gives('m3', 'manager', 'orders', 'W-2')
+
+    expect(no(draft('manager', 'order', { to: 'payments', work: 'W-2' }), LED, { recent: [first] })).toBe('orders works on W-2 too: order billing, their submanager. It takes over what orders does.')
+  })
+
+  test('for a submanager that cannot run the manager steps in; without a word about it every one can', () => {
+    const order = draft('manager', 'order', { to: 'payments', work: 'W-1' })
+
+    expect(no(order, LED)).not.toBe('')
+    expect(no(order, LED, { able: seat => seat !== 'billing' })).toBe('')
+    expect(no(order, LED, { able: seat => seat !== 'sales' })).not.toBe('')
+  })
+
+  test('the office is asked for no position: what it writes in the manager\'s name for a hand-over passes', () => {
+    expect(validate({ from: 'manager', to: 'orders', kind: 'order', work: 'W-1', text: 'x', auto: true }, at('office', LED)).ok).toBe(true)
+  })
+
+  test('`done` of a submanager is refused while somebody it gave work has said nothing; `partial` and `blocked` pass', () => {
+    const two = books(gives('m1', 'manager', 'billing'), gives('bi1', 'billing', 'payments'), gives('bi2', 'billing', 'orders'))
+    const done = draft('billing', 'report', { status: 'done' })
+
+    expect(no(done, two)).toBe('payments and orders have not reported on W-1 yet. End your turn: their reports wake you. If one cannot go on, report partial.')
+    expect(no(done, LED)).toBe('payments has not reported on W-1 yet. End your turn: its report wakes you. If one cannot go on, report partial.')
+    for (const status of ['partial', 'blocked'] as const) expect(no(draft('billing', 'report', { status }), two)).toBe('')
+    expect(no(done, folded([said('pa1', 'payments', 'billing', 'partial', 'bi1'), said('or1', 'orders', 'billing', 'blocked', 'bi2')], TEAM, two))).toBe('')
+    expect(no(done, folded([said('pa1', 'payments', 'billing', 'done', 'bi1')], TEAM, LED))).toBe('')
+  })
+
+  test('an order it sent in the same run counts: nobody is done over the head of a member it just gave work', () => {
+    const start = books(gives('m1', 'manager', 'billing'))
+
+    expect(no(draft('billing', 'report', { status: 'done' }), start, { recent: [gives('bi1', 'billing', 'orders')] })).toContain('orders has not reported on W-1 yet')
+  })
+
+  test('only its members in that item are asked for: not those of another item, not those the manager ordered', () => {
+    const start = books(gives('m1', 'manager', 'billing'), gives('m2', 'manager', 'billing', 'W-2'), gives('bi1', 'billing', 'orders', 'W-2'), gives('m3', 'manager', 'stock'))
+
+    expect(no(draft('billing', 'report', { status: 'done', work: 'W-1' }), start)).toBe('')
+  })
+
+  test('orders are counted for each giver: a new giver does not find them used', () => {
+    const four = books(gives('m1', 'manager', 'billing'), ...[1, 2, 3, 4].map(n => gives(`bi${n}`, 'billing', 'payments')))
+
+    expect(no(draft('billing', 'order', { to: 'payments', work: 'W-1' }), four)).toBe('no more orders to payments in W-1 (4 of 4): say what is stuck in your report.')
+    expect(no(draft('billing', 'order', { to: 'orders', work: 'W-1' }), four)).toBe('')
+    expect(no(draft('manager', 'order', { to: 'payments', work: 'W-1' }), four, { able: () => false })).toBe('')
+  })
+
+  test('six questions for a submanager in one item, three for a member', () => {
+    const questions = (from: string, reader: string, count: number): Ledger => folded(Array.from({ length: count }, (_unused, n) => mail(`x${n + 10}`, from, reader, 'escalate', { work: 'W-1', category: 'scope' })), TEAM, LED)
+
+    expect(no(draft('billing', 'escalate', { category: 'scope' }), questions('billing', 'manager', 5))).toBe('')
+    expect(no(draft('billing', 'escalate', { category: 'scope' }), questions('billing', 'manager', 6))).toContain('no more escalations in W-1 (6 of 6)')
+    expect(no(draft('payments', 'escalate', { category: 'scope' }), questions('payments', 'billing', 3))).toContain('(3 of 3)')
+  })
+
+  test('in a paused item a submanager gives no order, and is told what to do with what is left', () => {
+    const paused = { ...LED, scopes: { ...LED.scopes, 'W-1': { ...statsOf(LED, 'W-1'), paused: true } } }
+
+    expect(no(draft('billing', 'order', { to: 'orders', work: 'W-1' }), paused)).toBe('W-1 is paused: its message budget is used up and only report and reply go out. Report partial and say what is left to do.')
+    expect(no(draft('billing', 'report', { status: 'partial' }), paused)).toBe('')
+  })
+
+  test('it answers a question of its member, or sends it to a colleague, never to itself', () => {
+    const asked = folded([mail('pa1', 'payments', 'billing', 'escalate', { work: 'W-1', category: 'scope' })], TEAM, LED)
+
+    expect(sent(draft('billing', 'reply', { re: 'pa1' }), at('billing', asked))).toMatchObject({ to: 'payments', work: 'W-1' })
+    expect(sent(draft('billing', 'bounce', { re: 'pa1', text: '', colleague: 'orders' }), at('billing', asked))).toMatchObject({ to: 'payments', text: 'Take this to orders directly.' })
+    expect(no(draft('billing', 'bounce', { re: 'pa1', text: '', colleague: 'billing' }), asked)).toBe('colleague: no member named "billing". The team: orders, inventory, stock, sales.')
+  })
+
+  test('a submanager\'s questions pass without triage; those of its members do not', () => {
+    expect(needsTriage(sent(draft('billing', 'escalate', { category: 'scope' }), at('billing', LED)), TEAM)).toBe(false)
+    expect(needsTriage(sent(draft('payments', 'escalate', { category: 'scope' }), at('payments', LED)), TEAM)).toBe(true)
+  })
+
+  test('the boss\'s words go along with an order alone', () => {
+    expect(sent(draft('billing', 'order', { to: 'orders', work: 'W-1', said: ' Refunds\r\nin parts.\n' }), at('billing', LED)).said).toBe('Refunds\nin parts.')
+    expect(sent(draft('billing', 'order', { to: 'orders', work: 'W-1' }), at('billing', LED))).not.toHaveProperty('said')
+    expect(sent(draft('billing', 'tell', { to: 'orders', said: 'Refunds in parts.' }), at('billing', LED))).not.toHaveProperty('said')
   })
 })

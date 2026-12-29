@@ -4,7 +4,7 @@ import type { PaneUi, RightsRow, View } from '../src/core/types'
 import { LEFT, SIDE } from '../src/ui/pane'
 import { AT, BY, CLOSED, CREW, HEIGHTS, ODD, SURFACES, WIDTHS, below, cells, inside, keys, laid, look, mail, mount, nodes, picture, pressable, rightsRow, stand, test, textOf, viewOf, work, wrong } from './helpers/pane-lists'
 
-const TABS = ['Button tab:team', 'Button tab:work', 'Button tab:mail', 'Button tab:rules']
+const TABS = ['Button tab:team', 'Button tab:work', 'Button tab:mail', 'Button tab:notes', 'Button tab:rules']
 const RULE_TABS = ['Button tab:permissions', 'Button tab:instructions', 'Button tab:hooks']
 /** Each tab with a row of it open, and closed. */
 const PLACES: { open: Partial<PaneUi>; key: string }[] = [
@@ -84,7 +84,7 @@ describe('no crew, or an office that is not working', () => {
 })
 
 describe('the tabs', () => {
-  test('four of them, the three under `Rules` in a second line that only `Rules` has; a press asks for the tab, `Rules` for the permissions', async ($, on) => {
+  test('five of them, the three under `Rules` in a second line that only `Rules` has; a press asks for the tab, `Rules` for the permissions', async ($, on) => {
     const stage = stand(on, CREW)
 
     for (const surface of SURFACES) {
@@ -93,7 +93,7 @@ describe('the tabs', () => {
       const pane = await mount($, surface)
 
       expect((await keys(pane)).filter(key => key.startsWith('Button tab:'))).toEqual(TABS)
-      expect((await picture(pane))[0]).toStartWith('Team  Work 3  Mail  Rules   ')
+      expect((await picture(pane))[0]).toStartWith('Team  Work 3  Mail  Notes  Rules   ')
 
       await pane.press({ key: 'tab:work', ...BY })
       await pane.redraw()
@@ -102,9 +102,12 @@ describe('the tabs', () => {
       await pane.press({ key: 'tab:mail', ...BY })
       await pane.redraw()
       expect((await below(pane))[0]).toBe('07:10 orders → manager  report')
+      await pane.press({ key: 'tab:notes', ...BY })
+      await pane.redraw()
+      expect(await below(pane)).toContain('Latest')
       await pane.press({ key: 'tab:rules', ...BY })
       await pane.redraw()
-      expect((await keys(pane)).slice(0, 7)).toEqual([...TABS, ...RULE_TABS])
+      expect((await keys(pane)).slice(0, 8)).toEqual([...TABS, ...RULE_TABS])
       expect((await picture(pane))[1]).toBe('Permissions  Instructions 3  Hooks 3')
       expect(await pane.find({ key: 'rights:orders' })).toBeDefined()
       await pane.press({ key: 'tab:hooks', ...BY })
@@ -116,7 +119,7 @@ describe('the tabs', () => {
       await pane.press({ key: 'tab:team', ...BY })
       await pane.redraw()
       expect((await keys(pane)).filter(key => key.startsWith('Button tab:'))).toEqual(TABS)
-      expect(stage.calls).toEqual(['tab work', 'tab mail', 'tab permissions', 'tab hooks', 'tab instructions', 'tab team'])
+      expect(stage.calls).toEqual(['tab work', 'tab mail', 'tab notes', 'tab permissions', 'tab hooks', 'tab instructions', 'tab team'])
       await pane.unmount()
     }
   })
@@ -129,6 +132,7 @@ describe('the tabs', () => {
       ['team', ['tab:team']],
       ['work', ['tab:work']],
       ['mail', ['tab:mail']],
+      ['notes', ['tab:notes']],
       ['permissions', ['tab:rules', 'tab:permissions']],
       ['instructions', ['tab:rules', 'tab:instructions']],
       ['hooks', ['tab:rules', 'tab:hooks']],
@@ -156,7 +160,7 @@ describe('the tabs', () => {
     const stage = stand(on, viewOf({ works: [work({ id: 'W-1', open: false })] }), { tab: 'hooks' })
     const pane = await mount($, 'terminal')
 
-    expect((await picture(pane)).slice(0, 2)).toEqual([`Team  Work  Mail  Rules${' '.repeat(41)}$8.19 this month`, 'Permissions  Instructions  Hooks'])
+    expect((await picture(pane)).slice(0, 2)).toEqual([`Team  Work  Mail  Notes  Rules${' '.repeat(34)}$8.19 this month`, 'Permissions  Instructions  Hooks'])
     stage.view = { ...CREW, instructions: CREW.instructions.slice(0, 1) }
     await pane.redraw()
     expect(await textOf(pane, 'tab:work')).toBe('Work 3')
@@ -168,9 +172,9 @@ describe('the tabs', () => {
   test('what the team spent this month stands flush right beside the tabs: in words where they fit, the sum alone where that fits, else not at all', async ($, on) => {
     await inside($, on, draw => {
       for (const [view, tabs, sum] of [
-        [CREW, 'Team  Work 3  Mail  Rules', '$8.19'],
-        [viewOf({ monthUsd: 1234 }), 'Team  Work  Mail  Rules', '$1.2k'],
-        [{ ...CREW, works: Array.from({ length: 12 }, (_, at) => work({ id: `W-${at}` })) }, 'Team  Work 12  Mail  Rules', '$8.19'],
+        [CREW, 'Team  Work 3  Mail  Notes  Rules', '$8.19'],
+        [viewOf({ monthUsd: 1234 }), 'Team  Work  Mail  Notes  Rules', '$1.2k'],
+        [{ ...CREW, works: Array.from({ length: 12 }, (_, at) => work({ id: `W-${at}` })) }, 'Team  Work 12  Mail  Notes  Rules', '$8.19'],
       ] as const) {
         for (let columns = 12; columns <= 100; columns++) {
           const lines = laid(draw(view, { tab: 'mail' }, columns, 40), columns)
@@ -186,7 +190,7 @@ describe('the tabs', () => {
 
   test('a pane too narrow for the tabs has them in more lines, whole; the list has that many lines less', async ($, on) => {
     await inside($, on, draw => {
-      expect(laid(draw(CREW, { tab: 'hooks' }, 20, 40), 20).slice(0, 6).map(line => line.trimEnd())).toEqual(['Team  Work 3  Mail', 'Rules', 'Permissions', 'Instructions 3', 'Hooks 3', ''])
+      expect(laid(draw(CREW, { tab: 'hooks' }, 20, 40), 20).slice(0, 6).map(line => line.trimEnd())).toEqual(['Team  Work 3  Mail', 'Notes  Rules', 'Permissions', 'Instructions 3', 'Hooks 3', ''])
 
       // 8 lines of work, 9 for the details, and the tabs in 2 lines instead of 1.
       const lines = (height: number): number => rowsOf(draw(CREW, { tab: 'work' }, 24, height), 'work').flatMap(row => row.text.split('\n')).length

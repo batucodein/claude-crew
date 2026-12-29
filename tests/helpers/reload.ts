@@ -17,7 +17,7 @@ import type { FakeSys } from './fakesys'
 export type Load = {
   /** Which load of the process this is, from 1. */
   n: number
-  /** Raises an event of the engine in this load, outermost hook first; `core` answers beneath them. */
+  /** Raises an event of the engine in this load, outermost hook first; `core` answers beneath them, or works its answer out from what reached it. */
   raise: (event: string, e: Record<string, unknown>, core?: unknown) => Promise<unknown>
   /** What this load put on the screen: transcript lines, toasts, notifications, status lines. */
   shown: string[]
@@ -184,11 +184,14 @@ export function processOn(sys: FakeSys, init: { id: string; cwd: string; interac
 
           return need(text, path)
         },
-        write: async (path: string, text: string) => {
+        write: async (path: string, text: string, options?: { ifVersion?: number }) => {
           calls += 1
 
           writes.push(path)
           await gate('write', path)
+          // Only where nothing lies there yet: how a note is written.
+          if (options?.ifVersion === 0) return { isSet: await sys.create(path, text), version: 1 }
+
           await sys.write(path, text)
         },
         list: async (path: string) => {
@@ -301,7 +304,7 @@ export function processOn(sys: FakeSys, init: { id: string; cwd: string; interac
       const step = async (at: number, input: unknown): Promise<unknown> => {
         const hook = chain[at]
 
-        return hook === undefined ? core : hook.run($, input, Object.assign((next: unknown) => step(at + 1, next), { origin: { plugin: 'engine' } }))
+        return hook === undefined ? (typeof core === 'function' ? (core as (e: unknown) => unknown)(input) : core) : hook.run($, input, Object.assign((next: unknown) => step(at + 1, next), { origin: { plugin: 'engine' } }))
       }
 
       return step(0, e)

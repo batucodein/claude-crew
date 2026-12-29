@@ -172,6 +172,8 @@ export async function sysOf($: EngineInterface): Promise<Sys> {
 
     write: (path, text) => $.fs.write(path, text),
 
+    create: async (path, text) => (await $.fs.write(path, text, { ifVersion: 0 })).isSet,
+
     list: async path => {
       try {
         const entries = await $.fs.list(path)

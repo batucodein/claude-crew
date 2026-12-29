@@ -4,6 +4,7 @@
 // manager), and what its model reads of the answer; and how the wiring reads what comes back. Pure. The words are
 // the boss's to read: they are the design's, and those of the sync question are the row's own (src/core/coresync.ts).
 
+import { safeLine } from './harness'
 import { oneLine } from './text'
 import { PLUGIN } from './types'
 
@@ -32,6 +33,34 @@ export function clearAsk(seat: string): Ask {
 /** Before an instruction or a hook of the boss's is dropped: which one, in its own words (`line`). */
 export function dropAsk(what: 'instruction' | 'hook', id: number, line: string): Ask {
   return { question: `Drop ${what} ${id}? Are you sure?\n${line}`, yes: 'Drop', no: 'Cancel' }
+}
+
+/** Before a note, a shared note or a decision is dropped: which one, with its sentence. `whom`: whom a shared one or a decision is for, as its line says it. */
+export function noteDropAsk(what: { of: string } | { list: 'shared' | 'decision'; whom: string }, n: number, says: string): Ask {
+  const named = 'of' in what ? `note ${n} of ${what.of}` : what.list === 'shared' ? `shared note ${n} (${what.whom})` : `decision ${n} (${what.whom})`
+
+  return { question: `Drop ${safeLine(named)}? Are you sure?\n${oneLine(safeLine(says), 200)}`, yes: 'Drop', no: 'Cancel' }
+}
+
+/** For how long the first answer about a work item that somebody still works on counts as the question. */
+export const CLOSE_AGAIN_MS = 10 * 60_000
+
+/** Whether a work item is closed now. `still`: who works on it (`stillWork` in src/core/circles.ts). `asked`: when it was last answered with `closeAgain`. */
+export function closesNow(still: readonly string[], asked: number | undefined, now: number): boolean {
+  return still.length === 0 || (asked !== undefined && now >= asked && now - asked <= CLOSE_AGAIN_MS)
+}
+
+/** The same as a question, where the boss closes it: typed, or by its button. */
+export function closeAsk(work: string, still: readonly string[]): Ask {
+  return { question: `${closeAgain(work, still).replace(/ Close it again .*$/, '')} Close it all the same?`, yes: 'Close', no: 'Cancel' }
+}
+
+/** The answer to the first close of an item that somebody still works on, as the manager's model reads it. */
+export function closeAgain(work: string, still: readonly string[]): string {
+  const names = still.length > 6 ? [...still.slice(0, 5), `${still.length - 5} more`] : [...still]
+  const last = names.pop() ?? ''
+
+  return `${names.length === 0 ? last : `${names.join(', ')} and ${last}`} still ${still.length === 1 ? 'has' : 'have'} to report on ${work}. Close it again to close it all the same.`
 }
 
 /**
@@ -104,13 +133,13 @@ export function commandAsk(shown: string, facts: string[] = []): { question: str
 export const COMMAND_RUN = 'Run'
 
 export const SAID_NO = 'NOT RUN: the boss said no.'
-export const NO_AGAIN = 'NOT RUN: the boss said no to a crew command. Wait for his next prompt.'
+export const NO_AGAIN = 'NOT RUN: the boss said no to a crew command. Wait for their next prompt.'
 export const ASK_ENDED = 'NOT RUN: the turn that asked has ended.'
 export const NO_TERMINAL = 'this session has no terminal'
 
 /** The boss could not be asked: the model is to give him the line to type. `reason` is on one line already. */
 export function unasked(reason: string, shown: string): string {
-  return `NOT RUN: the boss could not be asked (${reason}). Tell him the line to type: /crew ${shown}`
+  return `NOT RUN: the boss could not be asked (${reason}). Tell them the line to type: /crew ${shown}`
 }
 
 /**
@@ -124,7 +153,7 @@ export function commandAnswer(answer: { picked: string } | { error: unknown }, s
     if (answer.picked === yes) return { run: true }
     if (answer.picked === 'Cancel') return { run: false, text: SAID_NO, no: true }
 
-    return { run: false, text: `NOT RUN: the boss answered: ${oneLine(answer.picked, 200)}. He did not choose ${yes}: follow his words, and call again only if they ask for it.`, no: false }
+    return { run: false, text: `NOT RUN: the boss answered: ${oneLine(answer.picked, 200)}. They did not choose ${yes}: follow their words, and call again only if those ask for it.`, no: false }
   }
 
   if (dismissed(answer.error)) return { run: false, text: SAID_NO, no: true }

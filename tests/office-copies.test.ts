@@ -1706,10 +1706,10 @@ describe('what the seats may touch, as the office and the member side tell the g
     expect(side.sections().identity.split('\n')).toEqual([
       'You are pay, a service member of the shop team.',
       `Your repo: ${tree('pay')}/services/payments`,
-      `It is your part, services/payments, of your own worktree of the boss's repo (${tree('pay')}): change nothing outside services/payments. What you commit is in his repo at once.`,
+      `It is your part, services/payments, of your own worktree of the boss's repo (${tree('pay')}): change nothing outside services/payments. What you commit is in that repo at once.`,
       `Your service document: ${dir('pay')}/SERVICE.md. Keep it current; re-read it when your context is new.`,
       "Your branch for an order's work: crew/pay/<work>. Make it in one step with git switch -c crew/pay/<work> main; never check out main itself.",
-      'Your branch for what the boss asks you himself: crew/pay/direct, unless it belongs to an open order.',
+      'Your branch for what the boss asks you directly: crew/pay/direct, unless it belongs to an open order.',
     ])
     await sim.settle()
   })

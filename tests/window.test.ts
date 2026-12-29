@@ -535,11 +535,11 @@ describe('a note that rides (`ride: true`)', () => {
     const ctx = { seat: MANAGER, crew: world.crew, ledger: world.host.ledger, cards: {}, files: {}, directory: false, again: false }
     const text = 'orders worked with the boss directly (1 turn): Added the retry. · files changed'
 
-    expect(renderBatch([...rides, report], ctx)).toBe(['[crew] 1 message', '#or9 reply from orders · re m3\n  did it', '[crew] Work the boss did with a member himself', `#o1 notice from office\n  ${text}`].join('\n\n'))
+    expect(renderBatch([...rides, report], ctx)).toBe(['[crew] 1 message', '#or9 reply from orders · re m3\n  did it', '[crew] Work the boss did with a member directly', `#o1 notice from office\n  ${text}`].join('\n\n'))
     expect(bossContext([...rides, report], [], ctx)).toEqual([
-      ['Team mail the boss has not seen; his message does not answer it.', '#or9 reply from orders · re m3\n  did it'].join('\n\n'),
-      ['Work the boss did with a member himself', `#o1 notice from office\n  ${text}`].join('\n\n'),
+      ['Team mail the boss has not seen; their message does not answer it.', '#or9 reply from orders · re m3\n  did it'].join('\n\n'),
+      ['Work the boss did with a member directly', `#o1 notice from office\n  ${text}`].join('\n\n'),
     ])
-    expect(bossContext(rides, [], ctx)).toEqual([['Work the boss did with a member himself', `#o1 notice from office\n  ${text}`].join('\n\n')])
+    expect(bossContext(rides, [], ctx)).toEqual([['Work the boss did with a member directly', `#o1 notice from office\n  ${text}`].join('\n\n')])
   })
 })

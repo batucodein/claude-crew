@@ -10,6 +10,7 @@ import { appendWindow, writeBeat } from '../src/io/window'
 import { fire, HOME, latch, MANAGER_SESSION, MINUTE, OFFICE, SECOND, simOf } from './helpers/sim'
 import type { MemberRun, Sim } from './helpers/sim'
 import { wake } from './helpers/wake'
+import { KEEP } from './helpers/lines'
 
 // The boss's harness in the office (G7), with the real office and the real member side on the machine in memory
 // (tests/helpers/sim.ts): his `harness.json` and the office's copy of it, the three commands, and how an instruction
@@ -81,7 +82,7 @@ describe('with no harness.json nothing of the harness runs (G7)', () => {
         expect(await manager.send({ kind: 'order', to: 'orders', work: 'W-1', text: 'Build the endpoint.' })).toBe('sent #m1 to orders')
       }),
     ).toEqual([])
-    expect(frames(sim, 'orders')).toEqual(['[crew] 1 message\n\n#m1 order from manager · W-1\n  Build the endpoint.'])
+    expect(frames(sim, 'orders')).toEqual([`[crew] 1 message\n\n#m1 order from manager · W-1\n  Build the endpoint.\n\n${KEEP}`])
     // The hand-over of the report, and what would ride beside it.
     expect(sim.handed.map(one => one.frame)).toEqual(['[crew] 1 message\n\n#or1 report from orders · W-1 · done\n  Built.'])
     expect((await sim.office.mailContext()).blocks).toEqual([])
@@ -509,7 +510,7 @@ describe('/crew instruct, /crew instructions, /crew uninstruct (G7 Commands)', (
 
     expect(await sim.office.instruct('orders', `  Before a commit:\r\n\r\n  run the tests${String.fromCharCode(7)}\t now  `)).toBe('instruction 1 · orders · 9 tokens')
     expect(fileOf(sim)).toEqual({ v: 1, instructions: [{ id: 1, for: ['orders'], text: 'Before a commit:\nrun the tests  now' }] })
-    expect(await woken(sim, 'orders')).toBe(`[crew] the boss's instructions for you (they hold until he changes them)\n  1. Before a commit:\n     run the tests  now\n\n${notice('o1')}`)
+    expect(await woken(sim, 'orders')).toBe(`[crew] the boss's instructions for you (they hold until the boss changes them)\n  1. Before a commit:\n     run the tests  now\n\n${notice('o1')}`)
   })
 
   test('what is not an instruction is answered with the usage line or with what is missing, and nothing is written', async () => {
@@ -607,7 +608,7 @@ describe('an instruction reaches a member at the head of its mail (G7)', () => {
     await sim.office.instruct('all', MIGRATIONS)
     await sim.office.instruct('orders,payments', TURKISH)
 
-    expect(await woken(sim, 'orders')).toBe(`[crew] the boss's instructions for you (they hold until he changes them)\n  1. ${MIGRATIONS}\n  2. ${TURKISH}\n\n${notice('o1')}`)
+    expect(await woken(sim, 'orders')).toBe(`[crew] the boss's instructions for you (they hold until the boss changes them)\n  1. ${MIGRATIONS}\n  2. ${TURKISH}\n\n${notice('o1')}`)
     expect(await woken(sim, 'orders')).toBe(notice('o2'))
     expect(await woken(sim, 'orders')).toBe(notice('o3'))
     // Each seat has its own account of what it read.
@@ -680,7 +681,7 @@ describe('an instruction reaches a member at the head of its mail (G7)', () => {
     expect(await woken(sim, 'orders')).toStartWith(block([1, TURKISH]))
     expect(await sim.office.uninstruct('1')).toBe('instruction 1 dropped · orders, payments')
 
-    expect(await woken(sim, 'orders')).toBe(`[crew] the boss took his instructions for you back\n\n${notice('o2')}`)
+    expect(await woken(sim, 'orders')).toBe(`[crew] the boss took the instructions for you back\n\n${notice('o2')}`)
     expect(await seenOf(sim, 'orders')).toBeUndefined()
     expect(await woken(sim, 'orders')).toBe(notice('o3'))
     // payments never read it: there is nothing to take back.
@@ -924,7 +925,7 @@ describe('an instruction reaches the manager as context beside a prompt (G7)', (
     await sim.office.instruct('manager', PLAN)
     await sim.office.instruct('orders', 'Not for the manager.')
 
-    expect(await sim.boss()).toEqual([`[crew] the boss's instructions for you (they hold until he changes them)\n  1. ${PLAN}`])
+    expect(await sim.boss()).toEqual([`[crew] the boss's instructions for you (they hold until the boss changes them)\n  1. ${PLAN}`])
     expect(await seenOf(sim, 'manager')).toEqual({ sessionId: MANAGER_SESSION, digest: digest([1, PLAN]) })
     expect(await sim.boss()).toEqual([])
     // `all` is the manager too.
@@ -964,7 +965,7 @@ describe('an instruction reaches the manager as context beside a prompt (G7)', (
     })
     await woken(sim, 'orders')
 
-    expect(sim.handed.map(one => one.frame)).toEqual([`[crew] the boss's instructions for you (they hold until he changes them)\n  1. ${PLAN}\n\n[crew] 1 message\n\n#or1 escalate from orders · blocked — answer with send kind=reply re=or1, or kind=bounce\n  Stuck, for the 1. time.`])
+    expect(sim.handed.map(one => one.frame)).toEqual([`[crew] the boss's instructions for you (they hold until the boss changes them)\n  1. ${PLAN}\n\n[crew] 1 message\n\n#or1 escalate from orders · blocked — answer with send kind=reply re=or1, or kind=bounce\n  Stuck, for the 1. time.`])
     expect(await seenOf(sim, 'manager')).toEqual({ sessionId: MANAGER_SESSION, digest: digest([1, PLAN]) })
 
     // The conversation has read them: neither the next hand-over nor the boss's next prompt carries them again.
@@ -1012,7 +1013,7 @@ describe('an instruction reaches the manager as context beside a prompt (G7)', (
     })
     await woken(sim, 'orders')
 
-    expect(sim.handed.map(one => one.frame.split('\n\n')[0])).toEqual(['[crew] the boss took his instructions for you back'])
+    expect(sim.handed.map(one => one.frame.split('\n\n')[0])).toEqual(['[crew] the boss took the instructions for you back'])
     expect(await seenOf(sim, 'manager')).toBeUndefined()
   })
 
@@ -1110,7 +1111,7 @@ describe('an instruction reaches the manager as context beside a prompt (G7)', (
     expect(await sim.boss()).toEqual([block([1, PLAN])])
     await sim.office.uninstruct('1')
 
-    expect(await sim.boss()).toEqual(['[crew] the boss took his instructions for you back'])
+    expect(await sim.boss()).toEqual(['[crew] the boss took the instructions for you back'])
     expect(await seenOf(sim, 'manager')).toBeUndefined()
     expect(await sim.boss()).toEqual([])
   })
@@ -1530,7 +1531,7 @@ describe('writing, listing and dropping a hook starts no command and changes not
         expect(await manager.send({ kind: 'order', to: 'orders', work: 'W-1', text: 'Build the endpoint.' })).toBe('sent #m1 to orders')
       }),
     ).toEqual([])
-    expect(frames(sim, 'orders')).toEqual(['[crew] 1 message\n\n#m1 order from manager · W-1\n  Build the endpoint.'])
+    expect(frames(sim, 'orders')).toEqual([`[crew] 1 message\n\n#m1 order from manager · W-1\n  Build the endpoint.\n\n${KEEP}`])
     expect(sim.handed.map(one => one.frame)).toEqual(['[crew] 1 message\n\n#or1 report from orders · W-1 · done\n  Built.'])
     expect((await sim.office.mailContext()).blocks).toEqual([])
     await sim.pass(MINUTE)

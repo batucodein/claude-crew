@@ -139,15 +139,20 @@ export function nextPromptUsd(stats: Pick<SeatStats, 'contextTokens' | 'model' |
 const TASK_CHARS = 80
 const LAST_CHARS = 120
 
+/** What an order to the member that changes Crew is about: the title of its work item. Its text begins with a heading and what the boss typed. Undefined for any other seat. */
+export function wishOf(crew: Pick<CrewFile, 'members' | 'works'> | undefined, seat: string, order: Pick<Envelope, 'work'> | undefined): string | undefined {
+  return order?.work !== undefined && crew?.members.find(one => one.name === seat)?.dev === true ? crew.works.find(one => one.id === order.work)?.title : undefined
+}
+
 /**
- * The `task` of a seat's record: the work id and the first line of the order (`W-3 Add discount codes to checkout`).
+ * The `task` of a seat's record: the work id and the first line of the order (`W-3 Add discount codes to checkout`), or `title` where the order has a better one.
  * The onboarding order is the office's own text, so its task is the work id alone. '' without an order.
  */
-export function taskOf(order: Pick<Envelope, 'work' | 'text'> | undefined): string {
+export function taskOf(order: Pick<Envelope, 'work' | 'text'> | undefined, title?: string): string {
   if (order === undefined) return ''
   if (order.work === ONBOARD) return ONBOARD
 
-  return [order.work ?? '', firstLine(order.text, TASK_CHARS)].filter(part => part !== '').join(' ')
+  return [order.work ?? '', firstLine(title ?? order.text, TASK_CHARS)].filter(part => part !== '').join(' ')
 }
 
 /**

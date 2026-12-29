@@ -162,6 +162,12 @@ export type GuardCtx = {
    */
   writes?: string[]
   /**
+   * A submanager only (`leadPlaces` in src/core/config.ts): what it may read beside its own folder, the folders of its
+   * members and of whoever works for it and the work items it has a part in, and the few places in there it may change.
+   * Full paths. The rest of the office and of the team is closed to it as to any member.
+   */
+  lead?: { reads: readonly string[]; writes: readonly string[] }
+  /**
    * Each seat's folder: a repo, a desk, or a member's folder in the office. A member's context also lists, under a
    * colleague's name, that colleague's path inside the member's own copy when both work in one repo.
    */
@@ -214,7 +220,7 @@ const SOURCE_DENY = "That folder is the owner's own copy."
 const SOURCE_HINT = 'Work in your worktree.'
 const STASH_DENY = 'Commit to your branch instead.'
 const FETCH_DENY = "These git settings are the boss's: remotes, and what a fetch runs by."
-const CONFIG_DENY = "Git's settings are the boss's: his own folder reads them too. For one command: git -c <key>=<value> <command>."
+const CONFIG_DENY = "Git's settings are the boss's: their own folder reads these too. For one command: git -c <key>=<value> <command>."
 const GLOB_DENY = 'The crew guard cannot read ( ) inside a path. Spell the path out, or quote the text.'
 const QUOTE_DENY = "The crew guard cannot tell where a ${…} or a ((…)) with a ' in it ends. Put that text into a variable first."
 
@@ -471,7 +477,8 @@ export function toolPaths(tool: string, input: Record<string, unknown>, cwd: str
 /**
  * `root`: a colleague's repo, desk or folder in the office. `office`, `tool`: the office; the plugin folder and Claude's
  * own files under home. `source`: a repo of the boss's own that copies are made of. `own`: the seat's. `reads`: the
- * seat may read there and change nothing (the manager in `<home>/.crew`, and with `readRepos` in a member's folder).
+ * seat may read there and change nothing (the manager in `<home>/.crew`, and with `readRepos` in a member's folder; a
+ * submanager in what `GuardCtx.lead` names).
  */
 type Zone = { kind: 'root' | 'office' | 'tool' | 'own' | 'source'; owner: string; root: string; at: string; segs: string[]; reads?: boolean }
 /** `shell`: whose rules a command line is cut by; both readings when the tool is not known. */
@@ -484,6 +491,8 @@ type Guard = {
   handed?: boolean
   /** The command that is judged goes on behind a `$(…)`, and is judged as a whole where it ends. */
   cut?: boolean
+  /** A submanager's line that does more than read (`onlyReads`): what it names may be changed by it. Asked once, of the whole line. */
+  feeds?: boolean
   /** Where a refusal says what of the catalog would have opened it: the last one is the one that is answered with. */
   mark?: { need?: Need; what?: string }
 }
@@ -533,6 +542,9 @@ export function claudeClosed(places: readonly string[], office: string): string[
 // A service's folder inside the office (`<office>/members/<name>`, with its copy of the boss's repo in it) is its
 // owner's in every turn of the manager; `readRepos` only lets the manager read it, and only in a turn the boss
 // started. The boss's own repos (`sources`) are a zone of their own for every seat.
+//
+// A submanager's zones are those of a member at a desk. What it may read beside that (`lead`) are zones it reads and
+// does not change, each deeper than the office's, and in a work item one folder below that is its own.
 function guardOf(ctx: GuardCtx, shell?: 'sh' | 'ps'): Guard {
   const zone = (kind: Zone['kind'], owner: string, root: string): Zone => ({ kind, owner, root: norm(root), at: cmp(root), segs: segsOf(root) })
   const homes = homesOf(ctx)
@@ -563,14 +575,18 @@ function guardOf(ctx: GuardCtx, shell?: 'sh' | 'ps'): Guard {
   } else {
     const named = ctx.ownRoot ?? ctx.roots.find(r => r.name === ctx.seat)?.root
     const own = named === '' ? undefined : named
+    const reads = (ctx.lead?.reads ?? []).filter(place => place !== '')
 
     for (const r of ctx.roots) {
       if (r.root === '' || r.name === ctx.seat || (own !== undefined && cmp(r.root) === cmp(own))) continue
 
-      zones.push(zone('root', r.name, r.root))
+      zones.push(reads.some(place => cmp(place) === cmp(r.root)) ? { ...zone('root', r.name, r.root), reads: true } : zone('root', r.name, r.root))
     }
 
     if (ctx.office !== '') zones.push(zone('office', 'the office', ctx.office))
+
+    for (const place of reads) if (!zones.some(z => z.at === cmp(place))) zones.push({ ...zone('office', 'the office', place), reads: true })
+    for (const place of ctx.lead?.writes ?? []) if (place !== '') zones.push(zone('own', ctx.seat, place))
 
     for (const root of [ctx.pluginRoot, delivered]) if (root !== '') zones.push(zone('tool', 'the crew tool', root))
 
@@ -602,6 +618,10 @@ function insideText(g: Guard, zone: Zone, shown: string): string {
   // Only a member that works in a copy has a worktree to be sent to: not the manager's model, not a member at a desk
   // or in a repo of its own.
   if (zone.kind === 'source') return g.ctx.role === 'member' && g.ctx.writes !== undefined ? `${SOURCE_DENY} ${SOURCE_HINT}` : SOURCE_DENY
+
+  const led = g.ctx.lead === undefined ? undefined : leadText(g.ctx, g.ctx.lead, zone, shown)
+
+  if (led !== undefined) return led
   if (zone.kind !== 'root') return OFFICE_DENY
 
   return g.ctx.role === 'manager'
@@ -609,8 +629,44 @@ function insideText(g: Guard, zone: Zone, shown: string): string {
     : `${shown} belongs to ${zone.owner}. Ask ${zone.owner} with the crew send tool (kind=ask).`
 }
 
+/** How many of its places a submanager is told of in one refusal. */
+const PLACES = 8
+
+/** A place as a submanager reads of it: below the office without the office's own path. */
+function inOfficeName(ctx: GuardCtx, place: string): string {
+  return ctx.office !== '' && above(cmp(ctx.office), cmp(place)) ? norm(place).split(/[\\/]/).slice(segsOf(ctx.office).length).join('/') : place
+}
+
+/** What a submanager may read, for a refusal: a search from above meets places that are closed to it, so each is searched by itself. */
+function placesText(ctx: GuardCtx, lead: NonNullable<GuardCtx['lead']>): string {
+  const names = lead.reads.map(place => inOfficeName(ctx, place))
+
+  return `Beside your own folder you read these, each by itself: ${names.slice(0, PLACES).join(', ')}${names.length > PLACES ? ` +${names.length - PLACES} more` : ''}.`
+}
+
+/** The same for a submanager, where there is something it can do instead: order the member, write into its own folder of the work item, ask the manager for a part. Undefined where the words for every member say it. */
+function leadText(ctx: GuardCtx, lead: NonNullable<GuardCtx['lead']>, zone: Zone, shown: string): string | undefined {
+  if (zone.kind === 'root') return zone.reads === true ? `You read ${zone.owner}'s folder and change nothing in it. Order ${zone.owner} with the crew send tool (kind=order).` : undefined
+  if (zone.kind !== 'office') return undefined
+
+  if (zone.reads === true) {
+    const own = lead.writes.find(place => above(zone.at, cmp(place)))
+
+    return own === undefined ? `${inOfficeName(ctx, zone.root)} is kept by the office. You write in your own folder, members/${ctx.seat}.` : `In ${inOfficeName(ctx, zone.root)} you write ${inOfficeName(ctx, own)}/ and nothing else.`
+  }
+
+  const [first, second] = inOfficeName(ctx, norm(shown)).split('/')
+
+  if (first?.toLowerCase() === 'work' && second !== undefined && /^[A-Za-z0-9][\w-]*$/.test(second)) return `You have no part in ${second}. Ask the manager with the crew send tool (kind=escalate).`
+
+  // The folders themselves, and what no member of the team has: here a search from above ends.
+  return cmp(shown) === cmp(ctx.office) || /^(?:work|members|desks)$/i.test(first ?? '') ? placesText(ctx, lead) : undefined
+}
+
 /** The reason for a search or command at a folder above a zone. The manager is told whose repo lies below. */
 function reachText(g: Guard, zone: Zone, shown: string): string {
+  if (g.ctx.lead !== undefined && zone.kind !== 'source') return `${shown} reaches into ${zone.owner}'s. ${placesText(g.ctx, g.ctx.lead)}`
+
   return g.ctx.role === 'manager' || zone.kind === 'source' ? insideText(g, zone, zone.root) : `Stay inside your own repo: ${shown} reaches into ${zone.owner}'s.`
 }
 
@@ -861,10 +917,17 @@ function denyAbs(g: Guard, abs: string, mode: Mode): string | undefined {
 
   if (zone !== undefined) {
     if (zone.kind === 'tool' && wild < 0 && !mode.write && userManual(g, abs)) return undefined
-    if (zone.kind === 'office' && mode.maybe === true && !officeHolds(zone, fixed)) return undefined
-    if (zone.kind !== 'own') return zone.reads === true && !mode.write ? undefined : insideText(g, zone, abs)
+    // `cat ../../work/W-3/PLAN.md` from a submanager's folder is read as climbing one level less too (`meanings`), and
+    // comes out at `members/work/…`, where nobody is.
+    const guessed = mode.maybe === true || (g.ctx.lead !== undefined && mode.named === true && !mode.write)
 
-    if (g.ctx.role === 'member') {
+    if (zone.kind === 'office' && guessed && !officeHolds(zone, fixed)) return undefined
+    // What a submanager may read may hold a place that is closed to it: its search goes on to what lies below.
+    const goesOn = g.ctx.lead !== undefined && mode.search && mode.named !== true
+
+    if (zone.kind !== 'own' && !(zone.reads === true && !mode.write && goesOn)) return zone.reads === true && !mode.write ? undefined : insideText(g, zone, abs)
+
+    if (g.ctx.role === 'member' && zone.kind === 'own') {
       const deny = !mode.write ? undefined : inSettings(zone, abs, mode.vague === true) ? SETTINGS_DENY : mode.maybe !== true && unwritable(g, fixed) ? BESIDE_DENY : undefined
 
       // A file tool's search goes on to what lies below it. Every path word of a member's command counts as a search,
@@ -2312,7 +2375,9 @@ function judge(g: Guard, cwd: string, all: Word[], fed: Word[], depth: number, l
     // session's folder.
     const sure = w.redirect || root || (arg && (before === '-C' || MOVES.has(verb))) || (named && FILES.has(verb))
     const bare = sure || (arg && cmp(local) !== cmp(g.ctx.cwd))
-    const write = w.redirect ? w.out : !reads
+    // A submanager reads folders of others by their path. A line that stands in one changes it without naming it.
+    const enters = g.ctx.lead !== undefined && arg && (before === '-C' || MOVES.has(verb))
+    const write = g.feeds === true || (w.redirect ? w.out : !reads || enters)
 
     // A quoted text with blanks or brackets in it is no single name. No shell expands what stands in quotes; a command of
     // PowerShell's own does, and so may a program that is given nothing but wildcards (`rimraf '.*'`).
@@ -2465,10 +2530,39 @@ function toldIn(items: Item[], ps: boolean): ReadonlySet<Word> {
   return new Set(texts.flatMap(({ name, word }) => (seen.has(name) && !used.has(name) ? [word] : [])))
 }
 
+/** Commands that read what they are given and can do nothing else, whatever flag they get; `find` and `rg` but for what `DOES_MORE` names. */
+const PLAIN = new Set(['cat', 'cmp', 'diff', 'echo', 'egrep', 'fgrep', 'find', 'get-childitem', 'get-content', 'grep', 'head', 'ls', 'pwd', 'rg', 'select-string', 'stat', 'tail', 'wc'])
+/** What makes `find` run, delete or write something, and `rg` start a program. */
+const DOES_MORE = /-(?:exec|ok|delete|fprint|fls|-pre|-hostname-bin)/i
+
+/**
+ * Whether a line does nothing but read, and is so plain that there is no second way to read it: known commands, one after
+ * the other or one into the next. Asked of a submanager, which reads folders of others by their path: in any other line a
+ * path that is only named may be changed by what another command makes of it (`find … | xargs rm`, `rm $(ls …)`). What is
+ * refused by this it reads with Claude's own tools.
+ */
+function onlyReads(text: string): boolean {
+  const line = text.replace(/ 2>(?:\/dev\/null|&1)(?=\s|$)/g, '')
+  const parts = line.split(line.includes('"') ? '"' : "'")
+  // A quoted text is a word of its own: glued to another one it is half of a word (`--ex"ec"`). Two kinds of quotes, or one
+  // that is not closed, can be read in more than one way; PowerShell takes curly ones for quotes too.
+  // A wildcard outside of quotes can become any name that lies in the folder, a flag too.
+  const whole = parts.every((part, at) => at % 2 === 1 || (!/[*?[]/.test(part) && (at === 0 || part === '' || /^[\s|&;]/.test(part)) && (at === parts.length - 1 || /\s$/.test(part))))
+
+  if (!whole || parts.length % 2 === 0 || (line.includes('"') && line.includes("'")) || /[$`<>(){}\\#!\r\n\u2018-\u201f]/.test(line) || DOES_MORE.test(line)) return false
+
+  return parts
+    .map((part, at) => (at % 2 === 0 ? part : 'x'))
+    .join('')
+    .split(/&&|\|\||[|&;]/)
+    .every(part => PLAIN.has((part.trim().split(/\s/)[0] ?? '').toLowerCase()))
+}
+
 // `ran`: the text is run by a shell for sure (the command itself, a script fed to a shell), so every word in it that
 // can be a path is one, and a name pattern the guard cannot expand is refused. A text that is only maybe a command line
 // (`python -c "print(open(x))"`) is full of brackets that are no pattern, and of slashes that are no path (`loose`).
-function denyScript(g: Guard, base: string, text: string, depth: number, quoted: boolean, ran: boolean): string | undefined {
+function denyScript(guard: Guard, base: string, text: string, depth: number, quoted: boolean, ran: boolean): string | undefined {
+  const g: Guard = guard.feeds === undefined && guard.ctx.lead !== undefined ? { ...guard, feeds: !onlyReads(text) } : guard
   let pattern = false
   let torn = false
   let rest: string | undefined
@@ -2792,7 +2886,7 @@ function unassigned(ctx: GuardCtx, tool: string, input: Record<string, unknown>)
 export function granted(ctx: GuardCtx, tool: string, input: Record<string, unknown>): boolean {
   if (ctx.role !== 'member' || ctx.rights === undefined || tool.startsWith(CREW_TOOLS) || judgeTool(ctx, tool, input) !== undefined) return false
   if (tool === 'Skill' || tool.startsWith('mcp__')) return true
-  if (tool === 'WebSearch' || tool === 'WebFetch') return !startRights(ctx.start ?? 'service').may.web
+  if (tool === 'WebSearch' || tool === 'WebFetch') return !startRights(ctx.lead === undefined ? (ctx.start ?? 'service') : 'sub').may.web
   if ((tool !== 'Bash' && tool !== 'PowerShell') || typeof input.command !== 'string' || !REMOTE_IDS.some(id => ctx.rights?.may[id])) return false
 
   // At a desk of its own a member sets what it likes in a repository it made there, also what git starts.

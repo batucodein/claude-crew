@@ -43,7 +43,7 @@ function listAlone(on: On, view: View): Drawn {
   const act = new Proxy({}, { get: (_, name) => (...args: unknown[]) => void drawn.calls.push([String(name), ...args].join(' ')) }) as PaneActions
 
   on('ui.render', { component: 'Pane' }, ($, e) => {
-    const sheet = teamSheet({ kit: kitOf($.ui.resolve(e)), view: drawn.view, ui: at({ seat: drawn.open }), act, width: drawn.room, viewOnly: drawn.viewOnly, gear: null })
+    const sheet = teamSheet({ kit: kitOf($.ui.resolve(e)), view: drawn.view, ui: at({ seat: drawn.open }), act, width: drawn.room, viewOnly: drawn.viewOnly, gear: null, notes: null })
 
     drawn.least = sheet.least(drawn.room)
 
@@ -55,7 +55,7 @@ function listAlone(on: On, view: View): Drawn {
 
 /** The list of a view and the least lines it says it can stand in, drawn without a pane. */
 function listWith(els: PaneElements, view: View, room: number, lines: number, viewOnly = false): { root: Node; all: string[]; least: number } {
-  const sheet = teamSheet({ kit: kitOf(els), view, ui: at(), act: IDLE, width: room, viewOnly, gear: null })
+  const sheet = teamSheet({ kit: kitOf(els), view, ui: at(), act: IDLE, width: room, viewOnly, gear: null, notes: null })
   const root = rootOf(sheet.list(room, lines))
 
   return { root, all: laid(root, room).map(line => line.trimEnd()), least: sheet.least(room) }

@@ -21,7 +21,7 @@ const N = NEXT.commit.slice(0, 12)
 const VERSION = '2.1.355 (Claude Code)'
 
 type Result = { pass?: string[]; fail?: string[]; late?: string[]; until?: Promise<void> }
-type StartSays = { code?: number; tools?: string[]; said?: string[]; errors?: string; hang?: boolean; after?: (office: string) => Promise<void>; idle?: boolean }
+type StartSays = { code?: number; tools?: string[]; said?: string[]; errors?: string; hang?: boolean; after?: (office: string) => Promise<void>; idle?: boolean; result?: string }
 
 /** What `claude plugin test` prints for these tests, all of one file. */
 function printed({ pass = [], fail = [], late = [] }: Result): string {
@@ -44,6 +44,8 @@ type World = {
   invalid: Record<string, string>
   /** The runs of the suite, by version, one after the other; the last one stays. `hang`: it never ends. */
   suites: Record<string, (Result | 'hang' | 'cut')[]>
+  /** When the suite that never ends began. */
+  hung: { at: number }
   /** What a start does, by the number of the start (1 to 4). */
   starts: Record<number, StartSays>
   /** What the launcher does that a version wrote, given the trial office; undefined: it starts nothing. Default: a good one. */
@@ -74,6 +76,7 @@ function world(user = '/home/x'): World {
     started: () => names,
     invalid: {},
     suites: { [B]: [{ pass: ['one', 'two'] }], [N]: [{ pass: ['one', 'two', 'three'] }] },
+    hung: { at: 0 },
     starts: {},
     launchers: {},
     found: [],
@@ -135,6 +138,7 @@ function world(user = '/home/x'): World {
       ran[id] = at + 1
 
       if (one === 'hang') {
+        w.hung.at = sys.clock.now
         child.emit('Testing the mod in /x\n\ntests/a.test.ts:\n(pass) one [1.00ms]\n')
         await child.stopped
 
@@ -181,7 +185,7 @@ function world(user = '/home/x'): World {
     if (says.errors !== undefined) await sys.write(req.argv[req.argv.indexOf('--debug-file') + 1] ?? '', says.errors)
 
     const tools = says.tools ?? (open ? ['send', 'card', 'change'] : ['send', 'card', 'release'])
-    const rows = [...(says.said ?? ["shop: this is the manager's terminal"]).map(text => ({ type: 'system', subtype: 'ui_log', plugin: 'crew', text })), { type: 'system', subtype: 'init', tools: ['Bash', ...tools.map(name => `mcp__crew__${name}`)] }]
+    const rows = [...(says.said ?? ["shop: this is the manager's terminal"]).map(text => ({ type: 'system', subtype: 'ui_log', plugin: 'crew', text })), { type: 'system', subtype: 'init', tools: ['Bash', ...tools.map(name => `mcp__crew__${name}`)] }, ...(says.result === undefined ? [] : [{ type: 'result', subtype: 'success', result: says.result }])]
 
     return { stdout: rows.map(row => `${JSON.stringify(row)}\n`), code: says.code ?? 0 }
   })
@@ -334,9 +338,33 @@ describe('what cannot be loaded', () => {
     w.invalid = Object.assign(w.invalid, { [N]: 'a new rule', [B]: 'a new rule' })
     expect(await w.checks.check(w.input)).toEqual({ removed: 0, known: 1 })
   })
+
+  test('validate has no look at the types since Crew has too many files: no fault of the change, passed over and counted', async () => {
+    const w = world()
+
+    w.invalid[N] = 'modules../register.tsx: not type-checked: crew: its TypeScript files come to more than 8388608 bytes'
+    expect(await w.checks.check(w.input)).toEqual({ removed: 0, known: 1 })
+    // Nothing is asked of the version before for that.
+    expect(w.started().filter(one => one.startsWith('validate'))).toEqual([`validate ${N}`])
+  })
 })
 
 describe('the trial', () => {
+  test('who stands under which submanager is in the books each start finds; a crew without one gets no such file', async () => {
+    const plain = world()
+
+    await plain.checks.check(plain.input)
+    expect(plain.found.map(one => one.crew.modules)).toEqual(plain.found.map(() => undefined))
+
+    const w = world()
+    const { crew } = w.input.books
+    const billing: Member = { name: 'billing', kind: 'custom', root: '/office/members/billing', sessionId: '44444444-1111-4111-8111-111111111111', tag: 'bi', hiredAt: 1, started: true, paused: false, job: 'Leads the module billing', settings: {} }
+
+    expect(await w.checks.check({ ...w.input, books: { ...w.input.books, crew: { ...crew, members: [...crew.members, billing], modules: { billing: ['orders'] } } } })).toEqual({ removed: 0, known: 0 })
+    expect(w.found.length).toBeGreaterThan(1)
+    for (const { crew: found } of w.found) expect(found.modules).toEqual({ billing: ['orders'] })
+  })
+
   test('a computer on which the version before cannot do it: the other starts are not made', async () => {
     const w = world()
 
@@ -353,6 +381,14 @@ describe('the trial', () => {
 
     expect(await refusal(w)).toBe('The changed Crew does not work: in a trial start of the office, Crew did not start: none of its tools is there and it printed no line.\nWhat it said:\nsession.start hook skipped: threw Error: no such field')
     expect(w.started().some(one => one.startsWith('test'))).toBe(false)
+  })
+
+  test('the changed Crew does not start and only its command says why: that is in the answer', async () => {
+    const w = world()
+
+    w.starts[2] = { tools: [], said: [], idle: true, result: 'crew: failed: no such field' }
+
+    expect(await refusal(w)).toBe('The changed Crew does not work: in a trial start of the office, Crew did not start: none of its tools is there.\nWhat it said:\ncrew: failed: no such field')
   })
 
   test('what an earlier start left in the debug log is not said of a later one', async () => {
@@ -615,10 +651,11 @@ describe('the tests', () => {
       return argv[0] === 'ps' ? { code: 0, stdout: `  1 /sbin/launchd\n 77 claude plugin test --file /home/x/.crew/trial/${running}/live/v/x\n 78 claude plugin test --file /home/x/shop\n`, stderr: '' } : command(argv)
     })
 
-    const from = w.sys.clock.now
-
     expect(await refusal(w)).toContain('The tests were stopped after 10 minutes; the last file that was printed is tests/a.test.ts')
-    expect(w.sys.clock.now - from >= 600_000 && w.sys.clock.now - from < 660_000).toBe(true)
+
+    const took = w.sys.clock.now - w.hung.at
+
+    expect([took, took >= 600_000 && took < 620_000]).toEqual([took, true])
     expect(w.sys.execs.filter(one => one.argv[0] === 'kill').map(one => one.argv)).toEqual([['kill', '77']])
     expect(inTrial(w)).toEqual([])
   })

@@ -131,7 +131,7 @@ describe('initOffice (PROTOCOL 1: `/crew init <product> [folder]` makes this ses
       expect(sys.store.size).toBe(0)
     }
 
-    expect(await initOffice(machine(), { product: 'Shop', office: OFFICE, sessionId: SID_A })).toEqual({ error: 'A product name is 2 to 24 chars: a-z, 0-9 and "-", starting with a letter.' })
+    expect(await initOffice(machine(), { product: 'Shop', office: OFFICE, sessionId: SID_A })).toEqual({ error: 'A product name has 2 to 24 characters: a-z, 0-9 and "-", and starts with a letter.' })
     expect(await initOffice(machine(), { product: 'manager', office: OFFICE, sessionId: SID_A })).toEqual({ error: '"manager" is reserved.' })
     expect(await initOffice(machine(), { product: 'nul', office: OFFICE, sessionId: SID_A })).toEqual({ error: '"nul" is a device name on Windows.' })
   })
@@ -277,9 +277,9 @@ describe('initOffice: the plugin folder (PROTOCOL 1 Roots: no member’s root li
     expect(await initOffice(sys, { product: 'shop', office, sessionId: SID_A })).toEqual({ office })
 
     // A custom member's desk lies in the office, so here it lies in the plugin folder, which no member may own.
-    const hired = addMember(await crewAt(sys, office), { name: 'notes', kind: 'custom', root: `${office}/desks/notes`, office, protect: [PLUGIN, HOME], home: HOME, job: 'Keep the release notes.', sessionId: SID_B, now: NOON })
+    const hired = addMember(await crewAt(sys, office), { name: 'minutes', kind: 'custom', root: `${office}/desks/minutes`, office, protect: [PLUGIN, HOME], home: HOME, job: 'Keep the release notes.', sessionId: SID_B, now: NOON })
 
-    expect(hired).toEqual({ error: `${office}/desks/notes overlaps ${PLUGIN}, which no member can own.` })
+    expect(hired).toEqual({ error: `${office}/desks/minutes overlaps ${PLUGIN}, which no member can own.` })
   })
 
   // NOT RUN. Where: hooks/register.tsx, the `/crew init` branch of the `command.run` hook, the call

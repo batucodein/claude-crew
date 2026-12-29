@@ -43,6 +43,7 @@ describe('how long a cold start holds the others when the first run gets no answ
       now: fake.now,
       read: fake.read,
       write: fake.write,
+      create: fake.create,
       list: fake.list,
       look: fake.look,
       there: fake.there,

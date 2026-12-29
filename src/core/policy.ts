@@ -2,10 +2,11 @@
 // a member's send runs it in the member's own process against the ledger file the office wrote. A refusal is the send
 // tool's answer and is read by a model that then decides what to do: each one says what is wrong and what to do instead.
 
+import { isSub, orderError, superiorOf, unsaid } from './circles'
 import { budgetOf, devOf, findMember, teamOf } from './config'
-import { admissible, fold, orderOf, pairKey, scopeOf, statsOf } from './ledger'
+import { admissible, fold, orderKey, orderOf, pairKey, scopeOf, statsOf } from './ledger'
 import { norm } from './paths'
-import { clean, dayBefore, squash, utcDay } from './text'
+import { andList, clean, dayBefore, squash, utcDay } from './text'
 import { MANAGER, OFFICE, ONBOARD } from './types'
 import type { CrewFile, Draft, Envelope, Kind, Ledger, OpenItem, Policy, Ready, Verdict } from './types'
 
@@ -24,7 +25,12 @@ export type SendCtx = {
    * opened by hand, the manager's side): `re` is then the open order.
    */
   batch?: string[]
+  /** Whether a submanager can lead its module now (`canLead` in src/core/schedule.ts): for one that cannot, the manager steps in. Absent: every one can. */
+  able?: (seat: string) => boolean
 }
+
+/** How many times as many escalations a submanager has in a scope as a member: it also passes up what its members ask it. */
+const SUB_ESCALATIONS = 2
 
 /**
  * PROTOCOL 4 rule 2: the most chars a text of this kind may have. The kinds only the office writes (`nudge`, `notice`)
@@ -140,7 +146,7 @@ function prepare(draft: Draft, ctx: SendCtx, ledger: Ledger): { draft: Ready } |
     const colleague = word(draft.colleague)
 
     if (kind === 'bounce' && text === '' && colleague !== undefined) {
-      const colleagues = teamOf(crew).map(one => one.name).filter(name => name !== to)
+      const colleagues = teamOf(crew).map(one => one.name).filter(name => name !== to && name !== from)
 
       if (!colleagues.includes(colleague)) {
 
@@ -151,8 +157,6 @@ function prepare(draft: Draft, ctx: SendCtx, ledger: Ledger): { draft: Ready } |
     }
   }
 
-  if (kind === 'report' || kind === 'escalate') to = MANAGER
-
   if (member && work === undefined && (kind === 'ask' || kind === 'tell' || kind === 'escalate' || kind === 'report')) {
     // The onboarding order is the office's own: only the report on it is in that work.
     const orders = ledger.open.filter(item => item.kind === 'order' && item.to === from && (kind === 'report' || item.work !== ONBOARD))
@@ -162,6 +166,10 @@ function prepare(draft: Draft, ctx: SendCtx, ledger: Ledger): { draft: Ready } |
 
     work = works[0]
   }
+
+  // PROTOCOL 21: whoever gave the piece reads the report on it and answers the questions about it. The office looks this
+  // up again when it takes the envelope in (`superiorOf`), since the piece may have another giver by then.
+  if (kind === 'report' || kind === 'escalate') to = superiorOf(crew, ledger, from, work)
 
   if (member && kind === 'report') {
     const order = work === undefined ? undefined : orderOf(ledger, work, from)
@@ -191,6 +199,8 @@ function prepare(draft: Draft, ctx: SendCtx, ledger: Ledger): { draft: Ready } |
   if (kind === 'escalate' && draft.force === true) ready.force = true
   if (attach.length > 0) ready.attach = attach
   if (cards.length > 0) ready.with = cards
+  // Never a model's own field (`draftOf` takes none of that name): the caller found these words where the boss typed them.
+  if (kind === 'order' && word(draft.said) !== undefined) ready.said = clean(draft.said ?? '').trim()
   if (office && draft.auto === true) ready.auto = true
   if (office && draft.urgent === true) ready.urgent = true
 
@@ -224,13 +234,16 @@ function pausedError(ledger: Ledger, ready: Ready, scope: string, ctx: SendCtx):
   const day = scope.startsWith('day:')
   const what = day ? "today's mail outside a work item" : scope
 
+  if (kind === 'order' && from !== MANAGER) return `${what} is paused: its message budget is used up and only report and reply go out. Report partial and say what is left to do.`
+
   return from === MANAGER
     ? `${what} is paused: its message budget (${budgetOf(ctx.crew, scope)}) is used up and only a reply goes out. Tell the boss: /crew budget ${day ? 'today' : scope} +20 raises it.`
     : `${what} is paused: its message budget is used up and only report and reply go out. Decide with what you have and say so in your report.`
 }
 
 // Rule 5: the budgets of the scope.
-function budgetError(ledger: Ledger, ready: Ready, scope: string, policy: Policy): string | undefined {
+function budgetError(ledger: Ledger, ready: Ready, scope: string, crew: CrewFile): string | undefined {
+  const { policy } = crew
   const { kind, from, to } = ready
   const stats = statsOf(ledger, scope)
   const manager = from === MANAGER
@@ -267,16 +280,17 @@ function budgetError(ledger: Ledger, ready: Ready, scope: string, policy: Policy
 
   if (kind === 'escalate') {
     const used = stats.escalations[from] ?? 0
+    const most = isSub(crew, from) ? policy.escalateBudget * SUB_ESCALATIONS : policy.escalateBudget
 
-    if (used >= policy.escalateBudget) {
-      return `no more escalations ${at} (${used} of ${policy.escalateBudget}): decide with what you have and state the assumption in your report, or report blocked.`
+    if (used >= most) {
+      return `no more escalations ${at} (${used} of ${most}): decide with what you have and state the assumption in your report, or report blocked.`
     }
   }
 
   if (kind === 'order') {
-    const used = stats.orders[to] ?? 0
+    const used = stats.orders[orderKey(from, to)] ?? 0
 
-    if (used >= policy.orderBudget) return `no more orders to ${to} ${at} (${used} of ${policy.orderBudget}): tell the boss what is stuck.`
+    if (used >= policy.orderBudget) return `no more orders to ${to} ${at} (${used} of ${policy.orderBudget}): ${manager ? 'tell the boss what is stuck' : 'say what is stuck in your report'}.`
   }
 
   return undefined
@@ -313,6 +327,34 @@ function duplicateError(ledger: Ledger, ready: Ready, ctx: SendCtx): string | un
     : `already sent as #${same.id} and answered: work with that answer.`
 }
 
+// PROTOCOL 21: who may order whom goes by the positions and by who leads the piece now. Judged here alone and not when
+// the office takes the envelope in (`admissible`): a move between the two must not swallow an order its sender was told
+// is sent.
+function givesError(ledger: Ledger, ready: Ready, ctx: SendCtx): string | undefined {
+  const { from, to, work } = ready
+
+  if (ready.kind !== 'order' || work === undefined || ctx.from === OFFICE) return undefined
+
+  return orderError(ctx.crew, ledger, from, to, work, ctx.able ?? (() => true))
+}
+
+// PROTOCOL 21: a submanager is done when each of its members in this item has said something; `partial` and `blocked`
+// always pass, or a member that is stuck would silence the one above it.
+function doneError(ledger: Ledger, ready: Ready, crew: CrewFile): string | undefined {
+  if (ready.kind !== 'report' || ready.status !== 'done' || ready.work === undefined || !isSub(crew, ready.from)) return undefined
+
+  const names = unsaid(ledger, ready.from, ready.work)
+
+  if (names.length === 0) return undefined
+
+  // The way out for a member that is paused or at its limit: nobody would be woken by its report.
+  const otherwise = 'If one cannot go on, report partial.'
+
+  return names.length === 1
+    ? `${andList(names)} has not reported on ${ready.work} yet. End your turn: its report wakes you. ${otherwise}`
+    : `${andList(names)} have not reported on ${ready.work} yet. End your turn: their reports wake you. ${otherwise}`
+}
+
 /** `complete`, then rules 1–6. The first failing rule wins. */
 export function validate(draft: Draft, ctx: SendCtx): Verdict {
   const ledger = caughtUp(ctx)
@@ -324,7 +366,12 @@ export function validate(draft: Draft, ctx: SendCtx): Verdict {
   const env = envelopeOf(ready, ctx.now)
   const scope = scopeOf(env)
   const reason =
-    admissible(ledger, env, ctx.crew) ?? pausedError(ledger, ready, scope, ctx) ?? budgetError(ledger, ready, scope, ctx.crew.policy) ?? duplicateError(ledger, ready, ctx)
+    admissible(ledger, env, ctx.crew) ??
+    givesError(ledger, ready, ctx) ??
+    doneError(ledger, ready, ctx.crew) ??
+    pausedError(ledger, ready, scope, ctx) ??
+    budgetError(ledger, ready, scope, ctx.crew) ??
+    duplicateError(ledger, ready, ctx)
 
   return reason === undefined ? { ok: true, draft: ready } : { ok: false, reason }
 }
@@ -333,12 +380,15 @@ export function validate(draft: Draft, ctx: SendCtx): Verdict {
 export const TRIAGE_LABELS: readonly [decision: string, detail: string] = ['manager decision', 'implementation detail']
 
 export const TRIAGE_REFUSAL =
-  'this reads as an implementation question; ask the colleague who owns it. If it needs a decision from the manager, send it again with force=true and one sentence why.'
+  'this reads as an implementation question; ask the colleague who owns it. If it needs a decision from whoever gave you the work, send it again with force=true and one sentence why.'
 
 /** PROTOCOL 4 rule 8 (member side): an onboarding `done` report from a member that has no card yet. */
 export const NO_CARD_REFUSAL = 'your card is not saved yet. Save it with the card tool (a refusal there says what to shorten), then send this report again.'
 
-/** A member's `escalate` without `force` while `policy.triage` is on. The member that changes Crew has no colleague to ask instead: its questions pass. */
+/**
+ * A member's `escalate` without `force` while `policy.triage` is on. The member that changes Crew has no colleague to ask
+ * instead, and what a submanager asks is mostly what its members asked it: their questions pass.
+ */
 export function needsTriage(draft: Ready, crew: CrewFile): boolean {
-  return draft.from !== devOf(crew)?.name && draft.kind === 'escalate' && draft.force !== true && crew.policy.triage && findMember(crew, draft.from) !== undefined
+  return draft.from !== devOf(crew)?.name && !isSub(crew, draft.from) && draft.kind === 'escalate' && draft.force !== true && crew.policy.triage && findMember(crew, draft.from) !== undefined
 }

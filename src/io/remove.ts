@@ -66,7 +66,7 @@ export async function plainWay(sys: Sys, base: string, rel: string): Promise<boo
 }
 
 /** What lies at a path itself, no link followed. Undefined when the machine does not say. */
-async function kindOf(sys: Sys, path: string): Promise<'nothing' | 'file' | 'dir' | 'other' | undefined> {
+export async function kindOf(sys: Sys, path: string): Promise<'nothing' | 'file' | 'dir' | 'other' | undefined> {
   const entries = await sys.look(dirname(path))
 
   if (entries === undefined) return undefined

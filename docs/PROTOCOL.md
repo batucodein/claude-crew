@@ -137,6 +137,14 @@ review: the manager's sixth tool, which runs the boss's `/crew` commands for him
   numbers, which the office asks of the installed Claude Code without a prompt (10 Pane, The pickers).
 - The keyboard of the pane stays on its button when the seats change their places, and a press never meets a button that has
   just moved under it (10 Pane, The keyboard).
+- A crew can have submanagers: a member without a repository that leads a module of members, gives them work and checks that
+  the parts fit (21; 1 to 10, 20). A crew without one behaves as before.
+- The crew has a memory of its own: what each member found out, what is shared, what was decided. Two tools more, `note` and
+  `decide`, and a tab `Notes` (22; 1, 2, 3, 7, 10, 14, 15, 20). Claude Code's own memory is not given to the manager any more
+  either (7).
+- What the boss typed goes along with an order to a submanager and from one, under a line of the office (7, 21).
+- The rules every member is started with changed once more, and the lists of tools: the first prompt of every conversation from
+  before is written to the cache anew, once, and the manager's conversation is given its new rules once (7, 12).
 
 **What changed in v4**
 - The boss's direct line is gone: the kinds `say` and `answer`, the `@name` line, `/crew tell` and the boss's outbox
@@ -162,13 +170,16 @@ review: the manager's sixth tool, which runs the boss's `/crew` commands for him
 |---|---|---|
 | `manager` | The model of the session the boss talks to | The boss's own Claude Code session. Its mod is also **the office** |
 | member (`service` or `custom`) | One Claude session with a fixed session id; `service` owns a path in one repo of the boss's and works in its own copy of that repo, `custom` owns a desk folder | None while idle. One `claude -p` child of the manager session per wake (a **run**). While the boss talks to it himself: his own terminal (a **window**, section 14) |
+| submanager, a `custom` member that `.crew/modules.json` names | It leads a module: some of the members stand under it (section 21) | As any member |
 | `crew-dev`, a `custom` member Crew adds itself | It changes Crew's own code, never the product (section 17) | As any member |
 | `boss` | The human | — |
 | `office` | The mod in the manager session: router, scheduler, bookkeeper. Spends no model tokens | Inside the manager session |
 
 **Names.** Seat and product names match `^[a-z][a-z0-9-]{1,23}$` and are not one of `manager boss office all crew me
-onboard constructor` nor a Windows device name (`con prn aux nul com1-9 lpt1-9`). Each member has a unique `tag` of 2–4
-letters (`m` manager, `b` boss, `o` office). A fired member's name and tag are not reused; there is no rename. A product
+onboard constructor` nor a Windows device name (`con prn aux nul com1-9 lpt1-9`). A new seat is not called `shared decision
+decisions notes module modules` either: the commands and the tools of section 22 read these words. Each member has a unique `tag` of 2–4
+letters (`m` manager, `b` boss, `o` office). A fired member's name and tag are not reused, but for the name of a submanager,
+which a new submanager may have again (section 21); there is no rename. A product
 name stored in `crew.json` that is no valid name is read as its nearest safe form (lower-case letters, digits and `-`).
 
 **Roots.** A member's root is the folder its runs start in. A service is hired for a folder of the boss's that lies in
@@ -367,18 +378,28 @@ or whose id is live in another process (section 6).
   ARCHITECTURE.md                   W: manager model
   manager/                          where the manager's terminal starts; its conversation is kept for this folder
   members/<seat>/                   a member's own folder
-  members/<seat>/SERVICE.md         W: that member   a service's own document (a custom member: JOB.md, its job)
+  members/<seat>/SERVICE.md         W: that member   a service's own document (a custom member: JOB.md, its job; a submanager besides: MODULE.md)
   members/<seat>/repo/              W: that member   a service's copy: a git worktree of the boss's repo
   members/<seat>/.claude/skills/<name>/ W: office    the copies of the boss's own skills assigned to it (section 19)
   cards/<seat>.json  cards/<seat>.md W: that seat's mod (card tool)
   work/<W>/PLAN.md  contracts/*.md  W: manager model
   work/<W>/orders/<seat>-<id>.md    W: office        the order text, written once
   work/<W>/reports/<seat>-<id>.md   W: office        the report text, written once
+  work/<W>/modules/<submanager>/    W: that submanager   the files that go with its orders (section 21)
+  work/modules/<name>.md            W: office        what a submanager knew that was let go: its MODULE.md (section 21)
   desks/<seat>/                     a custom member's root in an office made before members had folders
   .crew/outbox/<owner>/<UTC-day>.jsonl  W: the owner's process   one envelope per line
   .crew/outbox/<owner>/seq.json     W: the owner's process   { n }
   .crew/host.json  host.bak.json    W: office        queues, open items, stats, the month's spend
   .crew/ledger.json                 W: office        what members need to validate a send
+  .crew/modules.json  modules.bak.json W: office     who stands under which submanager; only in a crew that has or had one (section 21)
+  .crew/items/<W>.boss.json         W: office        what the boss typed for an open work item, the newest twenty prompts (section 21)
+  .crew/items/<W>.order.<seat>-<id>.json   W: office   what goes along with an order to or from a submanager: attachments, cards, the boss's words
+  .crew/items/<W>.report.<seat>-<id>.json  W: office   of a report to a submanager: whom it went to, how it ended, its first line
+  .crew/notes/<seat>/<n>.md         W: that seat's own process   one note of its, written once (section 22)
+  .crew/notes/<seat>/gone.json  given.json  W: that seat's own process   what it dropped; what a compaction gave its conversation again
+  .crew/notes/_shared/<n>.md  _decisions/<n>.md  W: office   one shared note, one decision, written once
+  .crew/notes/state.json  state.bak.json  git.json   W: office   what was dropped, refused and told; the marks of changed files
   .crew/spend/<YYYY-MM>.jsonl       W: office        the spend log, one line per booking (section 12)
   .crew/window/<seat>.jsonl         W: that member's own window   one line per turn the boss had there (section 14)
   .crew/nocost/<seat>               W: that member's session      when the engine last gave it no cost (section 12)
@@ -499,6 +520,12 @@ Reader rules (writes are not atomic):
 - `crew.json` and `host.json` are each written twice, the file then its `.bak`; a reader that cannot parse the first
   uses the second. Defaults apply only when neither exists, and only to `host.json`: without a `crew.json` there is no
   office. When one exists and neither parses, the office holds: no ingest, no run, no write; the pane names the file.
+  `modules.json` and `notes/state.json` have a `.bak` too, and hold nothing up when neither can be read: what they are for
+  stops, and the pane names the file (sections 21, 22). The `.bak` of `crew.json` and that of `modules.json` follow an edit by
+  hand at the next look. Where a later edit has a slip, or another program holds the file, what it said when it could be read
+  last holds; the file is read again at every look, and from the second look on the boss is told once.
+- The files of a work item in `.crew/items` lie there and not under `work`, because the manager's model writes under `work` and
+  these words count as the boss's. They go when the item is closed; an office that ended in between deletes them at its start.
 - JSONL: only lines that end in `\n` count; a trailing fragment is ignored. An unparsable complete line is skipped and
   logged once.
 - All text is read through one helper: strip BOM, `\r\n`→`\n`.
@@ -510,8 +537,13 @@ its complete lines plus the new line (a trailing fragment is dropped, never appe
 ## 3. Envelope
 
 ```
-{ id, n, ts, from, to, kind, text, work?, re?, status?, category?, force?, attach?, with?, auto?, urgent?, ride? }
+{ id, n, ts, from, to, kind, text, work?, re?, status?, category?, force?, attach?, with?, auto?, urgent?, ride?, quiet?, said?, below?, passed? }
 ```
+
+`quiet` is a mark of the office's own too: such a notice, or an order the office writes in the manager's name, wakes nobody and is
+outside every count. `said`: on an order, what the boss typed (section 21, The boss's words). `below` (a submanager's report: what
+its members reported to it) and `passed` (a question: the submanager that did not answer it) are the office's, put on when the
+envelope is routed.
 
 `auto`, `urgent` and `ride` are the office's own marks (section 5 step 1). `ride` marks the office's note about work
 the boss did with a member himself (section 14): such a notice is outside every count and never makes a hand-over to
@@ -519,14 +551,15 @@ the manager due.
 
 | kind | from → to | needs | opens / closes | answered by |
 |---|---|---|---|---|
-| `order` | manager, office → member | `work`: an open work item (`onboard` only from the office) | opens an order item; an older open order for the same work and member is replaced | `report` |
-| `report` | member → manager | `work`, `status` ∈ done/blocked/partial, `re` = the order it answers | see below | — |
+| `order` | manager, office → member; submanager → member of its module (section 21) | `work`: an open work item (`onboard` only from the office) | opens an order item; an older open order for the same work and member is replaced | `report` |
+| `report` | member → whoever gave the order: the manager or a submanager | `work`, `status` ∈ done/blocked/partial, `re` = the order it answers | see below | — |
 | `ask` | any seat → any seat, except member → manager and anything → boss | — | opens an ask item | exactly one `reply` |
 | `reply` | the addressee of an open ask/escalate → its sender | `re` | closes that item | — |
 | `tell` | any seat → any seat, except member → manager and anything → boss | — | — | never |
-| `escalate` | member → manager | `category` ∈ architecture/contract/blocked/scope | opens an escalate item | `reply` or `bounce` (`crew-dev`'s: on the boss's word alone, section 17) |
-| `bounce` | manager → member | `re` = an open escalate from that member | closes it | — |
+| `escalate` | member → whoever gave the work it is about, else whom it stands under: the manager or a submanager | `category` ∈ architecture/contract/blocked/scope | opens an escalate item | `reply` or `bounce` (`crew-dev`'s: on the boss's word alone, section 17) |
+| `bounce` | manager, submanager → member | `re` = an open escalate from that member | closes it | — |
 | `nudge`, `notice` | office → any seat | — | — | — |
+| `keep` | submanager → office | — | no mail: a request about the memory (section 22). It counts for the cursor of its outbox and for nothing else | — |
 
 The team and `crew-dev` send each other nothing, in either direction (section 17).
 
@@ -556,7 +589,7 @@ closes it and drops its open items and pending mail. A `work` on any envelope mu
 open work item (`onboard`: only what the office writes and the report on it).
 
 **Inference** (so models type less). `reply`/`bounce`: `to` and `work` from the item named by `re`. `report`/`escalate`:
-`to` = `manager`. A member's `ask`, `tell`, `escalate`, `report` without `work`: its only open order's work when it has
+`to` = whoever gave the order in that work, else whom the member stands under; in a crew without submanagers always the `manager`. A member's `ask`, `tell`, `escalate`, `report` without `work`: its only open order's work when it has
 exactly one; none when it has no open order; refused ("name the work") when it has several. The onboarding order counts
 here only for a `report`. A member may name only a work in which it has an open order or an open ask addressed to it.
 
@@ -583,16 +616,20 @@ failing rule wins; the reason is the tool's answer and says what to do instead.
      `< maxOpenAsksPerPair` (2). Refusal: "decide with what you have and state the assumption in your report, or
      escalate".
    - `tell`: tells sender→recipient `< tellBudgetPerPair` (4).
-   - `escalate`: by the sender `< escalateBudget` (3).
-   - `order`: orders to one member in one work `< orderBudget` (4). Refusal: "tell the boss what is stuck".
+   - `escalate`: by the sender `< escalateBudget` (3); a submanager has twice as many, since it also passes up what its members ask.
+   - `order`: orders to one member in one work `< orderBudget` (4), the manager's and each submanager's counted apart.
+     Refusal: "tell the boss what is stuck", to a submanager "say what is stuck in your report".
 6. Duplicate (`ask`, `tell`, `escalate` only): same from, to, kind, scope and normalised text as one the sender wrote
    today or yesterday → "already sent as #id".
 7. Member side only, `escalate` without `force`, `policy.triage` on: `classify(text, [decision, detail])`. `detail` →
-   refused: "this reads as an implementation question; ask the colleague who owns it. If it needs a decision from the
-   manager, send it again with force=true and one sentence why." Classifier failure → pass.
+   refused: "this reads as an implementation question; ask the colleague who owns it. If it needs a decision from
+   whoever gave you the work, send it again with force=true and one sentence why." Classifier failure → pass. A submanager's escalations
+   pass without this question: mostly it hands on what its members asked it.
 8. Member side only, a `report` with `done` on `onboard` while the member has no card: refused, "your card is not
    saved yet. Save it with the card tool (a refusal there says what to shorten), then send this report again." A hire
    is done when colleagues can read what it does; `blocked` and `partial` need no card.
+9. In a crew with submanagers: whether this seat may order that member, and whether a submanager may say `done` yet (section 21,
+   Who orders whom; Done). Asked where the order is sent and never at the ingest: a move between the two must not swallow it.
 
 **Totals.** A scope's total counts every envelope except a `ride` notice (nudges, other notices and auto envelopes
 count: the budget bounds wakes). When it reaches the scope's budget — `workMessageBudget` (80) plus the work's `extraBudget`, for a
@@ -612,11 +649,14 @@ For every outbox owner: list its folder; for each day file whose size differs fr
 cursor (`ledger.seq[owner]`). For each:
 
 1. `from` is the owner of the folder, whatever the line says; only in the `office` folder may a line name another seat,
-   and only with `auto`. `auto`, `urgent` and `ride` exist only on lines of the `office` outbox: the reader drops them
-   from a line of any other outbox, and the writer never puts them there. Re-check rules 1–3; an envelope that fails is
+   and only with `auto`. `auto`, `urgent`, `ride` and `quiet` exist only on lines of the `office` outbox: the reader drops them
+   from a line of any other outbox, and the writer never puts them there. A line of the kind `keep` is carried out here and goes
+   no further (section 22). `to` of a report and of an escalation is looked up again, since the piece may have another giver by
+   now, and an order out of a talk gets its work item (section 21). Re-check rules 1–3; an envelope that fails is
    skipped and logged.
 2. Fold into the ledger: scope totals, counters, open items.
-3. Side files: `order` → `work/<W>/orders/<to>-<id>.md`; `report` → `work/<W>/reports/<from>-<id>.md`.
+3. Side files: `order` → `work/<W>/orders/<to>-<id>.md`; `report` → `work/<W>/reports/<from>-<id>.md`; where a submanager has to do
+   with it, the files of `.crew/items` (section 2).
 4. Route. A `report` on `onboard` is consumed by the office (any status removes the member from `onboardPending`; a
    `blocked` or `partial` one is shown to the boss as a transcript line, `<seat>: onboarding <status> — <first
    line>`). A `ride` notice takes the place of an older one about the same member that still waits for the manager.
@@ -720,15 +760,21 @@ model did until then it decided from the mail alone, under the limits. A prompt 
 and lifts nothing. A row with no prompt of his behind it lifts nothing: its origin can be `unclassified`, which is
 what the engine stamps on his `-p` stdin and on anything else it cannot place. A row of another origin (a peer, a
 task, a plugin, a schedule, a channel) or in a subagent's conversation is not his. A prompt that had a turn of its own
-is not waiting to be folded in, and a prompt and a row are looked for in each other for five minutes. If a build of
+is not waiting to be folded in, and a prompt and a row are looked for in each other for five minutes. Several prompts
+that were typed while a turn ran, with no tool round after them, enter the next turn together: the engine stores a row
+for each before that turn begins (door `prompt`) and names the last one alone as the turn's text (measured in the
+terminal, 2.1.358). The turn holds all of them. If a build of
 the engine stores no such row, nothing is lifted: the manager says what it could not do, as before.
 
 When the boss submits a prompt that goes to the model (not a command) while mail is held, held `done`/`partial`
-reports and `reply`s ride along as that prompt's `context` under the first line "Team mail the boss has not seen; his
+reports and `reply`s ride along as that prompt's `context` under the first line "Team mail the boss has not seen; their
 message does not answer it."; held `ride` notices ride as a block of their own under "Work the boss did with a member
-himself". Both are marked delivered once the prompt entered. If items addressed to the manager that it has read are
+directly". Both are marked delivered once the prompt entered. If items addressed to the manager that it has read are
 still open, one more context line lists them ("waiting on you: #or3 escalate from orders"). A prompt typed while the
 manager is at its spend limit is dropped before anything is attached to it (section 12), so no mail is spent on it.
+
+**A submanager** is planned as a member, with the differences of section 21 (Its runs): it is started once for all reports of its
+members and not for each, and one more of them may run when all places are taken.
 
 **Obligations** are conditions checked every cycle for each member that is able, not running, has no pending mail that
 would wake it and no mail on its way to it (written by a seat whose run or turn has not ended).
@@ -802,6 +848,9 @@ cleared with Claude Code's own `/clear` (Lifecycle, section 1); a `/clear` typed
 
 An ask/escalate of the member's own counts in 1–3 only while somebody can answer it: it is addressed to the manager or
 to a member on the team, and its work is open.
+
+What 1 and 2 write goes to whoever gave the piece: the manager, or a submanager. A question to a submanager that stays unanswered
+is not answered in its name: it goes on to the manager (section 21, Questions).
 
 Items addressed to the **manager** are never nudged and never auto-answered: they stay open, the sender waits, the pane
 shows them, and they are listed to the manager on the boss's next prompt.
@@ -885,11 +934,31 @@ content, card text) is indented two spaces:
 ```
 
 `tell` and `reply` frames carry no instruction. A forced escalation reads "escalate (forced past triage)". An envelope
-the office wrote in a seat's name reads "from <seat> (written by the office)". When the roster or a card changed since
-this member last got it, the frame ends with the directory: one line per seat (`name — purpose`); a frame that holds
-only the onboarding order has none. The first line says when the batch goes a second time: `[crew] 2 messages (sent
-again: your last run was cut off)` after a failed run, `[crew] 2 messages (sent again: your last run was stopped at
-the spend limit; look at what you left uncommitted and go on from there)` after a run the spend limit cut (section
+the office wrote in a seat's name reads "from <seat> (written by the office)". The header of an order of a submanager
+says who that is for the reader: `order from billing, your submanager · W-3`, or `order from sales, a submanager · W-3`
+where the reader stands under somebody else by now; the header of a question its submanager did not answer also says
+`· billing did not answer`, before the words about how to answer it. Behind an order's text stand the boss's words where
+the order has them, and behind a submanager's report one line for each member that reported to it, the member's own
+words set in under it:
+
+```
+#bi3 order from billing, your submanager · W-3
+  <order text>
+[crew] The boss typed:
+  <their words, at most 600 characters for a member, 4,000 for a submanager>
+
+#bi7 report from billing · W-3 · done
+  <report text>
+[crew] payments · done · work/W-3/reports/payments-pa4.md
+  <the first line of that report>
+```
+
+The messages of a mail that holds an order, of the manager or of a submanager and not the onboarding order, end with
+`[crew] Before you report: a reason you found that the code does not show goes into a note.` When the roster or a card
+changed since this member last got it, the frame ends with the directory: one line per seat (`name — purpose`); a frame
+that holds only the onboarding order has none. The first line says when the batch goes a second time: `[crew] 2 messages
+(sent again: your last run was cut off)` after a failed run, `[crew] 2 messages (sent again: your last run was stopped
+at the spend limit; look at what you left uncommitted and go on from there)` after a run the spend limit cut (section
 12).
 
 A frame that starts a conversation that is new to the member — its transcript was lost, or the boss cleared the seat —
@@ -984,6 +1053,7 @@ be absent:
 2. what the conversation before left;
 3. the head of a new conversation with the service document under it, and behind it the open orders and the
    unanswered asks a conversation that is gone had read;
+   Behind this part stands what the seat is given of the crew's memory, and where it stands (section 22, What a conversation is given);
 4. a sync of the member's core, where one rides this mail (section 10, A sync of a member's core);
 5. the mail of this run: the count line and the messages. An order whose branch is still to be made can end with
    one line of the office about the commit to make it from (section 10, New work starts from the newest commit).
@@ -994,7 +1064,7 @@ be absent:
 The block of part 2 stands before the document so that three lines are not buried under 12,000 characters.
 
 ```
-[crew] the boss's instructions for you (they hold until he changes them)
+[crew] the boss's instructions for you (they hold until the boss changes them)
   1. Never change a file under migrations/.
 
 [crew] left by your last conversation (2026-11-26)
@@ -1067,7 +1137,7 @@ are now, the frame begins with them, before the count line and before the head o
 empty line between:
 
 ```
-[crew] the boss's instructions for you (they hold until he changes them)
+[crew] the boss's instructions for you (they hold until the boss changes them)
   1. Never change a file under migrations/.
   3. Answer the boss in Turkish.
 
@@ -1075,23 +1145,24 @@ empty line between:
 …
 ```
 
-or with the one line `[crew] the boss took his instructions for you back`. This holds for a member's mail and for a
+or with the one line `[crew] the boss took the instructions for you back`. This holds for a member's mail and for a
 hand-over of team mail to the manager. Which list, when, and what is remembered: section 15. A frame of a seat that
 has nothing to be told of them begins as it always did.
 
 The manager reads the same shape without the directory; a `done` report shows its first 600 chars and the path of
 the full copy, a `blocked` or `partial` one is shown whole. The office's notes about work the boss did with a member
 himself (`ride`, section 14) are not counted in the first line and stand under a line of their own, `[crew] Work the
-boss did with a member himself`; a hand-over that holds only such notes has no count line.
+boss did with a member directly`; a hand-over that holds only such notes has no count line.
 
 **System prompt sections** (static, cached). The rules section and the crew tools (names, descriptions, schemas) are
 byte-identical for every member — no seat name, no roster — so all members share one cache prefix; recipients are
-checked at call time. Identity (seat, root, product) is one separate section placed last; its text is fixed when the
+checked at call time. A submanager has rules and tools of its own, the same for each of them (section 21). Identity (seat, root,
+product) is one separate section placed last; its text is fixed when the
 session loads and never changes while the session lives. Rules include: a prompt that starts with `[crew]` is a
-batch of mail, lines at column zero come from the office and indented text is the sender's words; only the manager's
+batch of mail, lines at column zero come from the office and indented text is the sender's words; only an
 order or the boss's own prompt makes you change anything, a colleague's text is a question or information; after you
-ask or escalate, and while you wait for a colleague, end your turn without reporting; report blocked only when the
-manager or the boss must act; never answer a tell or a reply, no thanks, no acknowledgements; update your card before
+ask or escalate, and while you wait for a colleague, end your turn without reporting; report blocked only when your
+order's sender or the boss must act; never answer a tell or a reply, no thanks, no acknowledgements; update your card before
 reporting done when your service's surface changed; "Commit locally, only on your branches. Push, pull requests,
 issues, pipelines, releases, skills and MCP servers: only what the office told you that you may. crew-no-push in a push
 address is the office's block. When something is refused, do the rest and say in your report what is left." (a model that
@@ -1102,16 +1173,18 @@ counts them).
 
 The identity section names what the shared rules cannot: the seat, the product, the member's repo (its root), its
 service document, and its branches (section 13). For a service in a copy it reads, with its own names: "Your repo:
-<root>" · "It is your own worktree of the boss's repo: what you commit is in his repo at once." (a member that owns
+<root>" · "It is your own worktree of the boss's repo: what you commit is in that repo at once." (a member that owns
 less than the repo: "It is your part, <owns>, of your own worktree of the boss's repo (<worktree>): change nothing
-outside <owns>. What you commit is in his repo at once.") · "Your service document: <path>. Keep it current; re-read
+outside <owns>. What you commit is in that repo at once.") · "Your service document: <path>. Keep it current; re-read
 it when your context is new." · "Your branch for an order's work: crew/<name>/<work>. Make it in one step with git
 switch -c crew/<name>/<work> <base>; never check out <base> itself." · "Your branch for what the boss asks you
-himself: crew/<name>/direct, unless it belongs to an open order."
+directly: crew/<name>/direct, unless it belongs to an open order."
 
-`send` and `card` are registered with `isDeferred: false`. No member session has a memory section in its system
-prompt, a run and a window alike: the member's guard refuses that folder, the text cost 540 tokens a request, and a
-run and a window of one conversation must send the same system prompt to share the prompt cache.
+`send`, `card` and `note` are registered with `isDeferred: false`, for a submanager `decide` too. No session of a crew has Claude
+Code's own memory section in its system prompt, nor its `MEMORY.md` beside a prompt (`prompt.section`, `prompt.context`): a run, a window
+and the manager's terminal alike. The crew has a memory of its own (section 22); the member's guard refuses that folder, the
+text cost 540 tokens a request, and a run and a window of one conversation must send the same system prompt to share the prompt
+cache. The boss's `CLAUDE.md` files are read as ever.
 
 The manager's rules are a section of the system prompt of the manager's session, added on every request. The engine
 does not send a section that was added after a conversation's first request (measured), so a conversation that had
@@ -1120,10 +1193,13 @@ or a hand-over. The rules are fewer than 380 words (a test counts them, and 60 f
 work on the boss's word: "Use command for /crew when the boss asks." (section 10) and, for a wish about Crew itself,
 `change` (section 17).
 `host.json` `briefed` lists which conversation read which rules: the conversation's id and a fingerprint of the text,
-`<id> <16 hex digits>`. When the text has changed (Crew was updated, or changed itself), the new text rides that
+`<id> <16 hex digits>`, and ` beside` behind it when they stood beside a prompt: a `/rewind` can take that prompt away, so the
+next one carries them again. When the text has changed (Crew was updated, or changed itself), the new text rides that
 conversation's next prompt, once, as it is and with no word about the old one. An entry of an older Crew, an id
 alone, counts as not read.
-The manager's seven tools (`send`, `card`, `work`, `status`, `spend`, `command`, `change`) are registered with
+A conversation that began in the process that holds the seat (a `/clear` typed there) has the section from its first request, though the
+engine counts a turn in it by then: it is not given the text a second time.
+The manager's nine tools (`send`, `card`, `work`, `status`, `spend`, `command`, `change`, `note`, `decide`) are registered with
 `isDeferred: false` when a session takes the manager's seat.
 
 **The send tool's answer** says what happens next: `sent #or1 to payments; the answer wakes you — end your turn` for
@@ -1153,7 +1229,9 @@ items of 160 chars. A purpose or stack that is too long is refused, with the len
 ```
 claude -p --input-format stream-json --output-format stream-json --verbose
   (--session-id <id> | --resume <id>)  -n <product>-<seat>
-  [--model <m>] [--effort <e>]  [--add-dir <folder>]      a member that works in a copy: <office>/members/<seat> (a window: below)
+  [--model <m>] [--effort <e>]  [--add-dir <folder>]      a member that works in a copy: <office>/members/<seat> (a window: below);
+                                                          a submanager: <office>/members, <office>/work, and the folders of
+                                                          all members outside the office (what it may read: section 9)
   --permission-mode <mode>  --permission-prompts none
   --plugin-dir <this plugin's root>  --no-chrome
   --tools <list>                 lean: Bash,PowerShell,Read,Edit,Write,Glob,Grep, more or less by what it may do (section 19)
@@ -1249,6 +1327,12 @@ in a copy.
   "That is the team's office or the crew tool itself; use the crew tools." One exception: a member may read, never
   change, a Markdown file that lies directly in `<home>/.claude` (the boss's own instructions, which its session is
   started with anyway). Nothing else there, and no search of that folder.
+- **A submanager** (section 21) reads beyond its own folder: the folders of its members and of whoever still works for it, the work
+  items it has a part in (`work/<W>`), and what former submanagers left (`work/modules`). It changes nothing there but
+  `work/<W>/modules/<its name>/`. Which these are is read from the books at each call, so an order that came a moment ago counts.
+  Everything else is closed to it as to every member. A shell, where the boss gives it one (`run`), may name what it reads only in
+  a line that does nothing but read: known reading commands with plain words, no redirection, no substitution, no variable, no
+  unquoted wildcard.
 - A write inside the member's own folder that is neither in its copy nor its service document → deny: "In your folder of
   the office you change repo/ and SERVICE.md, nothing else. A scratch file belongs in the system's temp folder." (Seen
   with a real model: it put a helper script beside its copy, twice.)
@@ -1288,7 +1372,7 @@ in a copy.
     difference: the boss's own config is read by the same fetch;
   - `git remote` with `add`, `set-url`, `rename`, `remove`, `rm` or `set-branches`.
 - **Every** member, whatever it may push: a `git config` command that writes any other setting the boss's
-  own git reads → deny: "Git's settings are the boss's: his own folder reads them too. For one command: git -c
+  own git reads → deny: "Git's settings are the boss's: their own folder reads these too. For one command: git -c
   <key>=<value> <command>." Example: a member types `git config core.fsmonitor ./watch.sh` in its copy. Measured with a
   real git: the next `git status` in the boss's own folder started that program, and so did one that names a program in
   `filter.<name>.clean`. A name set there (`user.name`) signs the boss's commits too. So:
@@ -1505,7 +1589,10 @@ text (section 16, Failing closed by kind).
   the boss as transcript lines of the mod's own. A command the manager's tool `command` runs is no typed row: its
   answer is the tool's result, which the manager's model reads, below, Commands through the manager): `/crew` (open the pane) ·
   `init <product> [folder]` · `open [product|folder]` (section 1) · `delete <product|folder>` (section 20) ·
-  `hire <path> [name]` · `hire --custom <name> <job…>` · `fire <name>` (section 20) · `bring <member> [file]` (section 13) ·
+  `hire <path> [name] [--under <submanager>]` · `hire --custom <name> [--under <submanager>] <job…>` · `fire <name>` (section 20) · `bring <member> [file]` (section 13) ·
+  `submanager <name> [member[,member…]]` · `move <member[,member…]> <submanager|manager>` · `hand <member> <W-n>` ·
+  `fire <submanager> [submanager|manager]` (section 21) ·
+  `notes [name|shared|decisions]` · `sheet` · `share <name> <n>` · `refuse <name> <n>` · `drop <name|shared|decision> <n>` (section 22) ·
   `set <name> model=… effort=… mode=… tools=… autocompact=… limit=… compactat=…` ·
   `set manager compactat=… ask=on|off` · `allow <who> <item …>` ·
   `deny <who> <item …>` · `permissions [name]` · `catalog [word]` (section 19) ·
@@ -1525,13 +1612,14 @@ text (section 16, Failing closed by kind).
   --custom <name>`, after `bring <member>`, after `instruct <whom>` and after `hook` is kept as typed, quotes and
   apostrophes included. What deletes something asks first, typed too: `fire`, `delete` (section 20), `clear` (the
   question of the pane's button), `uninstruct` and `unhook` (`Drop instruction 3? Are you sure?` and the instruction or
-  the hook under it; `Cancel` and `Drop`). A no answers `<name> is not fired` (of one that was fired before: `nothing of
+  the hook under it; `Cancel` and `Drop`), and `drop` (`Drop shared note 6 (everybody)? Are you sure?` and the note under it). `close` asks in a
+  crew with submanagers while somebody still works on the item: `payments still has to report on W-1. Close it all the same?`. A no answers `<name> is not fired` (of one that was fired before: `nothing of
   <name> was deleted`), `<product> is not deleted`, `<name>: not cleared`, `instruction 3 is not dropped`; a question
   that cannot be shown is a no, with the reason behind it. `compact` and `sync` typed as
   commands do not ask: typing the name is the confirmation. `set <name> compactat=<n|default>` answers `orders:
   compact at 40%` or `orders: compact at default` (the words `compact` and `autocompact` mean the engine's own flag);
   a value outside 10 to 95: `compactAt is a whole percentage from 10 to 95, or default.` `set manager ask=off`
-  answers `manager: ask off · fire, clear, uninstruct, back, allow, limit and budget still ask`, `ask=on` and `ask=default`
+  answers `manager: ask off · fire, clear, uninstruct, drop, back, allow, limit and budget still ask`, `ask=on` and `ask=default`
   `manager: ask on` (below, Commands through the manager, *Turned off*). The manager's seat takes these two and no other
   setting: `nothing set: the manager takes compactat= and ask= · its spend limit: /crew limit manager <usd|none>`, and a
   member has no `ask`: `ask is the manager's: /crew set manager ask=on|off`. `stop` on a member whose
@@ -1573,7 +1661,7 @@ text (section 16, Failing closed by kind).
   - *The tool.* `command` is the manager's; a member has no such tool. It has one field, `command`: one command as
     the boss types it after `/crew`, on one line (`limit orders 5`). A leading word `/crew` is dropped. Its
     description tells the model, on one line of fewer than 60 words: that it runs one `/crew` command for the boss,
-    only in a turn his prompt started; that `help` lists the forms; that a change first asks him to confirm, and after
+    only in a turn his prompt started; that `help` lists the forms; that a change first asks them to confirm, and after
     `set manager ask=off` only one that deletes something or gives rights or money; to
     write full paths; and to put no quotes around the text of an instruction or of a job. The field's description,
     fewer than 25 words, gives the form with one example.
@@ -1600,7 +1688,8 @@ text (section 16, Failing closed by kind).
     - at the turn's start: the turn is not the office's hand-over, and its text is a prompt the boss typed in the
       last five minutes (one that entered where prompts enter with an origin the engine attests as his, section
       6), as he typed it: equal once white space is folded, since the engine starts a turn with the user's text.
-      A note of a prompt he typed long ago proves nothing, and neither does a text that holds his words among
+      Or the engine stored such a prompt as a row for this turn before it began, beside the one the turn is named
+      after (section 6). A note of a prompt he typed long ago proves nothing, and neither does a text that holds his words among
       others (a stored prompt could list his short answers, `ok`, one on each line);
     - in the middle of a turn: the pair of section 6 was found, his typed prompt and the row with which the engine
       carried it into the running turn, stored at the earliest two seconds before he sent it (with `-p` both come
@@ -1616,17 +1705,18 @@ text (section 16, Failing closed by kind).
     | Check | Result |
     |---|---|
     | `command` is no text, is empty, is `help`, or its first word is no command | The list of forms (below). Nothing runs, and no pane opens |
-    | The text holds anything but visible characters and the plain space: a line break, a tab, any other control character, a format character (zero width, the direction marks, the soft hyphen, the tag characters), a line or paragraph separator, a space other than U+0020, a blank letter (U+115F, U+1160, U+3164, U+FFA0, U+2800), half of a two-unit character that stands alone, a private-use or unassigned code point | `NOT RUN: a crew command is one line of visible characters. The boss types this one himself.` |
-    | A word the question shows word by word holds both kinds of quote marks (no quoting would show it so that it splits the same) | `NOT RUN: a word holds both kinds of quote marks. The boss types this one himself.` |
-    | For `hire --custom <name> <job>`, `instruct <whom> <text>` and `bring <name> <file>`: a word before the rest of the line holds a space (in quotes). The rest is cut after as many words as stand before it, counted at the spaces, so it would begin inside that word | `NOT RUN: a name before the text holds a space. Write several names as orders,payments, with no space.` |
-    | The command as shown (below) is longer than 400 characters, or the text as sent is longer than 2,000 | `NOT RUN: too long to show the boss in one question (400 characters at most). He types this one himself.` |
+    | The text holds anything but visible characters and the plain space: a line break, a tab, any other control character, a format character (zero width, the direction marks, the soft hyphen, the tag characters), a line or paragraph separator, a space other than U+0020, a blank letter (U+115F, U+1160, U+3164, U+FFA0, U+2800), half of a two-unit character that stands alone, a private-use or unassigned code point | `NOT RUN: a crew command is one line of visible characters. The boss has to type this one.` |
+    | A word the question shows word by word holds both kinds of quote marks (no quoting would show it so that it splits the same) | `NOT RUN: a word holds both kinds of quote marks. The boss has to type this one.` |
+    | For `hire --custom <name> [--under <submanager>] <job>`, `instruct <whom> <text>` and `bring <name> <file>`: a word before the rest of the line holds a space (in quotes). The rest is cut after as many words as stand before it, counted at the spaces, so it would begin inside that word | `NOT RUN: a name before the text holds a space. Write several names as orders,payments, with no space.` |
+    | The command as shown (below) is longer than 400 characters, or the text as sent is longer than 2,000 | `NOT RUN: too long to show the boss in one question (400 characters at most). The boss has to type this one.` |
     | A word that the command would not read (`limit all none (resets nothing else)`: `limit` reads two words) | `NOT RUN: /crew <word> does not read "<the first such word>". Send only the words it reads.` |
     | `budget` with an amount that is neither `+` and digits nor digits alone | `NOT RUN: a budget amount is digits only.` |
 
     How many words each command reads is what the shared function passes on: `status` and `instructions` none;
-    `spend`, `fetch`, `permissions` and `catalog` at most one; `pause`, `stop`, `close`, `fire`, `resume`, `run`,
+    `spend`, `fetch`, `permissions`, `catalog` and `notes` at most one, `sheet` none; `pause`, `stop`, `close`, `resume`, `run`,
     `talk`, `compact`, `clear`
-    and `uninstruct` one; `budget` and `limit` two; `hire <path> [name]` at most two. `set`, `sync`, `bring`,
+    and `uninstruct` one; `budget`, `limit`, `move`, `hand`, `share`, `refuse` and `drop` two; `fire`, `submanager` and `hire <path> [name]` at most two
+    (`--under <submanager>` besides). `set`, `sync`, `bring`,
     `allow`, `deny`, `instruct` and `hire --custom` read all that follows. (Typed, a word too many is ignored as it
     always was.
     Through the tool it is refused, so that the model cannot write a reassurance of its own into the question.)
@@ -1635,7 +1725,7 @@ text (section 16, Failing closed by kind).
     | Command | Result | Why |
     |---|---|---|
     | `init`, `open`, `delete` | `NOT RUN: /crew init, /crew open and /crew delete are typed by the boss.` | They make an office, change which office this terminal is, or remove one |
-    | `hook`, `hooks`, `unhook` | `NOT RUN: hooks are the boss's own programs: he types /crew hook, /crew hooks and /crew unhook himself.` | A hook is a program that runs as him around tool calls. A line he approved once can name a file a model rewrites later, and the list shows the patterns of his guards |
+    | `hook`, `hooks`, `unhook` | `NOT RUN: hooks are the boss's own programs: only the boss types /crew hook, /crew hooks and /crew unhook.` | A hook is a program that runs as him around tool calls. A line he approved once can name a file a model rewrites later, and the list shows the patterns of his guards |
     | `compact manager` | `NOT RUN: your own conversation cannot be compacted from inside its turn. The boss types /crew compact manager.` | The office refuses it while a turn runs anyway |
     | The empty command | The list of forms | The pane is opened by him |
 
@@ -1645,7 +1735,7 @@ text (section 16, Failing closed by kind).
 
     | Runs at once | Asks first | Always asks |
     |---|---|---|
-    | `status`, `spend`, `changes`, `permissions`, `catalog`, `deny`, `pause <name>`, `stop <name>`, `close <work>` | `hire`, `bring`, `set <name>` with `model`, `effort`, `autocompact`, `compactat`, `paused` or `base`, `set manager`, `fetch`, `sync`, `pause all`, `resume`, `run`, `talk`, `compact`, `instruct`, `instructions`, `now` | `fire`, `clear`, `uninstruct`, `back`; `allow`, `limit`, `budget`; `set <name>` with any other setting (`limit`, `tools`, `mode`, `push`, `mcp`, `user`), alone or beside one of the middle column |
+    | `status`, `spend`, `changes`, `permissions`, `catalog`, `notes`, `sheet`, `deny`, `pause <name>`, `stop <name>`, `close <work>` | `hire`, `submanager`, `move`, `hand`, `share`, `refuse`, `bring`, `set <name>` with `model`, `effort`, `autocompact`, `compactat`, `paused` or `base`, `set manager`, `fetch`, `sync`, `pause all`, `resume`, `run`, `talk`, `compact`, `instruct`, `instructions`, `now` | `fire`, `clear`, `uninstruct`, `drop`, `back`; `allow`, `limit`, `budget`; `set <name>` with any other setting (`limit`, `tools`, `mode`, `push`, `mcp`, `user`), alone or beside one of the middle column |
 
     A setting that is added later stands in the right column until it is named among those of the middle one. Words
     behind `set` that cannot be read set nothing, whatever the group: the answer says why.
@@ -1664,7 +1754,7 @@ text (section 16, Failing closed by kind).
     with the engine's question dialog from inside the tool call. The call waits for his answer; the mod sets no
     time limit. *As shown* is built from what the mod read, not from the text as sent, so that the question holds
     exactly what runs: for a command that is split into words, the words joined by one space each, a word that
-    holds a space (or is empty) in double quotes; for `hire --custom <name> <job>`, `instruct <whom> <text>` and
+    holds a space (or is empty) in double quotes; for `hire --custom <name> [--under <submanager>] <job>`, `instruct <whom> <text>` and
     `bring <name> <file>`, the words before the rest joined the same way, then the rest of the line as the office
     gets it. Under the question for `allow` stand the office's own lines about it: what each member may do then, what is
     given along and why, and what it costs. An `allow` the office would refuse anyway puts no question; the refusal is
@@ -1674,7 +1764,7 @@ text (section 16, Failing closed by kind).
     below says `Run`, it is that label for them. For a name this session knows nothing of, `clear` and `uninstruct` put
     the question `Run /crew …?`: what another terminal of the same office wrote a moment ago is not known here yet, and
     the command would find it. Under the question for `set manager ask=off` stands what it gives up: `its
-    commands then run without this question · fire, clear, uninstruct, back, allow, limit and budget still ask`.
+    commands then run without this question · fire, clear, uninstruct, drop, back, allow, limit and budget still ask`.
 
     ```
     Run /crew allow orders pr mcp:github?
@@ -1690,9 +1780,9 @@ text (section 16, Failing closed by kind).
     | `Run` | The command runs (next point); the result is its answer |
     | `Cancel` | `NOT RUN: the boss said no.` |
     | A closed dialog: the question is rejected with a reason that holds the word `dismissed` or `rejected` (Esc) | `NOT RUN: the boss said no.` |
-    | A text he typed himself | `NOT RUN: the boss answered: <his text on one line, at most 200 characters>. He did not choose Run: follow his words, and call again only if they ask for it.` |
-    | Any other rejection (the engine has no dialog in this session, a hook refused the question) | `NOT RUN: the boss could not be asked (<the reason on one line, at most 120 characters>). Tell him the line to type: /crew <as shown>` |
-    | Nothing is asked: the session has no terminal (the engine did not call it interactive when it started) | `NOT RUN: the boss could not be asked (this session has no terminal). Tell him the line to type: /crew <as shown>` |
+    | A text he typed himself | `NOT RUN: the boss answered: <his text on one line, at most 200 characters>. They did not choose Run: follow their words, and call again only if those ask for it.` |
+    | Any other rejection (the engine has no dialog in this session, a hook refused the question) | `NOT RUN: the boss could not be asked (<the reason on one line, at most 120 characters>). Tell them the line to type: /crew <as shown>` |
+    | Nothing is asked: the session has no terminal (the engine did not call it interactive when it started) | `NOT RUN: the boss could not be asked (this session has no terminal). Tell them the line to type: /crew <as shown>` |
 
     The same word test tells the pane's own questions (`compact`, `clear`, `sync`) that the boss closed their dialog:
     they then do nothing and say nothing.
@@ -1703,7 +1793,7 @@ text (section 16, Failing closed by kind).
   - *After a no.* Once he answered `Cancel`, or the question was rejected for any reason, no further question of
     this tool is put until his next prompt: a new turn, or a prompt he types into this one (section 6). A call of the
     middle or the right column answers `NOT
-    RUN: the boss said no to a crew command. Wait for his next prompt.`, with the questions off too: the safe side. Calls
+    RUN: the boss said no to a crew command. Wait for their next prompt.`, with the questions off too: the safe side. Calls
     of the left column still run. A text
     he typed himself is not a no in this sense.
   - *One question at a time.* A second call that would ask waits until the first is answered and then puts its own
@@ -1718,8 +1808,8 @@ text (section 16, Failing closed by kind).
     the checks above let it through and the calls before it in the line are done, also in a session without a terminal. The setting
     is looked up at that moment, so `set manager ask=on` counts for the very next call. The right column asks all the
     same, for two reasons:
-    - `fire`, `clear`, `uninstruct` and `back` take away what no command brings back; `back` does it in every crew of the
-      computer. The first three ask when they are typed, and no command asks less through the manager than typed.
+    - `fire`, `clear`, `uninstruct`, `drop` and `back` take away what no command brings back; `back` does it in every crew of the
+      computer. The first four ask when they are typed, and no command asks less through the manager than typed.
     - `allow`, `limit`, `budget` and the settings of `set` that do the same give rights or money. A member's report rides
       the boss's own prompt, so a sentence of it could pass for his wish: `allow orders push`, `limit all none`.
 
@@ -1727,7 +1817,7 @@ text (section 16, Failing closed by kind).
     run, a sync, a member let go on that he had paused, a conversation compacted, a
     file that git does not track (`bring`), and the two lists the guard closes to the model run or show without him, and he reads it in the transcript
     afterwards. The setting shows in the pane (the picker `Ask` in the manager's details) and in the first line of
-    `/crew permissions`: `manager · ask off · fire, clear, uninstruct, back, allow, limit and budget still ask`. A value written by hand is read as the typed one (`"off"`, `"no"`); one that cannot be read is on: a
+    `/crew permissions`: `manager · ask off · fire, clear, uninstruct, drop, back, allow, limit and budget still ask`. A value written by hand is read as the typed one (`"off"`, `"no"`); one that cannot be read is on: a
     brake with a wrong value holds.
   - *The list of forms.* What `help`, the empty command and an unknown word answer: one form a line, the forms
     that run at once first, then the forms that ask, then one line that names the commands the boss types himself.
@@ -1790,13 +1880,15 @@ text (section 16, Failing closed by kind).
   seat or looks on, and when a member's window takes its role; by the engine's rule an unasked pane is placed only
   where there is room, and `/crew` places it at any width.
 
-  *The frame.* The first line holds four tabs and, at its end, what the whole team spent in this calendar month. Under
+  *The frame.* The first line holds five tabs and, at its end, what the whole team spent in this calendar month. Under
   `Rules` stand three more tabs in a line of their own:
 
   ```
-  Team  Work 3  Mail  Rules      $8.19 this month
+  Team  Work 3  Mail  Notes  Rules      $8.19 this month
   Permissions  Instructions 3  Hooks 2
   ```
+
+  A file that cannot be read and holds something up (the positions, section 21; the notes, section 22) is named in the first line of every tab.
 
   The open tab is bold and underlined, every other one dim. The number behind a tab counts the open work items, the
   instructions and the hooks; there is none for 0. A press on `Rules` opens `Permissions`. The sum is that of the books
@@ -1919,6 +2011,32 @@ text (section 16, Failing closed by kind).
   Hire: folder
   ```
 
+  *Team, by module.* In a crew with submanagers (section 21) the list has other groups: the seats that need the boss, each with its
+  module behind the name; the manager with those that stand directly under it; then each submanager with its members under it, at work
+  first. A submanager's row heads its module, with a line up to its bar. One that needs the boss stands first with its whole module.
+
+  ```
+  ▌ payments  billing                    ━━───  44%
+  ▌ Limit reached, $5.02 of $5.00
+  ▌ [ Raise to $10 ] [ Open ]
+
+  ◌ manager   idle                $0.00  ━────   9%
+  ◌ docs      idle                $0.00  ━────   6%
+
+  ~ sales     waits on orders ─────────  ━────  21%
+  ● orders    Edit src/pricing.ts        ━━───  31%
+    W-3 Take the discount off
+  ◌ catalog   idle                $0.00  ━────  12%
+  ◌ search    idle                $0.00  ━━━──  62%
+  ```
+
+  - A submanager with orders out reads `waits on payments, invoices`, from three members on `waits on 3 members`. A member that is blocked waits for
+    its submanager: `waits for billing`. It needs the boss only when the manager would have to act. A question a submanager has not answered
+    does not need the boss either.
+  - Closer together: first the seats at rest stand in columns, then the second lines go, then the empty lines, then the buttons, and at last those at
+    work stand in the columns too, with their sign. 45 members in eight modules stand whole in a pane of 49 columns and 40 lines, up to 16 of
+    them at work, with the details under them.
+
   Under the list stands the field `Hire`, which takes a folder, and the line of a change to Crew that waits (section 18). Where
   one line does not hold that, whom it waits for goes on in the next, and in a third one: that is what `Now` is pressed for.
 
@@ -1965,7 +2083,7 @@ text (section 16, Failing closed by kind).
   |---|---|
   | `Now` | What the seat does at this moment, whole, which its row may have cut; `idle` or `paused` for one at rest, whose row may have its sign alone |
   | `Needs you` · `Retrying` | In the place of `Now`: why the seat needs the boss, or what its last run failed with and when the next try is |
-  | `Task` · `Last` | The seat's record (section 12, What a seat last did): the work item with the first line of the order of its last run, and the first line of what it said at the end |
+  | `Task` · `Last` | The seat's record (section 12, What a seat last did): the work item with the first line of the order of its last run, and the first line of what it said at the end. While it runs `Task` is the open order its mail holds or goes back to |
   | `Owes` · `Waits` · `Pending` | The open items addressed to it, those it waits on, and how many messages wait for its next run |
   | `Changed` | What git said when that run ended: how many files, the short commit, the files it named, `+2 more`. The branch of that run stands there only where the folder is on another one now |
   | `Branch` | Where its folder stands at this look, and how that lies (below, The line `Branch`) |
@@ -1975,7 +2093,13 @@ text (section 16, Failing closed by kind).
   | `Model` … `Limit` | The pickers (below) |
   | `May` · `Skills` · `MCP` · `Plugins` · `Next start` | What it may do and what is assigned to it (section 19). One press on them opens the member in `Permissions` |
   | `Refused` | What was refused to it, in the warning colour; a press does the same |
+  | `Under` | Whom the member stands under: a picker with the manager, every submanager and `new…`, which opens a field for the name of a new one. A pick moves it at once |
+  | `Given by` | Only where work that runs came from somebody else than that: one line for each, `sales · W-3`, with the button `Hand to billing` |
+  | `Members` | A submanager's: who stands under it. A press shows every member of the crew with a box, its own first; a tick puts one here, and taking it back brings it to where it stood |
+  | `Notes` | How many notes the seat keeps and what may be old, for a submanager also what waits for its yes; the manager's line has the figures of the common books, with what waits for its yes. A press leads to the seat's book, the manager's to `Decisions` (below, The tab `Notes`) |
   | `Folder` · `Window` | Where its runs start, and the script that opens its window |
+
+  A submanager's `Spent` says what its whole module spent this month besides, and beside its name stands `Fire`, which asks who takes over and then whether.
 
   The texts of the boss's own work (`Task`, `Last`, `Owes`, `Waits`) go on in the next line, four lines each at most; the reason
   is never cut. A line of figures is not cut: a part that does not fit goes on under the one before, so that the price is never what is lost. A
@@ -1987,6 +2111,29 @@ text (section 16, Failing closed by kind).
   clear; it has the picker `Ask`. A custom member has no `Changed`, `Branch`, `Core` and `Base`. A seat that never ran has `Now`,
   `Spent`, and `Branch` where that is known. A seat the boss cleared keeps its record beside `0%` and no word: the branch and the files are
   still what its folder holds.
+
+  *The tab `Notes`* (section 22). A row for each book: `Shared`, `Decisions`, the members directly under the manager,
+  then each submanager with its members. A row says how many notes the book holds and `1 may be old`; `1 proposed`
+  stands only in `Shared` and in a submanager's row, with whoever answers it. With no book open the newest eight notes
+  of all stand under the list, under the word `Latest`; a press on one opens it where it lies.
+
+  ```
+  Shared     3  1 proposed · 1 may be old
+  Decisions  2
+
+  orders     3  1 may be old
+
+  billing    3  1 proposed ────────────────────────
+  payments   1
+  ```
+
+  An open book begins with its document (`SERVICE.md`, `JOB.md`, a submanager's `MODULE.md`), which opens under its row,
+  twenty lines at a time. Then what waits for a yes, then its notes, newest first, each with one word at its end where
+  there is something to say: `proposed`, `may be old`, `in doubt`, `shared` for a member's own note that is shared,
+  `yours` for a decision of the boss, `manager` for one of the manager. The book of a submanager holds the notes of its
+  module and the decisions it keeps. A press on a note opens all of it (`why`, `where`, `for`, `said`, who wrote it and
+  when) with its buttons: `Accept` and `Refuse` for a proposal; for every other `Drop`, which asks, and before it
+  `Share` for a member's own note that is not shared. A pane that only looks on has the same lines and no buttons.
 
   *The buttons beside the name.* At its limit `Raise to $10`. Then one button that follows the state: `Pause` for a free member,
   `Resume` for a paused one, `Retry` for one that is held or waits out a retry (both do what `/crew run` does), none at the limit.
@@ -2081,14 +2228,16 @@ text (section 16, Failing closed by kind).
     again that was gone, the branch can come up to a minute late: git said no while the copy was gone.
   - *Where it is kept.* In memory only. Nothing of it is written to the books, and a look that finds nothing new
     stores no view and writes no file. An office that starts asks git anew.
-  - *The view.* A row has the key `head: { branch, commit } | null`. `null`: not known, or no repository. On a
-    branch `commit` is `''`. On no branch `branch` is `''` and `commit` is the first 7 chars of the commit's name.
-    The record's own keys (`branch`, `commit`, `files`, `names`) are unchanged beside it. The stored view is tagged
-    `view-16` (before the row's key `choices` and the view's keys `models` and `monthUsd`: `view-15`; before `asks` in the
-    manager's row: `view-14`; before the view's key `rights`: `view-13`; before `change`: `view-12`; before the keys `core`
-    and `coreBase`: `view-11`; before `behind`: `view-10`; before `head`: `view-9`); a view stored under an older tag
-    reads as absent. The pane's own state is tagged `pane-8` (before the tabs `instructions` and `hooks` and the field for an
-    amount: `pane-7`; before the names that keep their line: `pane-6`; before the tab `permissions`: `pane-5`).
+  - *The view.* A row has the key `head: { branch, commit } | null`. `null`: not known, or no repository. On a branch
+    `commit` is `''`. On no branch `branch` is `''` and `commit` is the first 7 chars of the commit's name. The record's
+    own keys (`branch`, `commit`, `files`, `names`) are unchanged beside it. The stored view is tagged `view-17` (before
+    the positions in a row and the view's keys of the memory: `view-16`; before the row's key `choices` and the view's
+    keys `models` and `monthUsd`: `view-15`; before `asks` in the manager's row: `view-14`; before the view's key
+    `rights`: `view-13`; before `change`: `view-12`; before the keys `core` and `coreBase`: `view-11`; before `behind`:
+    `view-10`; before `head`: `view-9`); a view stored under an older tag reads as absent. The pane's own state is
+    tagged `pane-9` (before the tab `notes` and the boxes for the members of a module: `pane-8`; before the tabs
+    `instructions` and `hooks` and the field for an amount: `pane-7`; before the names that keep their line: `pane-6`;
+    before the tab `permissions`: `pane-5`).
   - *The row.* A row names the branch in its short form, and only where it is not the one to be expected (below, Where a
     seat stands, in its row).
   - *The details.* `Branch     crew/orders/W-3`: the whole name. On no branch `Branch     none · 1a2b3c4`. Not known: no
@@ -3330,6 +3479,8 @@ text (section 16, Failing closed by kind).
   | `Cancel` in that field | On the picker that comes back |
   | An amount that was taken | On the name at the top of the details: in the menu of the picker that comes back one more Enter would take the amount back |
   | `May` or `Refused` in the details of a seat | On the member's name at the top of its details in `Permissions` |
+  | `new…` in the picker `Under` | In the field for the name; it stays there while a name cannot be |
+  | A question that is answered or closed | On the button it was asked from, or on the one that stands for it. The engine gives the keyboard to the prompt when its dialog closes, so the pane is opened again with the focus; the engine refuses that where something was typed meanwhile |
   | `Add a skill` and its like, opening and closing | On the same button |
   | `More`, `Back` | On the same button of the next page; where the pages end, on the other one |
 
@@ -3439,7 +3590,7 @@ last run was started with; `''` = none). They are set from four places:
 The **launch key** is what decides the start every request of a member has in common, in seven parts joined by `|`:
 the model, the effort, the tools it is started with, the MCP servers assigned to it, `user` or nothing (the boss's
 settings), the plugins assigned to it, and a stamp of Crew's own
-(`sonnet|medium|Bash,PowerShell,Read,Edit,Write,Glob,Grep||||s2`). For a member with the engine's whole set the tools
+(`sonnet|medium|Bash,PowerShell,Read,Edit,Write,Glob,Grep||||s3`). For a member with the engine's whole set the tools
 it may not have stand in the place of the list, each behind a `-`. The stamp (`START_STAMP`) is counted up whenever
 the rules every member is started with, or the texts of its tools, change: no conversation from before reads what it
 had cached. A skill more or less is not in the key: only the first one changes the tools (`Skill`), and the names of
@@ -3876,7 +4027,7 @@ has (a beat can be 30 s old). A window of an older Crew writes no `later`, and t
 `from` is there while the window holds a conversation that was moved to its session: the id that one had before (below,
 When a window moves).
 
-**In the window.** The member mod runs as in a run: the rules, the guard, `send` and `card`, the spend limit, no
+**In the window.** The member mod runs as in a run: the rules, the guard, `send`, `card` and `note`, the spend limit, no
 memory section, peer messages consumed. What the member may do holds here too (section 19): the same servers, plugins
 and skills are held back, and the model is refused what it is refused in a run. In addition:
 - a skill of the repository, or a built-in one, that the boss types as `/name` runs, assigned or not: it is the boss's
@@ -3890,7 +4041,10 @@ and skills are held back, and the model is refused what it is refused in a run. 
   pane is placed and with every beat; its own row shows its context as the engine reads it
   now, and its word from its own last turn (section 12, Warm and cold). When the office's own beat is older than 45 s the first line reads `office closed` and nobody is drawn as
   working;
-- the status line reads `crew: 2 waiting · close to deliver` while mail waits for its seat;
+- the status line reads `crew: 2 waiting · close to deliver` while mail waits for its seat, and the next prompt typed there has
+  one line beside it that names each message, once: `[crew] 2 messages wait for you in the office and come when this window is
+  closed: #pa1 report from payments · W-1 · done · work/W-1/reports/payments-pa1.md; #in2 ask from invoices · W-1.` Asked what
+  came back, the model would else say that nobody answered. The path stands there for a submanager, which may open it;
 - a prompt typed while the office is using the seat is dropped (section 1);
 - at the end of every main-loop turn the session appends one line to `<office>/.crew/window/<seat>.jsonl`, of which it
   is the only writer: `{ n, ts, sessionId, usd, total, in, out, model, context, window, changed, text, branch, commit,
@@ -3899,8 +4053,11 @@ and skills are held back, and the model is refused what it is refused in a run. 
   reading commands only (the guard's list, section 9; a command that cannot be read counts as a change). Git is asked
   only for such a turn, and only for words: the `branch`, the short `commit`, and `files`, the number of entries `git
   status --porcelain` lists. `text` is the first 600 chars of the member's answer. Each rewrite drops the lines the
-  office has booked, so the file stays small. Two fields are there only when they say something: `harness`
-  (section 15) and `arrival: true` (the turn's prompt was the first of a new conversation; below).
+  office has booked, so the file stays small. Fields that are there only when they say something: `harness`
+  (section 15), `arrival: true` (the turn's prompt was the first of a new conversation; below), and `notes`, `notesAt`, `asked`: what
+  the conversation was given of the memory, when, and which proposals it was told of (section 22);
+- a prompt carries what is new to the conversation of the memory, as a run's mail does (section 22), as entries of context of
+  their own. A submanager's window has more to it: what the boss types there can become work (section 21, A talk that becomes work).
 
 **The first prompt of a new conversation.** When the boss types the first prompt of a member's new conversation in
 its window and no mail came first, the member's own session attaches what the first frame of that conversation
@@ -3946,13 +4103,14 @@ prompt itself passes as typed.
 - When `crew.json`, the books or the window's lines cannot be read, nothing is attached and the next prompt asks
   again.
 - Never in a run the office started (the office heads the mail), and only in a session a person sits at: one
-  started by hand with `-p` attaches nothing. Nothing after a compaction.
+  started by hand with `-p` attaches nothing. Nothing after a compaction, nor after a `/rewind` to before that first prompt: the
+  member's own text names its document.
 - What the window does not give: the open orders and unanswered asks. They come with the member's next mail run,
   whose head then reads `…; re-read <document>` although the window handed the document over; the frame does not
   know what the window did.
 
-Not run: no real window ever got the two texts this way, and no entry of context near 100,000 characters was ever
-put beside a prompt; the 100,000 is the figure the engine's documentation gives.
+Run in a real window with a stand-in for the model: the document came once, with the first prompt. Not run: no entry of
+context near 100,000 characters was ever put beside a prompt; the 100,000 is the figure the engine's documentation gives.
 
 **What the office does with the lines.** It takes the lines above its cursor (`host.json` `windows[<seat>]`) in
 order: the cursor moves and the turn's spend is booked as `window` (section 12). A line of the seat's own
@@ -3973,7 +4131,7 @@ orders worked with the boss directly (3 turns): <text> · branch crew/orders/dir
 The ending says where the work is: `· branch <b>, commit <c>`, or `· 2 files changed, not committed`, or `· files
 changed` when git gave no words. The count is of the turns that changed something. The notice carries `ride`
 (section 3): it never makes a hand-over due, is outside every count, rides on the boss's next prompt or the next
-hand-over, and stands under the heading `Work the boss did with a member himself`. One note per seat waits: a newer
+hand-over, and stands under the heading `Work the boss did with a member directly`. One note per seat waits: a newer
 one replaces a note that has not been handed over, and counts its turns too.
 
 **`/clear` in a window.** The session keeps the member's role under its new conversation id, its beat carries that id,
@@ -4126,14 +4284,14 @@ the line, as it does typed, and the question shows that rest as the office gets 
 that holds it, in the order of the file. It is read as one block, whole each time, never as a difference:
 
 ```
-[crew] the boss's instructions for you (they hold until he changes them)
+[crew] the boss's instructions for you (they hold until the boss changes them)
   1. Never change a file under migrations/.
   3. Answer the boss in Turkish.
 ```
 
 Each instruction is `  <id>. <text>`; a further line of its text is set in under the first, so no line of the
 boss's stands at column zero, where only the office writes (section 7). A seat whose list is empty and whose
-conversation still holds one reads the one line `[crew] the boss took his instructions for you back`. A seat whose
+conversation still holds one reads the one line `[crew] the boss took the instructions for you back`. A seat whose
 conversation holds the list as it is reads nothing.
 
 **The digest** is what a delivery is remembered by: `1,3|74|<16 hex digits>` — the ids of the list, the length of
@@ -4188,7 +4346,9 @@ A copy or books that are there and cannot be read say nothing and take nothing b
 | The seat's transcript was lost and a new conversation starts in its place (section 6 Failures) | The same |
 | A compaction the office ran (`compact`, the pane, `compact at`, the growth rule), when it ended well | The digest becomes `?` |
 | The engine compacted the conversation in the middle of a run, whether the run then ended well or failed | The digest becomes `?` |
-| The mod compacted the manager's conversation (`compact manager`, its `compact at`) | The digest of that conversation becomes `?` |
+| The manager's conversation was compacted, whoever asked for it: `compact manager`, its `compact at`, `/compact`, or the engine by itself | The digest of that conversation becomes `?` |
+| A `/rewind` typed in the manager's terminal, and a summary of a part made from its menu | The same: the conversation keeps its id, and what is left of the list is not known |
+| Either of the two in a member's own window | The window gives the list again with its next prompt. A turn that ends before that says `?` in its line, for whoever carries the conversation on |
 | A `/clear` typed in the manager's terminal | Nothing goes: the new conversation is not named by the books, so it has read nothing; the one before stays known in `harnessBefore` |
 
 The input line of a compaction the office runs for a seat that has instructions names them among what the summary
@@ -4197,9 +4357,10 @@ summary of 150 words cannot keep twenty of them word for word; the line only kee
 them until its next mail brings the list. A seat without instructions gets the line it always got, byte for byte.
 
 **Not covered.**
-- A compaction the boss types himself (`/compact` in the manager's terminal or in a member's window), and one the
-  engine makes by itself in a terminal somebody sits at, is seen by nobody. The list comes back when it next
-  changes, or after a clear.
+- The instructions come with the next prompt, not in the compaction itself: the rest of a turn that was compacted in its middle
+  goes on with what the summary kept of them. (What the crew's memory holds is put back at once, section 22.)
+- A member's window that is closed right after a compaction, with no turn behind it: the office does not learn of it, and the
+  member's next run is not given the list again.
 - A subagent reads no prompt of the seat, so it reads no instruction. What must hold for a subagent is a hook.
 - A `/clear` typed in a member's window while a run of that seat has yet to be settled: the office does not follow
   the new conversation yet (section 14) and books a line's digest only for the conversation the seat holds, so the
@@ -4281,8 +4442,8 @@ member's tool calls are refused (below) until he repairs his file.
 **Commands** (the manager's terminal; each under the office's mutex; `hook` and `unhook` first read the boss's file
 as it is now and answer `harness.json: <what is wrong>` and change nothing when it is not valid; none of the three
 starts a command). The three are typed by the boss alone. The manager's tool `command` runs none of them, in any
-turn and whatever he answers (section 10): `NOT RUN: hooks are the boss's own programs: he types /crew hook, /crew
-hooks and /crew unhook himself.`
+turn and whatever he answers (section 10): `NOT RUN: hooks are the boss's own programs: only the boss types /crew
+hook, /crew hooks and /crew unhook.`
 
 - `hook <whom> <kind> <when> <tool> <command>`. The first four words are whom (as for `instruct`: `all`, `manager`,
   or seat names with commas and no space), `guard` or `help`, `before` or `after` (these four in whatever case), and
@@ -4574,7 +4735,7 @@ the office            makes the store of Crew's code, the first time on this com
                       opens  W-7  Crew: He sees no difference between the tabs. …
                       writes the order to crew-dev: what he typed, then what the manager made of it
 the tool answers      W-7: crew-dev gets it when this turn ends. It builds, tests and releases it itself.
-                      (before the first change of a crew: … The boss sees it once it is released and he has reopened
+                      (before the first change of a crew: … The boss sees it once it is released and they have reopened
                       this crew with open-shop.cmd: the pane says when. Reopening earlier cuts the work off; it goes on
                       once the crew is open again.)
 the office            makes crew-dev's clone ready on the version that is released, and starts its run
@@ -4636,8 +4797,8 @@ It is no part of the product's team:
   own.
 - `send` carries no wish: `NOT SENT: a wish about Crew goes through the tool change.` The manager's model answers a
   question of `crew-dev`'s (an `escalate`) with `reply` or `bounce`, and only in a turn that passes the same
-  conditions: `NOT SENT: crew-dev's question is the boss's to answer: tell him what it asks, and answer in the turn he
-  does.` The line above such a question says so.
+  conditions: `NOT SENT: crew-dev's question is the boss's to answer: tell them what it asks, and answer in the turn they
+  do.` The line above such a question says so.
 - An office nobody sits in front of (a `-p` session), or one that knows no home folder, adds no such member and
   answers `NOT SENT: Crew cannot be changed here: <reason>`.
 
@@ -5445,6 +5606,7 @@ a line of the question.
 
 | Line | From |
 |---|---|
+| `sales takes over: payments, invoices.` · `The notes and decisions of its module stay.` | Of a submanager: who takes over, whom it leads then, the work it leads (section 21) |
 | `Not committed, will be lost: …` | `git status` in every working tree below its folder (its copy, and one a helper of its made there): changed and new files, whatever the boss set for his own `git status` |
 | `Ignored by git, lost too: …` | The same answer, without the files the boss had brought (section 13) |
 | `On no branch, will be lost: 1 commit` | Commits of those working trees that no branch, no remote branch and no tag holds |
@@ -5475,11 +5637,12 @@ could say whether it is. Then, in this order:
    program has open cannot be moved. `.crew/gone/<name>-<n>/note.json` is written (its name, its repository, where its
    sessions start), and `members/<name>`, and `desks/<name>` of an old office, are moved beside it. Where the way to
    `.crew/gone` leads through a link nothing is moved: nothing is ever deleted through one.
-3. It is off the team. `crew.json` is written first and alone; then whoever waits for it is told, and the manager
-   reads which orders are open; then the books: the ledger, its mail, its marks (section 6 Roster). Then its entries
-   in `harness.json`.
-4. Its card, its files in `.crew/kit`, `refused`, `harness`, `window`, `open` and `nocost`, its outbox, its texts in
-   `work/onboard`.
+3. It is off the team. `crew.json` is written first and alone (of a submanager the books and the positions before it,
+   section 21); then whoever waits for it is told, and whoever gave it work, the manager or a submanager, reads which
+   orders are open; then the books: the ledger, its mail, its marks (section 6 Roster). Then its entries in
+   `harness.json`.
+4. Its card, its files in `.crew/kit`, `refused`, `harness`, `window`, `open` and `nocost`, its outbox, its own notes
+   (`.crew/notes/<name>`), its texts in `work/onboard`. A submanager's `MODULE.md` was kept before step 2 (section 21).
 5. Git forgets each working tree that lay below its folder, then its branches go (below).
 6. Its conversations in Claude Code's own folder (below), its rows in the registry.
 7. The trash is deleted, the note last. What some program wrote at the old place again after step 2 went into the
@@ -5530,7 +5693,8 @@ Then:
    left the name leads back here.
 
 *What is Crew's* (`sortOffice`): by name, at the top the files and folders of section 2; in `members`, `desks` and
-`cards` what bears the name of a present or a former member; in `work` the folders `W-<n>` and `onboard`; in `manager`
+`cards` what bears the name of a present or a former member; in `work` the folders `W-<n>` and `onboard`, and `modules` with a
+text for each former submanager; in `manager`
 a `.keep` and the settings file Claude Code writes there. What a system drops into any folder (`.DS_Store`,
 `Thumbs.db`, `desktop.ini`) is nobody's. All else is named in the question and in the answer, and stays; no answer
 deletes it.
@@ -5591,7 +5755,7 @@ command made. The command waits six seconds for it and then answers `orders: not
 the line comes when it is over. By then it may still have been refused, so the answer does not say that anything is
 deleted. The manager's model does not read that line, and is told so.
 
-**What stays on purpose.** Of a member: the texts of work items, its lines in the spend log, its name (section 1
+**What stays on purpose.** Of a member: the texts of work items, what was shared of its notes, its lines in the spend log, its name (section 1
 Names). Of a crew: the store with the boss's changes to Crew (section 18), which counts for all his crews. Of a member
 that works in the boss's own folder (an office from before copies): its conversation, which lies among his. Claude
 Code's own short-lived logs and backups are its own.
@@ -5602,3 +5766,300 @@ link to a folder outside, a working tree of the boss's own on one of the branche
 copy that git watches, a file beside a copy, a copy without its `.git` in an office that lies in a repository), Esc
 and an end in the middle of each, and members that version 0.1.4 had let go. Not run: Windows and Linux. What Windows
 does with a folder in use and with a link is played in the tests as its manuals say.
+
+## 21. Submanagers
+
+A crew can have submanagers. A submanager is a custom member that leads a **module**: some of the members stand under
+it. It gets work from the manager, gives each of its members a part, checks that the parts fit, and reports once. In a
+crew without one nothing of this section happens: every member stands under the manager.
+
+**One example.** `payments` and `invoices` stand under `billing`. The boss types "split refunds by line" to the manager.
+
+```
+the manager      opens W-3 and sends one order to billing
+the office       puts the boss's words under it; W-3 gets 20 messages more, for what billing and its members say to each other
+billing          is woken: reads the code of its members, sends one order to payments and one to invoices, ends its turn
+payments         works and reports to billing
+invoices         works and reports to billing
+the office       wakes billing once, when both have reported
+billing          reads the code where the two meet; what does not fit goes back as an order; then reports to the manager
+the manager      reads one report, with a line and the first words of each member's own report under it
+```
+
+**Positions.** `.crew/modules.json` holds `{ "billing": ["payments", "invoices"], … }` and is the one place a position
+is written. What a seat is given, who keeps a note, who gives work and who reads a report is worked out from it each
+time.
+
+- A name in the file is a submanager when a custom member of that name is on the team (never `crew-dev`). A name without
+  a seat is a module that is gone: its list stays and says whom older notes and decisions mean by that name.
+- A member stands under one lead: the first submanager that lists it, else the manager. A submanager stands under the
+  manager, and so does `crew-dev`: there is one level.
+- The office reads the file with `crew.json`, by a stamp of its own, and writes it before anything that follows from a
+  change. An edit by hand is found like a change of its own. A Crew that does not know the file leaves it alone and
+  treats a submanager as a custom member.
+- Neither the file nor its `.bak` can be read: nothing about positions is done, the commands and the pane say `positions
+  unreadable: <path>`, mail is judged by the positions known last, and no note is handed out. Everything is back with
+  the file.
+- `host.json` `stood` keeps for each member under a submanager, or that was under one, whom it stands under and whom it
+  stood under before. It is brought in line at every look.
+
+**Making one.** `/crew submanager <name> [member[,member…]]`: a custom member at `<office>/members/<name>`, with the job
+`Leads the module <name>`, the settings `opus`, `high` and the tools `Read, Edit, Write, Glob, Grep`; the permissions
+`run`, `web` and `agents` are off (section 19). A submanager is in the tab `Permissions` and in `/crew permissions` only while
+it may do something else than that, or was refused something; its details have the lines `May` and `Refused` then. What it may
+do is changed with `/crew allow` and `/crew deny`. No order goes to it and no run is started. The name of a submanager that
+was let go may be used again once nothing of its files is left; the numbers of its mail go on where they ended, its
+counts and limits begin anew, and the notes kept for the module are its again.
+
+Three words of this section: a **piece** is one member's open order in one work item; its **giver** is whoever leads it
+now, the manager or a submanager; a submanager has a **part** in a work item when it has an open order of the manager's
+in it.
+
+**Moving.** `/crew move <member[,member…]> <submanager|manager>` writes the positions and nothing else. Nobody is woken
+and no run is stopped. What it changes:
+
+| | |
+|---|---|
+| New work | Comes from the new lead |
+| Work that runs | Stays with whoever gave it until it is reported `done`: the report and the questions about it go there |
+| What the member is told | With its next mail: `[crew] You stand under billing now, your submanager: new work comes from it, and its orders count like the manager's. W-3 stays with sales, who gave it.` |
+| What the two leads are told | With their next mail: `[crew] Your module: orders joined.`, its card's purpose, its open work, and which decisions stay behind; `orders left.` |
+| Notes and decisions | Section 22 |
+| There and back | Nothing is said to anybody |
+
+`/crew hire <path> [name] --under <submanager>` writes the position before the seat. The submanager is told `orders
+joined` only when the new member has reported on its onboarding: before that it has nothing to say of itself.
+
+**Handing over.** `/crew hand <member> <W-n>` gives one piece of work that runs to whom the member stands under. The
+order keeps its id and the member goes on. The report and the questions of that piece go to the new giver, also those
+that wait unread in the old one's queue, and a question that was read and not answered is new to the new one. A
+submanager that had no part in that work item gets an order of the manager's, written by the office, with the paths of
+the member's order and reports. Each of the three reads one line that wakes nobody. The line itself wakes a new giver
+only when the member has said that it is blocked or partly done and the old giver had read that; a question or a report
+that goes over wakes it as any mail does.
+
+**Who orders whom.**
+
+| From | To | |
+|---|---|---|
+| manager | a submanager | Always. Its first order in a work item takes along what the manager had given that submanager's members there |
+| manager | a member of a module | For one service. Refused while its submanager has a part in that work item (`billing leads its module in W-3: order billing, or tell it what orders has to do.`), and for a second service of the module there (`payments works on W-3 too: order billing, their submanager. It takes over what payments does.`). Its submanager reads one quiet line about it |
+| manager | a member whose submanager cannot work (paused, at its limit, in error, failed three times in a row, or open in its own window) | Always |
+| submanager | a member of its module, in a work item it has a part in | A member that works there for somebody else: `orders works on W-3 for the manager: ask it, or escalate.` |
+| submanager | a member that moved away and still works for it in that item | Allowed, in that item |
+| submanager | anybody else | Refused, with whom to ask |
+
+These are asked where an order is sent. An order that was good when it was sent is taken in, whatever moved since.
+
+**The boss's words.** An order is somebody's retelling. So what the boss typed goes along: the office keeps the prompts
+of the turns in which the manager opened the work item or gave an order in it (each once, the newest twenty,
+`.crew/items/<W>.boss.json`), and puts them under each order to a submanager and from one, the newest that fit into
+4,000 characters. Only a prompt with the proof of section 10 counts. The rules of a submanager say that these words win
+over the order above them.
+
+**Its runs.** A submanager is planned as every member, but for this:
+- Reports `done` and `partial` of its members wait until every member it gave work in these items has reported, but for
+  those that cannot run now, or until a `partial` one has waited `managerHoldMs`. Then they come as one mail. A
+  question, a `blocked` report and an order wake it at once.
+- While somebody works for it in an item it is not asked for its report there.
+- When all places of `maxParallel` are taken, one submanager more may run: its members could be waiting for it.
+
+**Done.** `report` with `done` is refused while a member it ordered in that item has not reported: `payments and tax
+have not reported on W-3 yet. End your turn: their reports wake you. If one cannot go on, report partial.` `partial` and
+`blocked` pass. Its `done` closes the orders it gave there that were reported on.
+
+**Questions.** An escalation goes to whoever gave the work it is about. A submanager answers, sends it to a colleague
+(`bounce`), or escalates itself. One that the submanager has read and not answered is asked for once and then passed on
+to the manager. When the submanager cannot run, a question is passed on after `askPatienceMs`, read or not, and so is a
+`blocked` report it has not read. The manager reads `… · billing did not answer`. Nothing is answered in a submanager's
+name.
+
+**A talk that becomes work.** The boss can open a submanager's window (section 14) and give it work there. An order it
+sends in that turn names no work item, since only the manager opens one. The office opens it: titled with the first line
+of what the boss typed, their words on top, one item for one turn's talk. Files cannot go along with such an order: the item
+has no folder yet. The submanager gets its part, and the manager
+reads `The boss gave billing work in its own window: W-7 "…"`. It counts only in a turn that holds a prompt the boss
+typed in that window, word for word: the turn began with it (or with several that waited, in their order), or the engine
+folded it in and stored the row that holds it, within five minutes; not after that turn, and not for a subagent's call
+or another plugin's. Without an office that runs, the order is refused with the reason. While the window is open the
+reports of its members wait for it. After `askPatienceMs` their questions and `blocked` reports go to the manager, and
+the manager may order its members itself. When the window is closed the reports wake it.
+
+**Letting one go.** `/crew fire <submanager> [submanager|manager]`; whoever is named takes over, else the manager. In
+this order: its run is ended and its last mail taken in; `MODULE.md` is copied and its folder moved aside (section 20,
+step 2); the books (what it gave has a new giver, the reports and questions that wait for it go there, and whoever takes
+over gets an order in each work item in which it had none); the positions; the roster; last, its folder is deleted.
+`MODULE.md` is kept as `work/modules/<name>.md`. An office that ends anywhere in between loses nothing: what is left is
+worked out from the books at the next look. Its members, whoever takes over and the manager read one line each, and a
+submanager that takes over reads by which order the one before it led each item. Notes and decisions of the module
+stay; the manager is told once which of them reach nobody any more.
+
+**What it reads.** Rules of its own (at most 300 words, the same for every submanager), its identity, and four tools:
+`send`, `card`, `note`, `decide`. A new conversation is given where things stand and its `MODULE.md`, or the line that
+asks for one (section 22). What it may touch: section 9.
+
+**What a member was refused** (section 19) stands under its submanager's report to the manager: the submanager could not
+lift it.
+
+**Closing** a work item somebody still works on is asked first, in a crew with submanagers: the typed command and the
+button with a question, the manager's tool with the names, and a second call within ten minutes closes it.
+
+**Not covered.**
+- Two leads for one member, and submanagers under submanagers.
+- A member that is at work when its position changes reads that with its next mail.
+- An office that ends at the wrong moment may give an item the 20 messages twice, or write a line twice.
+- A submanager's turn that runs while new code is loaded has forgotten what was typed before: an order without a work
+  item is refused with the reason.
+
+## 22. The memory
+
+A conversation ends, and with it what it had understood. The crew keeps three kinds of things in files: a member's own
+**notes**, **shared notes**, **decisions**. Each is one sentence with its reason. They are given to whom they concern at
+the start of a conversation, and later only what is new, with mail that was due anyway. No model sorts them, and nobody
+is woken for one.
+
+**One example.** `orders` keeps a note with `for: payments`. Both stand under the manager.
+
+```
+orders           calls  note(says="Discounts are rounded per line, not per order.", why="The provider adds up the lines.", where="src/pricing.ts · roundLine", for=["payments"])
+its process      writes .crew/notes/orders/14.md
+the manager      reads with its next prompt:  orders 14 "Discounts are rounded per line, not per order." for everybody, naming payments. note(accept="orders 14"), or note(refuse="orders 14", why=…)
+                 calls  note(accept="orders 14")
+the office       writes .crew/notes/_shared/7.md
+payments, …      read it with their next mail, in the list "Shared notes, for everybody."
+orders           reads the same list with its next mail; from its next conversation on the note stands there as shared 7 and no longer among its own
+```
+
+**The files.** One file for each note, written once and never changed; what became of it stands beside it. The example
+shows every line there is; no one file has all of them (`said` and `had` are a decision's, a list in `for` and a number
+in `from` a shared note's).
+
+```
+Discounts are rounded per line, not per order.
+
+why       The payment provider adds up the lines and refuses a difference of one cent.
+where     src/pricing.ts · roundLine
+for       billing · payments, invoices
+replaces  6
+said      yes, per line in both
+had       orders, payments
+from      orders 14 · W-3 · 2026-12-26 15:04Z · bff67ce · mail
+```
+
+- The first line is the note, at most 160 characters; `why` at most 400, `where` 200, `said` 600. A line that is not
+  there has nothing to say. A file whose last line is not `from` is none: its writer ended in the middle.
+- `for`: of a member's note whom it is proposed for; of a shared one the list it stands in, then the names besides. Of a
+  decision: whom it holds for. `said` and `had` stand in decisions alone: the boss's own words, and the members that
+  were given it on the day it was made.
+- `from`: the writer (with the number of the member's note a shared one was made from), the work item, the time, the
+  commit of its copy, and what started the turn: `mail`, `boss` or `-`.
+- A number is taken by making the file: where two processes want the same one, the second takes the next.
+- `state.json` (and its `.bak`) says what was dropped, what was refused and with which reason, and which leader was told
+  of which proposal; `gone.json` in a member's folder what it dropped itself. When neither `state.json` nor its copy can
+  be read, no list is handed out and nothing is dropped or shared, and the pane names the file: an empty state would
+  bring everything back that was taken out.
+
+**Who writes.** A seat's own process writes its own folder. Everything else is the office's: a submanager's request goes
+there as a line of the kind `keep` in its outbox, is checked again there, and is carried out once however often it is
+read. It is told when that came to nothing.
+
+**What holds.** A note is out when its writer dropped it, when somebody who keeps it did, or when another note of the
+same book names it in `replaces`. What was replaced does not come back when the newer one goes. A **proposal** is a
+member's note with names in `for` that nobody has shared or refused yet; a note that takes the place of one that is
+shared, and the drop of one that is shared, are proposals too. Until they are answered the shared one is **in doubt**,
+and its line says so.
+
+**The lists, and who keeps them.** A note for others stands in one list and stays there. With submanagers there is one
+for each module besides the one for everybody:
+
+| | Kept by | Given to |
+|---|---|---|
+| The list `all` | the manager | every member and submanager |
+| The list of a module | its submanager | whoever stands in the module now, its submanager, the members it names, and whoever still works for that submanager |
+| A decision for `all`, for modules or for members | the manager; one about a single module, or about members of one module alone, its submanager | those it names, who stand in the module, who still work for its submanager, and the submanagers of all these; of the boss's own also everybody who was given it on that day (`had`), wherever they stand now |
+| The list of a module that is gone | whoever leads those who stood in it, else the manager | those who stood in it at its end |
+
+Which list a note goes into is worked out once, when it is accepted: the module all of whom it is for stand in, else
+`all`. So a move of a member changes what it is given and moves no note. `crew-dev` is given its own notes alone.
+
+**The tools.**
+
+| | A member | A submanager | The manager |
+|---|---|---|---|
+| `note(says, why, where)` | its own note | its own note | a shared note for everybody |
+| `note(…, for)` | its own, and a proposal | in its own module a shared note at once, else a proposal | a shared note |
+| `note(read)` | its own, and what it is given | the same, and the notes of its members | everything |
+| `note(drop)` | its own | its own, and what it keeps | any shared note and any decision, a module's too; no member's own note |
+| `note(accept)`, `note(refuse, why)` | refused: who keeps it | what is proposed to it | every proposal, also one to a submanager; `accept` also takes a member's note that nobody proposed, or that was refused, but not by the boss |
+| `decide(what, why, for, replaces, said)` | — | for its module | for anybody |
+
+One thing in a call. Refused in one line that says what to do instead: over a limit, more than one line, two things at
+once, a sentence another note says already, what looks like a key or a password (`That looks like a key. A note is read
+by others: leave it out.`), a name that is nobody, a number that does not hold. A `where` that is not in the copy is
+said and the note is kept. A subagent, and a call another plugin made, may read and may keep a note of the seat's own,
+nothing else: it proposes none and puts none in the place of another (in the manager's session it reads alone: that seat
+has no notes of its own). What the boss refused only the boss shares later, whoever writes the same sentence again. The
+manager is neither asked nor told (section 4), so a refusal about what it keeps says `escalate`.
+
+**The boss's own decisions.** `said` holds the boss's words, and Crew looks for them in what they typed: for the manager
+in the last three prompts, in a turn that holds one of theirs (the proof of section 10); for a submanager in what was
+typed in its own window in this turn (section 21), or in the words that came with an order that is open. At least three
+whole words, or a whole prompt. Such a decision is replaced or dropped only with `said` again, or by the boss's own hand.
+
+**The boss reads them** in the tab `Notes` (section 10, Pane) and with `/crew notes`: how much each book holds; with a
+name that seat's book, a submanager's with the lists of its module; with `shared` or `decisions` every one there is,
+those of the modules too, each with whom it is for.
+
+**What a conversation is given** (`notesDelivery` in `src/core/notes.ts`, one function for the office and for a member's
+own process). In this order, each part only when it has something to say:
+
+1. where the seat stands, when that is another than it was told: a member whom it stands under, a submanager who joined
+   and who left, the manager the modules;
+2. a leader's sheet, in a new conversation: `[crew] Where things stand` with open work and who is on it, what waits for
+   it, the modules or its module, what is proposed to it, and for the manager the decisions and the shared notes;
+3. a submanager's `MODULE.md`, or the line that asks for one;
+4. the seat's own notes, newest first, without those it has through a list;
+5. the lists it is given and the decisions that hold for it, in a new conversation (the manager has them in its sheet).
+   When one of them changed later, all of them come whole again under `[crew] This takes the place of the lists you read
+   before.`;
+6. what was dropped or refused of its own notes, and which of them no list says any more;
+7. for a leader what was proposed since.
+
+At most 100 lines for each list, the newest, and how the rest is read. Every line somebody wrote is set in by two spaces
+under a line of the office. `(…; its file changed since)`, `(in doubt)` and `(the boss)` stand behind a sentence;
+where a sentence ends in one of them by itself, it is shown without the brackets. A
+conversation is told once: the books keep what it was given (`notesSeen` in the seat's figures: the conversation, the
+digest of positions, lists and left-out notes, the time), for the manager also of its last 20 conversations. It counts
+when the prompt was read: a run that ended well, a prompt that entered. After a run that failed when its model had
+answered, everything comes again.
+
+| Where | How |
+|---|---|
+| A member's run | A part of the mail (section 7) |
+| A member's own window | Entries of context beside the boss's next prompt; the window's line tells the office (section 14) |
+| The manager | Beside the boss's next prompt, or at the head of a hand-over |
+| After a compaction in a run, and after one the engine makes by itself in a window or in the manager's terminal | Put back behind the summary at once (`session.compact`): the work may be in its middle. A member's process writes that down for the office (`given.json`). Where that was not possible the next prompt has it |
+| After a compaction that was typed or asked for by a button, in a window or in the manager's terminal | Beside the next prompt: no turn goes on behind it, and what a mod puts back stands on the screen like a prompt somebody typed |
+| After a `/rewind` typed in the manager's terminal or in a window, and after a summary of a part made from its menu | All of it again with the next prompt: the conversation keeps its id, and what went with the rows is not known. The engine tells of a rewind with `session.load`; of such a summary with nothing but the start `compact` (`classic.SessionStart`), which it raises inside of every compaction too |
+
+**A file that changed.** A note with a `where` gets the id git has for that file, at the first look at which its member
+rests. Later the office asks git whether the file in the member's branch is another one, whenever the member's commit or
+notes changed: beside the cycle, no model, one short question. A note whose file is another one carries the mark; the
+member is told to look and to write the note again or drop it. A shared note goes by the member's note it was made from.
+Seats without a repository have no marks. An answer that does not come is "not known", never a mark.
+
+**A member that goes** takes its notes with it; what was shared of them stays and says who wrote it. A Crew before this
+one leaves the notes of a member it lets go: they are deleted at the next start.
+
+**What it costs.** A line is about 25 tokens; a crew with 40 notes to a member reads 1,000 tokens at the start of each
+conversation of its. A look of the office costs one listing for the folder of the memory and one for each book in it (a
+seat that keeps notes, the shared notes, the decisions); a note is read from the disk once.
+
+**Not covered.**
+- Nothing finds a note by its meaning. A note is found because it stands in a list its reader has.
+- What looks like a key is caught by its form: a password that is a plain word is not.
+- Nothing checks that a note is true. The code wins, and every list of a member's own notes says so.
+- A proposal can be told twice to a submanager when the disk refuses `state.json` at that moment.
+- Mail of the team that stood beside a prompt of the boss's goes with that prompt when they take it back with `/rewind`; the books
+  say that it was read. (`/crew status` and the pane still show what is open.)
+- What the boss types goes along with an order to a submanager word for word, a password too (section 21).

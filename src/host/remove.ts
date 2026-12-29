@@ -8,6 +8,7 @@
 // session that ended in the middle is finished by the next one.
 
 import type { Ask } from '../core/asks'
+import { isSub } from '../core/circles'
 import { productNameError, seatShaped, worktreeOf } from '../core/config'
 import { homeBranch } from '../core/copies'
 import { withoutSeat } from '../core/harness'
@@ -17,15 +18,16 @@ import { GONE, LOOKED_INTO, NOTE, crewTrash, deleteAsk, deletedText, goneAsk, ha
 import type { Ended, Loss, Sorted, Unpurged } from '../core/remove'
 import { parseJson } from '../core/text'
 import { MANAGER } from '../core/types'
-import type { CrewFile, DirEntry, Member, Sys } from '../core/types'
+import type { CrewFile, DirEntry, Member, Modules, Sys } from '../core/types'
 import { beatKey, isOpen } from '../core/window'
 import { isWindowsHome, liveSessions, resolveClaude } from '../io/claude'
 import type { Code } from '../io/code'
 import { branchesOf, dropBranch, forgetTree, locate, sameFolder, treesIn, unsavedIn, unwatch } from '../io/git'
+import { notesPaths } from '../io/notes'
 import { beat, forgetCrew, held, loadCrew, lookupCrew, officePaths, registeredCrews, seatRows, storedCrews, unbeat } from '../io/office'
 import { endLeftovers } from '../io/procs'
 import { purge, startedIn } from '../io/purge'
-import { moveAside, plainWay, removeTree } from '../io/remove'
+import { kindOf, moveAside, plainWay, removeTree } from '../io/remove'
 import type { Left } from '../io/remove'
 import { readBeat } from '../io/window'
 import { commonFolder, goneOffices, knownCrews } from './setup'
@@ -39,26 +41,33 @@ export type Who = {
   root?: string
   /** The member that changes Crew. */
   dev?: true
+  /** A submanager: what it wrote about its module is kept when its folder goes. */
+  sub?: true
   /** Where its sessions start when that is a folder of the boss's own (an office from before copies). Its conversation lies among his, and stays. */
   away?: string
   /** Files the boss had brought into its copy: he has them himself. */
   bring: readonly string[]
 }
 
-export function whoOf(member: Member, office: string): Who {
+/** `crew`: its positions say whether the member is a submanager, whose text about its module is kept. */
+export function whoOf(member: Member, office: string, crew?: Pick<CrewFile, 'members' | 'modules'>): Who {
   return {
     name: member.name,
     ...(member.source === undefined || member.worktree === undefined ? {} : { source: member.source }),
     ...(isUnder(office, member.root) ? { root: member.root } : { away: member.root }),
     ...(member.dev === true ? { dev: true as const } : {}),
+    ...(crew !== undefined && isSub(crew, member.name) ? { sub: true as const } : {}),
     bring: member.bring ?? [],
   }
 }
 
-/** A member that is off the team and still has files here: let go by an older Crew, or cut off in the middle. Undefined when nothing of it is left. */
-export async function formerOf(sys: Sys, office: string, name: string): Promise<Who | undefined> {
+/**
+ * A member that is off the team and still has files here: let go by an older Crew, or cut off in the middle. Undefined when
+ * nothing of it is left. `modules`: the positions, which still name a submanager that is gone.
+ */
+export async function formerOf(sys: Sys, office: string, name: string, modules?: Modules): Promise<Who | undefined> {
   const paths = officePaths(office)
-  const traces = [paths.member(name), paths.desk(name), paths.card(name), paths.cardMd(name), paths.outboxDir(name)]
+  const traces = [paths.member(name), paths.desk(name), paths.card(name), paths.cardMd(name), paths.outboxDir(name), paths.notes(name)]
 
   if (!(await Promise.all(traces.map(path => sys.there(path)))).includes(true)) return undefined
 
@@ -68,7 +77,7 @@ export async function formerOf(sys: Sys, office: string, name: string): Promise<
   // Git asked in a folder that is no working tree any more answers for whatever repository lies above it.
   const source = real === undefined || at === undefined || 'error' in at || !sameFolder(at.top, real.path) || sameFolder(at.source, real.path) ? undefined : at.source
 
-  return { name, ...(source === undefined ? {} : { source }), root: source === undefined ? paths.member(name) : copy, bring: [] }
+  return { name, ...(source === undefined ? {} : { source }), root: source === undefined ? paths.member(name) : copy, ...(modules !== undefined && Object.hasOwn(modules, name) ? { sub: true as const } : {}), bring: [] }
 }
 
 /** Whether another crew of this computer has a member of that name for that repository: they share the names of its branches. */
@@ -84,6 +93,11 @@ export async function sharedWith(sys: Sys, office: string, who: Who): Promise<bo
   }
 
   return false
+}
+
+/** What a submanager wrote about its module, as it lies in its folder. A link of that name is no text of its own, and goes with the folder. */
+function isModuleText(entry: DirEntry): boolean {
+  return entry.kind === 'file' && entry.name === 'MODULE.md'
 }
 
 /** What would be gone for good with a member's files. Reads only. `code`: how the clone of the member that changes Crew is asked. */
@@ -109,7 +123,8 @@ export async function lossOf(sys: Sys, office: string, who: Who, more: { harness
     const entries = await sys.look(place)
 
     loss.unknown ||= entries === undefined
-    loss.files.push(...(entries ?? []).filter(entry => !known.includes(entry.name) && !(trees ?? []).some(tree => sameFolder(tree.path, join(place, entry.name)))).map(entry => `${entry.name}${entry.kind === 'dir' ? '/' : ''}`))
+    if (who.sub === true && place === folder && entries?.some(isModuleText) === true) loss.moduleText = true
+    loss.files.push(...(entries ?? []).filter(entry => !known.includes(entry.name) && !(who.sub === true && place === folder && isModuleText(entry)) && !(trees ?? []).some(tree => sameFolder(tree.path, join(place, entry.name)))).map(entry => `${entry.name}${entry.kind === 'dir' ? '/' : ''}`))
   }
 
   if (who.source === undefined) return loss
@@ -146,18 +161,81 @@ export async function lossOf(sys: Sys, office: string, who: Who, more: { harness
 // After the yes
 // ---------------------------------------------------------------------------------------------------------------
 
-/** The files an office keeps about a member beside its folder: its card, what its starts and its runs left, its mail, its onboarding. Answers those that are still there. */
+/**
+ * Keeps a submanager's `MODULE.md` as `work/modules/<name>.md`, for whoever takes over and for a submanager made under that
+ * name again. Before its folder goes. True also where it wrote none: what was kept of an earlier one then stays.
+ */
+async function keepModule(sys: Sys, office: string, name: string): Promise<boolean> {
+  const paths = officePaths(office)
+
+  // A folder that is a link is not moved either (`moveAside`), and that answer names it.
+  if (!(await plainWay(sys, office, `members/${name}`))) return true
+
+  const entries = await sys.look(paths.member(name))
+
+  if (entries === undefined) return false
+  if (!entries.some(isModuleText)) return true
+
+  const text = await sys.read(paths.moduleText(name))
+
+  if (text === undefined || !(await plainWay(sys, office, 'work/modules'))) return false
+  if (text.trim() === '') return true
+
+  const kept = paths.keptModule(name)
+  // The text of a module of this name from before gives way to this one. What is no plain file there (a link leads
+  // somewhere else) is not written through.
+  if (!['nothing', 'file'].includes((await kindOf(sys, kept)) ?? '')) return false
+
+  try {
+    await sys.write(kept, text)
+  } catch (error) {
+    sys.log(`${kept} could not be written: ${error instanceof Error ? error.message : String(error)}`)
+
+    return false
+  }
+
+  return true
+}
+
+/**
+ * Deletes the own notes of members that are off the team, for a member that an older Crew let go: it knows no notes and left
+ * them. Only names that were let go: one that a hand took out of crew.json comes back, and finds its notes. When the
+ * office takes hold of its folder; a submanager that is made under such a name again must not find them. Never rejects.
+ */
+export async function dropFormerNotes(sys: Sys, office: string, crew: Pick<CrewFile, 'members' | 'retired'>): Promise<void> {
+  try {
+    const gone = new Set(crew.retired.map(one => one.name).filter(name => name !== '' && !crew.members.some(member => member.name === name)))
+
+    for (const entry of gone.size === 0 ? [] : await sys.list(dirname(officePaths(office).notes('orders')))) if (entry.kind === 'dir' && gone.has(entry.name)) await dropFiles(sys, office, await notesOf(sys, office, entry.name))
+  } catch (error) {
+    sys.log(`notes of former members were not all deleted: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+/** A seat's own notes and the folder they lie in, the folder last. */
+async function notesOf(sys: Sys, office: string, name: string): Promise<string[]> {
+  const folder = officePaths(office).notes(name)
+
+  return [...(await sys.list(folder)).filter(entry => entry.kind === 'file').map(entry => join(folder, entry.name)), folder]
+}
+
+/** The files an office keeps about a member beside its folder: its card, what its starts and its runs left, its mail, its own notes, its onboarding. Answers those that are still there. */
 export async function dropSeatFiles(sys: Sys, office: string, name: string): Promise<string[]> {
   const paths = officePaths(office)
   const files = [paths.card(name), paths.cardMd(name), paths.kit(name), paths.kitSettings(name, 'run'), paths.kitSettings(name, 'window'), paths.kitCopies(name), paths.refused(name), paths.hookLog(name), paths.windowFile(name), paths.costless(name)]
   const of = async (folder: string, mine: RegExp): Promise<string[]> => (await sys.list(folder)).filter(entry => entry.kind === 'file' && mine.test(entry.name)).map(entry => join(folder, entry.name))
 
   files.push(...(await of(paths.openDir, new RegExp(`^${name}\\.(?:cmd|command|sh)$`))))
-  files.push(...(await of(paths.outboxDir(name), /./)), paths.outboxDir(name))
+  files.push(...(await of(paths.outboxDir(name), /./)), paths.outboxDir(name), ...(await notesOf(sys, office, name)))
 
   // `<name>-<id>.md`, where an id is a tag of letters and a number: `orders-2` is another member than `orders`.
   for (const kind of ['orders', 'reports']) files.push(...(await of(join(paths.workDir('onboard'), kind), new RegExp(`^${name}-[a-z]+\\d+\\.md$`))))
 
+  return dropFiles(sys, office, files)
+}
+
+/** Deletes these files and empty folders of an office, in this order. Answers those that are still there. */
+async function dropFiles(sys: Sys, office: string, files: readonly string[]): Promise<string[]> {
   const stayed: string[] = []
   const left: string[] = []
   const open = new Map<string, boolean>()
@@ -239,11 +317,11 @@ type Note = Omit<Who, 'bring'>
  * question: only a name that can be a member's counts, and no folder outside the office.
  */
 function noted(raw: unknown, office: string): Note | undefined {
-  const { name, source, root, dev, away } = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<Record<keyof Who, unknown>>
+  const { name, source, root, dev, sub, away } = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<Record<keyof Who, unknown>>
 
   if (typeof name !== 'string' || !seatShaped(name)) return undefined
 
-  return { name, ...(typeof source === 'string' && isAbs(source) ? { source } : {}), ...(typeof root === 'string' && isUnder(office, root) ? { root } : {}), ...(dev === true ? { dev: true as const } : {}), ...(typeof away === 'string' && isAbs(away) ? { away } : {}) }
+  return { name, ...(typeof source === 'string' && isAbs(source) ? { source } : {}), ...(typeof root === 'string' && isUnder(office, root) ? { root } : {}), ...(dev === true ? { dev: true as const } : {}), ...(sub === true ? { sub: true as const } : {}), ...(typeof away === 'string' && isAbs(away) ? { away } : {}) }
 }
 
 /** What waits in the office to be deleted: each trash folder below the office, and the member it was. */
@@ -283,6 +361,8 @@ async function freeTrash(sys: Sys, office: string, named: (n: number) => string)
 export async function asideMember(sys: Sys, office: string, who: Who): Promise<{ trash: string } | { why: string }> {
   // Behind a link nothing is ever deleted, so nothing may be moved behind one.
   if (!(await plainWay(sys, office, GONE))) return { why: `the way to ${join(office, ...GONE.split('/'))} leads through a link, and nothing is deleted through one` }
+
+  if (who.sub === true && !(await keepModule(sys, office, who.name))) return { why: `${officePaths(office).moduleText(who.name)} could not be kept as work/modules/${who.name}.md` }
 
   const trash = await freeTrash(sys, office, n => `${GONE}/${who.name}-${n}`)
   const place = join(office, ...trash.split('/'))
@@ -338,7 +418,7 @@ export async function finishMember(sys: Sys, office: string, trash: string, who:
 // A whole crew
 // ---------------------------------------------------------------------------------------------------------------
 
-export type Doomed = { product: string; office: string; crew: CrewFile; who: Who[]; sorted: Sorted; losses: Loss[]; claude: string[] | undefined; ids: string[] }
+export type Doomed = { product: string; office: string; crew: CrewFile; who: Who[]; sorted: Sorted; losses: Loss[]; shared: boolean; claude: string[] | undefined; ids: string[] }
 
 /** What the session that asks stands in and was loaded from, and what `code` is for (`lossOf`). */
 export type Asker = { cwd: string; places: readonly string[]; code?: Pick<Code, 'unfinished'> }
@@ -472,7 +552,7 @@ export async function lookAtCrew(sys: Sys, target: string, asker: Asker): Promis
   if (live === undefined) return { error: `nobody could say whether a conversation of ${product} is open · nothing was deleted · type this again` }
   if (live.some(id => ids.includes(id))) return { error: `a conversation of ${product} is still open in a terminal or in the background (claude agents lists them) · close it, then type this again` }
 
-  const present = crew.members.map(one => whoOf(one, office))
+  const present = crew.members.map(one => whoOf(one, office, crew))
   const former: Who[] = []
   // A fire that was cut off: what its note says is the only thing that still knows the repository.
   const cut = (await waiting(sys, office)).flatMap(one => one.note ?? [])
@@ -481,7 +561,7 @@ export async function lookAtCrew(sys: Sys, target: string, asker: Asker): Promis
     if (present.some(one => one.name === name)) continue
 
     const note = cut.find(one => one.name === name)
-    const who = note === undefined ? await formerOf(sys, office, name) : { ...note, bring: [] }
+    const who = note === undefined ? await formerOf(sys, office, name, crew.modules) : { ...note, bring: [] }
 
     if (who !== undefined) former.push(who)
   }
@@ -500,13 +580,16 @@ export async function lookAtCrew(sys: Sys, target: string, asker: Asker): Promis
     losses.push(cut.some(note => note.name === one.name) && present.some(member => member.name === one.name) ? { ...loss, unknown: true } : loss)
   }
 
-  return { doomed: { product, office, crew, who, sorted, losses, claude, ids } }
+  const { book } = notesPaths(office)
+  const shared = (await sys.list(book('shared', ''))).length + (await sys.list(book('decision', ''))).length > 0
+
+  return { doomed: { product, office, crew, who, sorted, losses, shared, claude, ids } }
 }
 
 export function crewAsk(doomed: Doomed): Ask {
-  const { product, office, crew, sorted, losses } = doomed
+  const { product, office, crew, sorted, losses, shared } = doomed
 
-  return deleteAsk({ product, office, team: crew.members.filter(one => one.dev !== true).map(one => one.name), losses, parts: sorted.parts, others: sorted.others })
+  return deleteAsk({ product, office, team: crew.members.filter(one => one.dev !== true).map(one => one.name), losses, parts: sorted.parts, others: sorted.others, shared })
 }
 
 /** What a second look has that the boss was not told of. */

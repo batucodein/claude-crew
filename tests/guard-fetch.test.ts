@@ -36,7 +36,7 @@ const DESK = member({ seat: 'design', cwd: `${OFFICE}/members/design`, ownRoot: 
 const WIN = member({ rights: OPEN, cwd: 'C:\\code\\orders', ownRoot: 'C:\\code\\orders', office: 'C:\\Users\\b\\crew\\shop', pluginRoot: 'C:\\Users\\b\\tools\\crew', roots: [{ name: 'orders', root: 'C:\\code\\orders' }] })
 
 const FETCH_DENY = "These git settings are the boss's: remotes, and what a fetch runs by."
-const CONFIG_DENY = "Git's settings are the boss's: his own folder reads them too. For one command: git -c <key>=<value> <command>."
+const CONFIG_DENY = "Git's settings are the boss's: their own folder reads these too. For one command: git -c <key>=<value> <command>."
 const PUSH_DENY = NOT_GIVEN
 
 /** Every command that does not get exactly `reason`. */

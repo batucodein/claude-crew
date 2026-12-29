@@ -9,13 +9,13 @@
 
 import { test } from 'claude-code/testing'
 
-import { addMember, newCrew } from '../../src/core/config'
+import { addMember, addSub, newCrew } from '../../src/core/config'
 import { isUnder } from '../../src/core/paths'
-import type { CrewFile, Envelope, ExecOpts, HostFile, Member, OpenItem, Policy, Reading, SeatRow, Sys } from '../../src/core/types'
+import type { CrewFile, Envelope, ExecOpts, HostFile, Member, Modules, OpenItem, Policy, Reading, SeatRow, Sys } from '../../src/core/types'
 import { createOffice } from '../../src/host/host'
 import type { Gear } from '../../src/core/gear'
 import type { Office } from '../../src/host/host'
-import { loadHost, officePaths, readOutbox, saveCrew } from '../../src/io/office'
+import { loadHost, officePaths, readOutbox, saveCrew, saveModules } from '../../src/io/office'
 import { createMember } from '../../src/member/member'
 import type { CheckEnd, CheckInput, Checks } from '../../src/io/checks'
 import { codeOf } from '../../src/io/code'
@@ -89,6 +89,9 @@ type Json = Record<string, unknown>
 export type MemberTools = {
   send: (input: Json, when?: 'late') => Promise<string>
   card: (input: Json, when?: 'late') => Promise<string>
+  /** The tools of the memory; `agent`: a subagent of the member calls. (`decide` is there for every seat here: who may is the tool's own to say.) */
+  note: (input: Json, agent?: 'agent') => Promise<string>
+  decide: (input: Json, agent?: 'agent') => Promise<string>
 }
 
 /** With `changes`: the store of Crew's code on this machine, and what the checks of a release answer. */
@@ -136,6 +139,8 @@ export type MemberRun = MemberTools & {
    * here is the sim's own.
    */
   compacts: () => void
+  /** The same with the mod's own hook on the compaction, as the engine calls it: what it put back into the conversation, once that is done. */
+  compactsWell: () => Promise<string | undefined>
   /** Settles when the office ends the child. A script that awaits it is a run that never ends by itself. */
   stopped: Promise<void>
 }
@@ -171,6 +176,9 @@ export type ManagerTools = {
   card: (input: Json) => Promise<string>
   work: (input: Json) => Promise<string>
   status: () => string
+  /** `typed`: what the boss typed that counts in this turn; without it, a turn no prompt of theirs is in. */
+  note: (input: Json, typed?: string[], agent?: 'agent') => Promise<string>
+  decide: (input: Json, typed?: string[], agent?: 'agent') => Promise<string>
 }
 
 /** A turn of the manager's model that the office started with team mail. */
@@ -259,6 +267,8 @@ export type Sim = {
     mailGate: Promise<void> | undefined
     /** `/compact` runs fail. */
     compactFails: boolean
+    /** The mod's hook on a compaction does not run in a `/compact` run: nothing is put back into the conversation. */
+    noHook: boolean
     /** A compaction takes its time: it ends only when this resolves. */
     compactGate: Promise<void> | undefined
     /** Seats whose model takes its time: the answer to a run's first request begins only when this resolves. */
@@ -378,7 +388,7 @@ export function mailOf(frame: string): Mail[] {
 
 /** The session id of the nth seeded member: `11111111-1111-4111-8111-111111111111`, `2222…`, … */
 function seededSession(at: number): string {
-  const d = String(at + 1)
+  const d = (at + 1).toString(16)
 
   return `${d.repeat(8)}-${d.repeat(4)}-4${d.repeat(3)}-8${d.repeat(3)}-${d.repeat(12)}`
 }
@@ -429,9 +439,9 @@ export async function fire(office: Pick<Office, 'fire'>, name: string): Promise<
  * the sim plays (`boss`, a mail turn) hands one over where it starts and where it ends, as the wiring does
  * (hooks/register.tsx `turn.start`, `turn.complete`). `load`: the load of the mod's code the office belongs to; none
  * unless given, as for an office that is not told. `gear`: what the boss has that can be assigned, in place of the look
- * at the machine.
+ * at the machine. `modules`: each submanager with its members; it is on the team behind them, and has had a conversation.
  */
-export async function simOf(init: { members?: string[]; policy?: Partial<Policy>; claude?: string; offsetMin?: number; readings?: boolean; load?: string; changes?: boolean; gear?: (fresh: boolean) => Promise<Gear> } = {}): Promise<Sim> {
+export async function simOf(init: { members?: string[]; policy?: Partial<Policy>; claude?: string; offsetMin?: number; readings?: boolean; load?: string; changes?: boolean; gear?: (fresh: boolean) => Promise<Gear>; modules?: Modules } = {}): Promise<Sim> {
   const fake = fakeSys({ home: HOME, files: Object.fromEntries(REPOS.map(name => [`/code/${name}/go.mod`, `module ${name}\n`])) })
   const changing: Changing | undefined = init.changes === true ? { git: fakeStore(fake), checked: undefined, checks: [], baselines: 0 } : undefined
 
@@ -472,6 +482,11 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
       if (sim.knobs.diskFull?.(path) === true) throw new Error('ENOSPC: no space left on device')
 
       return fake.write(path, text)
+    }),
+    create: counted(async (path: string, text: string) => {
+      if (sim.knobs.diskFull?.(path) === true) throw new Error('ENOSPC: no space left on device')
+
+      return fake.create(path, text)
     }),
     list: counted(fake.list),
     look: counted(fake.look),
@@ -529,6 +544,21 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
 
     crew = { ...made.crew, members: made.crew.members.map(member => ({ ...member, started: true })) }
     talks.set(made.member.sessionId, { tokens: FRESH_TOKENS, costUsd: 0 })
+  }
+
+  for (const [at, name] of Object.keys(init.modules ?? {}).entries()) {
+    const made = addSub(crew, { name, office: OFFICE, sessionId: seededSession(9 + at), now: NOON })
+
+    if ('error' in made) throw new Error(made.error)
+
+    crew = { ...made.crew, members: made.crew.members.map(member => ({ ...member, started: true })) }
+    fake.files.set(`${made.member.root}/JOB.md`, 'Leads its module.\n')
+    talks.set(made.member.sessionId, { tokens: FRESH_TOKENS, costUsd: 0 })
+  }
+
+  if (init.modules !== undefined) {
+    crew = { ...crew, modules: init.modules }
+    await saveModules(fake, OFFICE, init.modules)
   }
 
   await saveCrew(fake, OFFICE, crew)
@@ -625,6 +655,9 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
 
   fake.onClassify(text => sim.knobs.triage?.(text))
 
+  // How many children there were when the office was last at rest (`settle`).
+  let rested = 0
+
   // ---- `claude -p`: one child per run
   fake.onSpawn(async (req, child) => {
     const seat = req.env.CREW_SEAT ?? ''
@@ -634,8 +667,8 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
     const prompt = (JSON.parse(req.input) as { message: { content: string } }).message.content
     const cannot = sim.knobs.cannotStart.get(seat)
 
-    if (fake.spawned.length > MAX_CHILDREN) {
-      errors.push(new Error(`more than ${MAX_CHILDREN} children were started: the office does not come to rest`))
+    if (fake.spawned.length - rested > MAX_CHILDREN) {
+      errors.push(new Error(`more than ${MAX_CHILDREN} children were started since it was last at rest: the office does not come to rest`))
 
       // Never ends: the office is left with a run it cannot repeat, and the test fails with the error above.
       return new Promise(() => undefined)
@@ -731,6 +764,7 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
 
         talk.tokens = COMPACTED_TOKENS + FRESH_TOKENS
         talk.costUsd += 0.02
+        if (!sim.knobs.noHook) await side.compacted()
 
         return {
           stdout: [
@@ -804,6 +838,29 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
 
         return answer
       }
+      const noted = async (tool: 'note' | 'decide', input: Json, agent?: 'agent'): Promise<string> => {
+        if (dead) throw KILLED
+
+        const id = `toolu_${record.n}_${++calls}`
+
+        fake.clock.now += TOOL_MS
+        child.emit(line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: `mcp__crew__${tool}`, input }], usage: usage() }, parent_tool_use_id: null, session_id: sessionId }))
+
+        const answer = await side[tool](input, { typed: [], agent: agent !== undefined })
+
+        if (dead) throw KILLED
+
+        record.answers.push(answer)
+        child.emit(line({ type: 'user', message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result', content: answer }] }, parent_tool_use_id: null, session_id: sessionId }))
+
+        return answer
+      }
+      const compacts = (): void => {
+        if (dead) throw KILLED
+
+        child.emit(line({ type: 'system', subtype: 'compact_boundary', session_id: sessionId, compact_metadata: { trigger: 'auto', pre_tokens: talk.tokens, post_tokens: COMPACTED_TOKENS } }))
+        talk.tokens = COMPACTED_TOKENS + FRESH_TOKENS
+      }
       const run: MemberRun = {
         seat,
         n: record.n,
@@ -822,11 +879,13 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
           talk.costUsd += cost.usd ?? 0
           spentSoFar += cost.usd ?? 0
         },
-        compacts: () => {
-          if (dead) throw KILLED
+        note: (input, agent) => noted('note', input, agent),
+        decide: (input, agent) => noted('decide', input, agent),
+        compacts,
+        compactsWell: () => {
+          compacts()
 
-          child.emit(line({ type: 'system', subtype: 'compact_boundary', session_id: sessionId, compact_metadata: { trigger: 'auto', pre_tokens: talk.tokens, post_tokens: COMPACTED_TOKENS } }))
-          talk.tokens = COMPACTED_TOKENS + FRESH_TOKENS
+          return side.compacted()
         },
         seen: async () => {
           if (dead) throw KILLED
@@ -911,7 +970,7 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
 
   // ---- The office, and the manager's model beside it
   const code = codeOf(sys)
-  const managerTools = (office: Office): ManagerTools => ({ send: input => office.send(input), card: input => office.card(input), work: input => office.work(input), status: () => office.status() })
+  const managerTools = (office: Office): ManagerTools => ({ send: input => office.send(input), card: input => office.card(input), work: input => office.work(input), status: () => office.status(), note: (input, typed = [], agent) => office.note(input, { typed, turn: typed.length === 0 ? 'mail' : 'boss', agent: agent !== undefined }), decide: (input, typed = [], agent) => office.decide(input, { typed, turn: typed.length === 0 ? 'mail' : 'boss', agent: agent !== undefined }) })
 
   function open(officeNonce: string, shown: Shown, handed: Handed[], main: boolean, load: string | undefined = init.load): Office {
     const office: Office = createOffice({
@@ -981,6 +1040,8 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
     for (let tries = 0; tries < 50 && !settled; tries++) await turn()
 
     if (!settled) throw new Error('the office does not settle though nothing is running')
+
+    rested = fake.spawned.length
   }
 
   const shown: Shown = { toasts: [], notified: [], lines: [] }
@@ -1010,7 +1071,7 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
       mailScript = script
     },
     elsewhere: new Set(),
-    knobs: { agentsDown: false, onAgents: undefined, noMod: new Set(), cannotStart: new Map(), unreadable: new Set(), refuseMail: undefined, mailGate: undefined, compactFails: false, compactGate: undefined, slowAnswer: new Map(), staleTask: new Set(), triage: undefined, managerSession: MANAGER_SESSION, diskFull: undefined, window: 1_000_000, turnUsd: 0, gitGate: undefined, exec: undefined, fullscreen: false, session: { skills: [], connectors: [] }, cache: undefined },
+    knobs: { agentsDown: false, onAgents: undefined, noMod: new Set(), cannotStart: new Map(), unreadable: new Set(), refuseMail: undefined, mailGate: undefined, compactFails: false, noHook: false, compactGate: undefined, slowAnswer: new Map(), staleTask: new Set(), triage: undefined, managerSession: MANAGER_SESSION, diskFull: undefined, window: 1_000_000, turnUsd: 0, gitGate: undefined, exec: undefined, fullscreen: false, session: { skills: [], connectors: [] }, cache: undefined },
     spendUnseen: (seat, usd) => {
       const talk = talks.get(sim.member(seat).sessionId)
 
@@ -1027,8 +1088,7 @@ export async function simOf(init: { members?: string[]; policy?: Partial<Policy>
       // As the wiring does at `prompt.submit`: mail the office holds for the manager rides the boss's own prompt.
       const riding = await office.bossContext()
 
-      if (riding.blocks.length === 0) riding.dropped()
-      else riding.entered()
+      riding.entered()
 
       office.turnStart('boss', taken(false))
 

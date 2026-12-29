@@ -5,7 +5,7 @@ import type { On } from 'claude-code'
 import { test as kitTest } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import type { GearRow, HookRow, InstructionRow, MailLine, PaneUi, RightsRow, SeatRow, View, WorkRow } from '../../src/core/types'
+import type { BookRow, GearRow, HookRow, InstructionRow, LatestRow, MailLine, NoteRow, OpenBook, PaneUi, RightsRow, SeatRow, View, WorkRow } from '../../src/core/types'
 import { drawPane } from '../../src/ui/pane'
 import type { PaneActions } from '../../src/ui/pane'
 import { keptFirst, keptWith } from '../../src/ui/rights'
@@ -33,6 +33,10 @@ export function seat(over: Partial<SeatRow> & { name: string }): SeatRow {
 
   return {
     kind: 'service',
+    lead: '',
+    given: [],
+    team: [],
+    teamUsd: 0,
     phase: 'idle',
     note: '',
     model: 'sonnet',
@@ -84,7 +88,7 @@ export function rightsRow(over: Partial<RightsRow> & { name: string }): RightsRo
 }
 
 export function viewOf(over: Partial<View> = {}): View {
-  return { product: 'shop', office: '/home/b/crew/shop', halted: '', script: '', rows: [], monthUsd: 8.19, models: [], works: [], mail: [], rights: [], instructions: [], hooks: [], ...over }
+  return { product: 'shop', office: '/home/b/crew/shop', halted: '', script: '', rows: [], monthUsd: 8.19, models: [], works: [], mail: [], rights: [], instructions: [], hooks: [], books: [], latest: [], ...over }
 }
 
 export const WORKS: WorkRow[] = [
@@ -132,9 +136,9 @@ export const CREW: View = viewOf({
   rights: [GIVEN, rightsRow({ name: 'payments', host: 'Azure DevOps' }), rightsRow({ name: 'notes', kind: 'custom', may: [] })],
 })
 
-export const CLOSED: PaneUi = { tab: 'team', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] }
+export const CLOSED: PaneUi = { tab: 'team', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [], book: '', note: '', picking: null, naming: false, older: 0, leaf: 0 }
 
-export type Stage = { view: View | undefined; ui: PaneUi; calls: string[]; viewOnly: boolean; gear: GearRow[] | null }
+export type Stage = { view: View | undefined; ui: PaneUi; calls: string[]; viewOnly: boolean; gear: GearRow[] | null; notes: OpenBook | null }
 
 /** Draws the pane and records every action; the actions do to `ui` what the wiring does, so a redraw shows the result of a press. */
 export function stand(on: On, view: View | undefined, at: Partial<PaneUi> = {}): Stage {
@@ -143,7 +147,7 @@ export function stand(on: On, view: View | undefined, at: Partial<PaneUi> = {}):
     stage.calls.push(text)
     stage.ui = { ...stage.ui, ...change }
   }
-  const stage: Stage = { view, ui: { ...CLOSED, kept: keptFirst(view?.rights.find(one => one.name === at.member)), ...at }, calls: [], viewOnly: false, gear: null }
+  const stage: Stage = { view, ui: { ...CLOSED, kept: keptFirst(view?.rights.find(one => one.name === at.member)), ...at }, calls: [], viewOnly: false, gear: null, notes: null }
   const act: PaneActions = {
     tab: tab => note(`tab ${tab}`, { tab }),
     pick: name => note(`pick ${name}`, { seat: stage.ui.seat === name ? '' : name }),
@@ -168,6 +172,38 @@ export function stand(on: On, view: View | undefined, at: Partial<PaneUi> = {}):
     budget: (id, extra) => note(`budget ${id} ${extra}`),
     close: id => note(`close ${id}`),
     changeNow: () => note('now'),
+    under: (name, lead) => note(`under ${name} ${lead}`),
+    tick: (name, sub, was) => note(`tick ${name} ${sub} ${was}`),
+    naming: on => {
+      note(`naming ${on}`)
+      stage.ui = { ...stage.ui, naming: on, turn: stage.ui.turn + 1 }
+    },
+    named: (name, text) => note(`named ${name} ${text}`),
+    pickTeam: () => {
+      note('pickTeam')
+      stage.ui = { ...stage.ui, picking: stage.ui.picking === null ? Object.fromEntries((stage.view?.rows ?? []).filter(row => row.kind !== 'manager' && row.kind !== 'submanager').map(row => [row.name, row.lead])) : null }
+    },
+    fireSub: name => note(`fireSub ${name}`),
+    handOver: (name, id) => note(`handOver ${name} ${id}`),
+    pickBook: book => {
+      note(`pickBook ${book}`)
+      stage.ui = { ...stage.ui, book: stage.ui.book === book ? '' : book, note: '', older: 0, leaf: 0 }
+    },
+    pickNote: (ref, page, last) => {
+      note(`pickNote ${ref}${last === undefined ? '' : ` to ${last}`}`)
+      stage.ui = { ...stage.ui, note: stage.ui.note === ref ? '' : ref, older: page, leaf: 0 }
+    },
+    openNote: (book, ref) => {
+      note(`openNote ${book} ${ref}`)
+      stage.ui = { ...stage.ui, tab: 'notes', book, note: ref, older: 0, leaf: 0 }
+    },
+    shareNote: (name, id) => note(`shareNote ${name} ${id}`),
+    refuseNote: (name, id) => note(`refuseNote ${name} ${id}`),
+    dropNote: (book, ref) => note(`dropNote ${book} ${ref}`),
+    turnNotes: (what, page) => {
+      note(`turnNotes ${what} ${page}`)
+      stage.ui = { ...stage.ui, [what]: page, ...(what === 'older' ? { note: '' } : {}) }
+    },
     pickRights: name => note(`pickRights ${name}`, { member: stage.ui.member === name ? '' : name, list: '', page: 0, kept: keep(name) }),
     showRights: name => note(`showRights ${name}`, { tab: 'permissions', member: name, kept: keep(name) }),
     pressRight: (name, word, listed) => {
@@ -179,7 +215,7 @@ export function stand(on: On, view: View | undefined, at: Partial<PaneUi> = {}):
     pageGear: (step, last) => note(`pageGear ${step} of ${last}`, { page: Math.min(stage.ui.page, last) + step }),
   }
 
-  on('ui.render', { component: 'Pane' }, ($, e) => drawPane($.ui.resolve(e), stage.view, stage.ui, act, e.props.bodyColumns, e.props.scroll.bodyRows, stage.viewOnly, stage.gear))
+  on('ui.render', { component: 'Pane' }, ($, e) => drawPane($.ui.resolve(e), stage.view, stage.ui, act, e.props.bodyColumns, e.props.scroll.bodyRows, stage.viewOnly, stage.gear, stage.notes))
 
   return stage
 }
@@ -189,7 +225,7 @@ export function mount($: Engine, surface: 'terminal' | 'desktop' | 'vscode' | 'm
 }
 
 /** One drawing for each call, without a surface: some thousand widths and heights can be looked at in one test. */
-export type Draw = (view: View, at: Partial<PaneUi>, columns: number, rows: number, more?: { viewOnly?: boolean; gear?: GearRow[] }) => unknown
+export type Draw = (view: View, at: Partial<PaneUi>, columns: number, rows: number, more?: { viewOnly?: boolean; gear?: GearRow[]; notes?: OpenBook }) => unknown
 
 /** Hands `look` a function that draws the pane, inside a hook, where alone the surface's elements are known. What `look` throws fails the test. */
 export async function inside($: Engine, on: On, look: (draw: Draw) => void): Promise<void> {
@@ -204,7 +240,7 @@ export async function inside($: Engine, on: On, look: (draw: Draw) => void): Pro
       ran = true
 
       try {
-        look((view, at, columns, rows, more = {}) => drawPane(els, view, { ...CLOSED, kept: keptFirst(view.rights.find(one => one.name === at.member)), ...at }, none, columns, rows, more.viewOnly === true, more.gear ?? null))
+        look((view, at, columns, rows, more = {}) => drawPane(els, view, { ...CLOSED, kept: keptFirst(view.rights.find(one => one.name === at.member)), ...at }, none, columns, rows, more.viewOnly === true, more.gear ?? null, more.notes ?? null))
       } catch (error) {
         failed = error
       }
@@ -405,3 +441,62 @@ export function wrong(tree: unknown, columns: number): string[] {
 
   return out
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Notes
+// ---------------------------------------------------------------------------------------------------------------
+
+export function note(ref: string, says: string, over: Partial<NoteRow> = {}): NoteRow {
+  return { ref, says, why: '', said: '', where: '', whom: '', from: '', work: '', when: '', commit: '', replaces: '', old: false, state: '', ...over }
+}
+
+export function book(name: string, count: number, over: Partial<BookRow> = {}): BookRow {
+  return { book: name, lead: '', module: false, count, old: 0, proposed: 0, ...over }
+}
+
+export const PROPOSED: NoteRow = note('payments 9', 'A charge can stay “pending” for 30 seconds; do not send it again.', { why: 'The bank answers late. A second charge takes the money twice.', where: 'src/charge.ts · waitFor', whom: 'orders', from: 'payments', work: 'W-3', when: '17:31', commit: '51e07ab', state: 'proposed' })
+
+/** The open books of a small crew, by their name. */
+export const OPENED: Record<string, OpenBook> = {
+  '*shared': {
+    book: '*shared',
+    all: [
+      PROPOSED,
+      note('6', 'Discounts are rounded per line, not per order.', { why: 'The payment provider adds up the lines.', where: 'src/pricing.ts · roundLine', whom: 'orders, payments', from: 'orders', work: 'W-3', when: '26 Dec', commit: 'bff67ce' }),
+      note('5', 'All amounts between services are whole cents.', { whom: 'everybody', from: 'payments', work: 'W-1', when: '12 Dec', state: 'doubt' }),
+      note('2', 'The event can arrive twice.', { where: 'src/events.ts', whom: 'orders, payments', from: 'orders', when: '3 Dec', old: true }),
+    ],
+  },
+  '*decisions': {
+    book: '*decisions',
+    all: [
+      note('5', 'Old discount codes stay valid until 31 January.', { why: 'The Christmas mail promised it.', said: 'the old codes must work until the end of january', whom: 'orders', work: 'W-3', when: '18:20', state: 'yours' }),
+      note('2', 'Tests run before every pull request.', { whom: 'everybody', when: '9 Dec', state: 'manager' }),
+    ],
+  },
+  orders: {
+    book: 'orders',
+    all: [
+      note('14', 'Discounts are rounded per line, not per order.', { why: 'The payment provider adds up the lines.', where: 'src/pricing.ts · roundLine', whom: 'payments', work: 'W-3', when: '26 Dec', commit: 'bff67ce', state: 'shared', replaces: '6 · Discounts are rounded per order, at the end.' }),
+      note('9', 'Old orders have no country; read them as DE.', { why: 'The field came later.', where: 'src/order.ts · country', work: 'W-1', when: '3 Dec' }),
+      note('4', 'The mail service refuses more than 10 mails a second.', { where: 'src/mail.ts · send', when: '2 Dec', old: true }),
+    ],
+    text: { name: 'SERVICE.md', when: '26 Dec', body: '# orders\nTakes a cart to a paid order.\n\n## Run it\nnpm test' },
+  },
+  billing: {
+    book: 'billing',
+    all: [
+      { ...PROPOSED, whom: 'invoices', part: 'Notes' },
+      note('7', 'A refund needs the id of the first charge.', { part: 'Notes', whom: 'billing (payments, refunds)', from: 'payments', when: '20 Dec' }),
+      note('5', 'A refund goes back to the card it came from.', { part: 'Decisions', whom: 'billing', from: 'billing', when: '20 Dec', state: 'submanager' }),
+      note('3', 'Invoices are never deleted.', { part: 'Decisions', whom: 'billing', when: '9 Dec', state: 'yours', said: 'never delete an invoice' }),
+    ],
+    text: { name: 'MODULE.md', when: '27 Dec', body: '# billing\nTakes the money and gives it back.' },
+  },
+}
+export const BOOKS: BookRow[] = [book('*shared', 3, { old: 1, proposed: 1 }), book('*decisions', 2), book('orders', 3, { old: 1 }), book('payments', 1, { lead: 'billing' }), book('billing', 3, { module: true, proposed: 1 })]
+export const LATEST: LatestRow[] = [
+  { book: '*decisions', ref: '5', says: 'Old discount codes stay valid until 31 January.', when: '18:20', proposed: false },
+  { book: 'payments', ref: '9', says: PROPOSED.says, when: '17:31', proposed: true },
+  { book: 'billing', ref: 'd5', says: 'A refund goes back to the card it came from.', when: '20 Dec', proposed: false },
+]

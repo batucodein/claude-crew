@@ -4,14 +4,14 @@ import type { EngineInterface, Register, Timer, TurnUsage } from 'claude-code'
 import { ASK_ENDED, NO_AGAIN, NO_TERMINAL, askFailure, askLabels, clearAsk, commandAnswer, commandAsk, compactAsk, dismissed, dropAsk, ownAsk, syncLabels, syncPicked, unasked } from '../src/core/asks'
 import type { Ask } from '../src/core/asks'
 import { DUST, contextPercent } from '../src/core/books'
-import { CHANGE_REFUSALS, COMMAND_REFUSALS, TYPED_BY_BOSS, after, asksFirst, bringFile, commandFailed, modelsOwnCall, ranLine, readCommand, silentRun, typedByPerson } from '../src/core/commands'
+import { CHANGE_REFUSALS, COMMAND_REFUSALS, HELP, TYPED_BY_BOSS, after, asksFirst, bringFile, commandFailed, deskHead, modelsOwnCall, ranLine, readCommand, readFire, readHand, readHire, readMove, readNote, readNotes, readSubmanager, silentRun, typedByPerson } from '../src/core/commands'
 import type { CommandRead, NotHis } from '../src/core/commands'
 import { amountRefusal, limitOf, remoteEnv } from '../src/core/config'
-import { CLOSING_WORD, COPY_SESSION, DEV_TOOLS, LIMIT_CUT, MANAGER_TOOLS, MEMBER_TOOLS, NESTED_SESSION, NOT_SENT, managerRules } from '../src/core/frames'
+import { CLOSING_WORD, COPY_SESSION, DEV_TOOLS, LIMIT_CUT, MANAGER_TOOLS, MEMBER_TOOLS, NESTED_SESSION, NOT_SENT, SUB_TOOLS, managerRules } from '../src/core/frames'
 import type { ToolSpec } from '../src/core/frames'
 import type { AllowAsked } from '../src/core/gear'
 import { changesFiles, guardTool } from '../src/core/guard'
-import { brokenLine, wayOut, withMail, withOrdered, withTurn, withTyped, withoutTyped } from '../src/core/golive'
+import { brokenLine, promptOf, wayOut, withMail, withOrdered, withTurn, withTyped, withoutTyped } from '../src/core/golive'
 import { hookedLine, whomText } from '../src/core/harness'
 import { HOOKS_CLOSED, ownTool, whenBroken } from '../src/core/hooks'
 import { SHUT } from '../src/core/kit'
@@ -23,8 +23,10 @@ import { basename, dirname, join as joinPath, key } from '../src/core/paths'
 import { PERMISSION_IDS, startMay } from '../src/core/permissions'
 import { FIRE, pasteLine } from '../src/core/remove'
 import { clip, oneLine, uuid, words } from '../src/core/text'
+import { JOIN_WINDOW_MS, SAME_MOMENT_MS, begunWith, holds, plain, seen } from '../src/core/typed'
+import type { Seen } from '../src/core/typed'
 import { MANAGER, PLUGIN } from '../src/core/types'
-import type { GearRow, PaneUi, Reading, Sys, TurnNote, View } from '../src/core/types'
+import type { GearRow, OpenBook, PaneUi, Reading, Sys, TurnNote, View } from '../src/core/types'
 import { OFFICE_ELSEWHERE, statusLine, statusText, windowText } from '../src/core/view'
 import { TERMINAL_MS, WINDOW_BEAT_MS, terminalStarted } from '../src/core/window'
 import { push, startFailed } from '../src/host/change'
@@ -32,6 +34,7 @@ import type { ChangeDeps } from '../src/host/change'
 import { createOffice } from '../src/host/host'
 import type { SessionGear } from '../src/io/gear'
 import type { Office } from '../src/host/host'
+import type { NoteTurn } from '../src/host/notes'
 import { callFor, changedSince, crewAsk, crewsText, deleteCrew, halfQuestion, isCrewName, lookAtCrew, resumeDelete } from '../src/host/remove'
 import { defaultOffice, initOffice, knownCrews, officeLauncher, openOffice } from '../src/host/setup'
 import { checksOf } from '../src/io/checks'
@@ -49,10 +52,13 @@ import { platformOf, pluginFlag } from '../src/io/window'
 import { heldServer, judgePlugin, listedSkills, takeKit } from '../src/member/kit'
 import { createMember } from '../src/member/member'
 import type { MemberSide } from '../src/member/member'
+import { notesActs } from '../src/ui/books'
 import { fieldKey, pickerKey, rowKey, titleKey } from '../src/ui/keys'
 import type { RowKind } from '../src/ui/keys'
 import { drawPane } from '../src/ui/pane'
 import type { PaneActions } from '../src/ui/pane'
+import { placeActs } from '../src/ui/places'
+import type { PlacesPort } from '../src/ui/places'
 import { keysIn, ringIn } from '../src/ui/ring'
 import type { Ring } from '../src/ui/ring'
 import { keptFirst, rightsActs } from '../src/ui/rights'
@@ -73,10 +79,12 @@ const SETTLE_MS = [10, 50, 250] as const
 const TOOL = `mcp__${PLUGIN}__`
 
 // What the pane draws. The office replaces `view` whenever something changes; `pane` is where the boss is in it.
-const viewAtom = atom({ plugin: 'crew', key: 'view' } as const, null as View | null, { shape: 'view-16' })
-const paneAtom = atom({ plugin: 'crew', key: 'pane' } as const, { tab: 'team', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [] } as PaneUi, { shape: 'pane-8' })
+const viewAtom = atom({ plugin: 'crew', key: 'view' } as const, null as View | null, { shape: 'view-17' })
+const paneAtom = atom({ plugin: 'crew', key: 'pane' } as const, { tab: 'team', seat: '', typing: '', amount: '', turn: 0, work: '', instruction: 0, hook: 0, member: '', list: '', page: 0, kept: [], book: '', note: '', picking: null, naming: false, older: 0, leaf: 0 } as PaneUi, { shape: 'pane-9' })
 // What the boss can give a member, as the office last read it for the pane; null until they open a list of it.
 const gearAtom = atom({ plugin: 'crew', key: 'gear' } as const, null as GearRow[] | null, { shape: 'gear-1' })
+// The book that stands open in the tab `notes`, with its name in it; null while none does, or while it is read (`readBook`).
+const notesAtom = atom({ plugin: 'crew', key: 'notes' } as const, null as OpenBook | null, { shape: 'notes-1' })
 // What tells this process's office from any other on the same folder (PROTOCOL 1 One office). Kept in the session's
 // state: a hot reload finds it again, another process that opened the same conversation has its own. A `/clear`
 // empties that state: `afterClear` puts it back.
@@ -94,7 +102,7 @@ const turnAtom = atom({ plugin: 'crew', key: 'turn' } as const, NOTHING_TYPED, {
 type Role = 'inert' | 'manager' | 'member'
 
 // The arguments a crew tool call may carry: everything else on the event is the engine's.
-const TOOL_KEYS = ['kind', 'text', 'to', 're', 'work', 'status', 'category', 'force', 'attach', 'with', 'colleague', 'of', 'purpose', 'stack', 'owns', 'provides', 'consumes', 'ask_me', 'action', 'title', 'period', 'command', 'change', 'note'] as const
+const TOOL_KEYS = ['kind', 'text', 'to', 're', 'work', 'status', 'category', 'force', 'attach', 'with', 'colleague', 'of', 'purpose', 'stack', 'owns', 'provides', 'consumes', 'ask_me', 'action', 'title', 'period', 'command', 'change', 'note', 'says', 'why', 'where', 'for', 'replaces', 'read', 'drop', 'accept', 'refuse', 'what', 'said'] as const
 
 function crewInput(e: object): Record<string, unknown> {
   const from = e as Record<string, unknown>
@@ -120,6 +128,11 @@ function argsOf(e: object): Record<string, unknown> {
  */
 const BOSS_ROWS: ReadonlySet<string> = new Set(['composer', 'bridge', 'sdk', 'unclassified'])
 
+/** The text of a stored row. */
+function textOf(content: readonly { type: string; text?: unknown }[]): string {
+  return content.flatMap(block => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : [])).join('\n')
+}
+
 /** What a member reads in place of the engine's notification about a background task its last run left behind. */
 const ENDED_TASK = '(A background task of your last turn ended with that turn.)'
 
@@ -128,8 +141,6 @@ function specOf(tools: readonly ToolSpec[], name: string): { description: string
 
   return { description: spec?.description ?? name, inputSchema: spec?.inputSchema ?? { type: 'object', properties: {} } }
 }
-
-const HELP = 'init <product> [folder] · open <product|folder> · delete <product|folder> · hire <path> [name] · hire --custom <name> <job> · fire · bring · set · permissions [name] · catalog [word] · allow <name> <item …> · deny <name> <item …> · fetch [on|off] · sync <name> [later|done|off] · pause · resume · run · stop · talk · compact · clear · budget · close · limit · spend · instruct · instructions · uninstruct · hook · hooks · unhook · changes · back · now · status'
 
 const CLOSED = 'The crew guard could not check this call; nothing was run.'
 
@@ -176,8 +187,12 @@ type State = {
   worked: boolean
   /** The manager: prompts of the boss's own that entered where prompts enter, with an origin the engine attests, and that no turn of their own has carried. */
   typed: Seen[]
+  /** The manager: what the boss typed that is in the running turn of the main loop: an order that is sent in it keeps these words with its work item (PROTOCOL 21). */
+  carried: string[]
   /** The manager: prompts the engine stored in a running turn (`queued_command` rows of an origin that can be the boss's). */
   stored: Seen[]
+  /** The manager: prompts of such an origin the engine stored since the last turn began: those the next one begins with. */
+  ahead: Seen[]
   /**
    * The seat's spend limit, as the turn in progress is held to it: what the session had cost when the main loop's
    * turn began (`base`) and what the seat had left of its limit then (`left`). It judges every step, a subagent's
@@ -199,6 +214,14 @@ type State = {
   closing: Promise<void> | undefined
   /** The manager: the engine is compacting this conversation because the mod asked it to. One at a time. */
   compacting?: boolean
+  /** The manager: the crew's lists were put back into the conversation in its last compaction. */
+  putBack: boolean
+  /** How many compactions the engine has under way that it told of (`session.compact`), a subagent's too. */
+  compacts: number
+  /** The manager: the last prompts the boss typed, whole: `turnAtom` keeps the start of each, and their words are looked for in all of it. */
+  whole: string[]
+  /** The pane: which reading of the open book is the newest, and what the view said of the books when it was made. */
+  shelf: { turn: number; seen: string }
   /**
    * This session has no seat and does no work: every step is answered here with this line, and `/crew` makes nothing.
    * It was started from inside a member's run (it carries the run's mark), or it is a background session with a
@@ -230,8 +253,12 @@ type State = {
   chain: Chain | undefined
   /** The manager: what the boss's last press in the pane's tab `permissions` gave, for a second press on the same line to take back. */
   rights: RightsPort['memo']
+  /** The manager: the last box of a submanager's members that was pressed, for a second press on it to take back. */
+  places: PlacesPort['memo']
   /** The pane: the last press that hands the keyboard on. It is over once the button it asks for is drawn and has it. */
   handing?: Promise<void>
+  /** The questions of the pane that stand open, by their text (`asked`). */
+  questions: Set<string>
   keyboard: Keyboard
   /** What Crew has under way in this session that a load of new code would cut off: commands, tool calls, questions, prompts on their way in. */
   open: number
@@ -295,9 +322,6 @@ const SHELLS: ReadonlySet<string> = new Set(['Bash', 'PowerShell', 'Monitor'])
 
 /** How often a member's own window reads the team again while its pane is placed (design E21). */
 const WATCH_MS = 3000
-
-/** A text and when it was seen. */
-type Seen = { text: string; at: number }
 
 /**
  * What the engine says this session has cost and holds: the manager's own figures for the books (its context on its
@@ -399,6 +423,8 @@ async function compactManager($: EngineInterface, st: State): Promise<{ text: st
 
     if (stopped !== undefined) return { text: stopped, limit: true }
 
+    st.putBack = false
+
     const done = await $.session.compact()
 
     if (done.skip !== undefined) return { text: `manager: not compacted: ${oneLine(done.skip, 120)}` }
@@ -408,7 +434,7 @@ async function compactManager($: EngineInterface, st: State): Promise<{ text: st
 
     if (after > 0) reading.contextTokens = after
 
-    st.office.reading(reading)
+    st.office.reading(reading, st.putBack)
 
     const percent = after > 0 ? contextPercent(after, reading.contextWindow, null) : null
 
@@ -476,8 +502,16 @@ async function compactAsked($: EngineInterface, st: State): Promise<string> {
  * A question of the pane, put to the boss in the engine's dialog with `labels` as its answers (two to four): what he
  * answered, a label or a text of his own, or undefined for a dialog he closed. A question that could not be put to
  * him is said in a toast (`undone`: what was not done, as `orders: not compacted`) and is undefined too. Never rejects.
+ * One that stands open is not put again: of two quick presses the second would ask behind the first, and by then nobody
+ * knows any more where the keyboard was.
  */
 async function asked($: EngineInterface, st: State, question: string, labels: string[], undone: string): Promise<string | undefined> {
+  const stood = st.keyboard.on
+
+  if (st.questions.has(question)) return undefined
+
+  st.questions.add(question)
+
   try {
     return await whole(st, () => $.ui.ask(question, labels))
   } catch (error) {
@@ -488,6 +522,25 @@ async function asked($: EngineInterface, st: State, question: string, labels: st
     }
 
     return undefined
+  } finally {
+    st.questions.delete(question)
+    if (stood !== undefined) await Promise.race([backInPane($, st, stood), $.clock.sleep(HAND_MS)]).catch(() => undefined)
+  }
+}
+
+/**
+ * The engine gives the keyboard to the prompt when a question is closed. Whoever pressed a button of the pane with it gets it
+ * back on that button, or on the one that stands for it by now. The answer can be there before the question is off the screen, and
+ * until then the engine refuses it; so it does where something was typed meanwhile.
+ */
+async function backInPane($: EngineInterface, st: State, stood: Ring): Promise<void> {
+  for (const ms of SETTLE_MS) {
+    await $.clock.sleep(ms)
+    await $.ui.open({ id: PANE, title: st.office === undefined ? 'Crew' : `Crew · ${st.office.view().product}`, focus: true })
+
+    const to = ringIn(stood, st.keyboard.keys)
+
+    if (to === undefined || (await toButton($, st, to.key))) return
   }
 }
 
@@ -753,6 +806,7 @@ async function look($: EngineInterface, st: State, win: Window): Promise<void> {
     if (drawn !== st.drawn) {
       st.drawn = drawn
       await update($, viewAtom, () => seen.view)
+      await followBook($, st, seen.view)
     }
 
     if (seen.waiting !== st.status) {
@@ -986,6 +1040,33 @@ async function spentOut($: EngineInterface, st: State): Promise<boolean> {
   }
 }
 
+/** Reads the book that stands open for the pane (`crew/notes`). Of two readings the newer one counts. Never rejects. */
+async function readBook($: EngineInterface, st: State): Promise<void> {
+  const turn = ++st.shelf.turn
+
+  try {
+    const { book } = await read($, paneAtom)
+    const found = book === '' ? undefined : await (st.office?.book(book) ?? st.window?.side.book(book))
+
+    if (st.shelf.turn === turn) await update($, notesAtom, () => found ?? null)
+  } catch {
+    // The next change of the books reads it again.
+  }
+}
+
+/** The view was drawn anew: when anything of the books changed in it, the one that stands open is read again. Never rejects. */
+async function followBook($: EngineInterface, st: State, view: View): Promise<void> {
+  const seen = JSON.stringify([view.books, view.latest, view.broken])
+
+  if (st.shelf.seen === seen) return
+
+  st.shelf.seen = seen
+
+  const { book } = await read($, paneAtom)
+
+  if (book !== '') void readBook($, st)
+}
+
 // Pushes the office's view to the pane and the status line; calls that arrive while one runs fold into one more.
 async function redraw($: EngineInterface, st: State): Promise<void> {
   if (st.office === undefined) return
@@ -1009,6 +1090,7 @@ async function redraw($: EngineInterface, st: State): Promise<void> {
       if (drawn !== st.drawn) {
         st.drawn = drawn
         await update($, viewAtom, () => view)
+        await followBook($, st, view)
       }
 
       if (status !== st.status) {
@@ -1395,6 +1477,7 @@ async function becomeManager($: EngineInterface, st: State, officeDir: string, m
   st.mail = [...(note.mail ?? [])]
   st.midTurn = (await inTurn($)) ?? note.turn !== undefined
   st.his = st.midTurn && note.his === true
+  st.carried = st.his ? note.typed.slice(-1).map(one => one.text) : []
   if (!st.midTurn && note.turn !== undefined) await noteTurn($, was => withTurn(was, undefined))
   // The prompt he sent in the moment of the load: its turn has yet to begin here.
   if (!st.his && note.at !== undefined && at - note.at < LANDED_MS) st.typed = note.typed.slice(-1).map(one => ({ text: one.text, at }))
@@ -1466,6 +1549,8 @@ async function becomeManager($: EngineInterface, st: State, officeDir: string, m
   await $.tool.register({ name: 'spend', ...specOf(MANAGER_TOOLS, 'spend'), isDeferred: false })
   await $.tool.register({ name: 'command', ...specOf(MANAGER_TOOLS, 'command'), isDeferred: false })
   await $.tool.register({ name: 'change', ...specOf(MANAGER_TOOLS, 'change'), isDeferred: false })
+  await $.tool.register({ name: 'note', ...specOf(MANAGER_TOOLS, 'note'), isDeferred: false })
+  await $.tool.register({ name: 'decide', ...specOf(MANAGER_TOOLS, 'decide'), isDeferred: false })
 
   if (st.midTurn) void watchTurn($, st)
 
@@ -1508,10 +1593,14 @@ async function becomeMember($: EngineInterface, st: State, officeDir: string, se
   // which the office reads. A session a person sits at (the member's own window) gets a transcript line.
   st.hooks = createHooks({ sys, office: officeDir, seat, closed: true, apart: side.isDev(), line: line => (isHosted ? appendHookLine(sys, officeDir, seat, line) : $.ui.log(line.line)) })
 
-  await $.tool.register({ name: 'send', ...specOf(MEMBER_TOOLS, 'send'), isDeferred: false })
+  await $.tool.register({ name: 'send', ...specOf(side.isSub() ? SUB_TOOLS : MEMBER_TOOLS, 'send'), isDeferred: false })
 
   if (side.isDev()) await $.tool.register({ name: 'release', ...specOf(DEV_TOOLS, 'release'), isDeferred: false })
   else await $.tool.register({ name: 'card', ...specOf(MEMBER_TOOLS, 'card'), isDeferred: false })
+
+  await $.tool.register({ name: 'note', ...specOf(side.isSub() ? SUB_TOOLS : MEMBER_TOOLS, 'note'), isDeferred: false })
+  // A submanager decides about its module, too (PROTOCOL 21).
+  if (side.isSub()) await $.tool.register({ name: 'decide', ...specOf(SUB_TOOLS, 'decide'), isDeferred: false })
 
   await meterOn($, st)
 
@@ -1701,32 +1790,15 @@ function leave(st: State): void {
   st.mail = []
   st.typed = []
   st.stored = []
+  st.ahead = []
   st.drawn = ''
+  st.shelf.seen = ''
+  st.whole = []
   st.shelved = undefined
   st.his = false
   st.saidNo = false
   st.midTurn = false
   endChain(st)
-}
-
-/** How long a typed prompt and a stored row are looked for in each other: the engine folds a prompt in at the turn's next tool round, seconds after Enter. */
-const JOIN_WINDOW_MS = 5 * 60_000
-
-/** How much earlier than his note the engine's row of the same prompt can be stored: with `-p` both happen in one moment. */
-const SAME_MOMENT_MS = 2000
-
-const plain = (text: string): string => text.replace(/\s+/g, ' ').trim()
-
-/** The last eight seen within the window, with one more. */
-function seen(list: Seen[], text: string, now: number): Seen[] {
-  return [...list.filter(one => now - one.at < JOIN_WINDOW_MS), { text, at: now }].slice(-8)
-}
-
-/** The row holds the prompt: its first line stands on a line of its own (as the engine writes a prompt it folds in), and all of it is there. */
-function holds(row: string, text: string): boolean {
-  const first = text.split('\n')[0]?.trim() ?? ''
-
-  return first !== '' && row.split('\n').some(line => line.trim() === first) && plain(row).includes(plain(text))
 }
 
 /**
@@ -1759,6 +1831,7 @@ function join($: EngineInterface, st: State, now: number): void {
 
   if (runtime.managerBusy) {
     st.his = true
+    st.carried = [...st.carried, pair.one.text]
     void noteTurn($, was => withTurn(was, { by: 'boss', his: true }))
     // A prompt he sent before he said no is no answer to the question: only one typed after it lifts the no.
     // (A prompt sent before the question came up is earlier than his answer by the time he took to read it.)
@@ -1823,6 +1896,8 @@ async function ensureRole($: EngineInterface, st: State): Promise<void> {
  */
 async function afterClear($: EngineInterface, st: State, id: string): Promise<void> {
   if (st.role === 'manager') {
+    // Its system prompt has the manager rules already (`Office.began`).
+    st.office?.began(id)
     if (st.nonce !== '') await update($, nonceAtom, () => st.nonce)
     if (st.terminal) await update($, terminalAtom, () => true)
 
@@ -1834,6 +1909,12 @@ async function afterClear($: EngineInterface, st: State, id: string): Promise<vo
     st.drawn = ''
     if (st.window !== undefined) await look($, st, st.window)
   }
+}
+
+/** The conversation goes on under its id without all it was given (`/rewind`): the next prompt brings the lists, the rules and the boss's instructions again. */
+async function giveAgain(st: State, id: string): Promise<void> {
+  st.office?.rewound(id)
+  await st.member?.rewound()
 }
 
 /**
@@ -1879,15 +1960,48 @@ async function crewCommand($: EngineInterface, st: State, office: Office, args: 
       return model ? office.status() : statusText(office.view())
 
     case 'hire': {
-      const custom = rest[0] === '--custom'
+      // The job is the rest of the line after `hire --custom <name>`, and after `--under <submanager>` there, as typed.
+      if (rest[0] === '--custom') {
+        const [, name, , under] = deskHead(rest)
 
-      // The job is the rest of the line after `hire --custom <name>`, as typed.
-      return custom ? await office.hire({ custom: true, ...(rest[1] === undefined ? {} : { name: rest[1] }), job: after(args, 3), cwd: st.cwd }) : await office.hire({ ...(rest[0] === undefined ? {} : { path: rest[0] }), ...(rest[1] === undefined ? {} : { name: rest[1] }), cwd: st.cwd })
+        return office.hire({ custom: true, ...(name === undefined ? {} : { name }), ...(under === undefined ? {} : { under }), job: after(args, 1 + deskHead(rest).length), cwd: st.cwd })
+      }
+
+      const read = readHire(rest)
+
+      if ('error' in read) return read.error
+
+      const [path, as] = read.words
+
+      return office.hire({ ...(path === undefined ? {} : { path }), ...(as === undefined ? {} : { name: as }), ...(read.under === undefined ? {} : { under: read.under }), cwd: st.cwd })
+    }
+
+    // Positions (PROTOCOL 21). Typing it is the yes: nothing is lost by any of them.
+    case 'submanager': {
+      const read = readSubmanager(rest)
+
+      return 'error' in read ? read.error : office.submanager(read.name, read.members)
+    }
+
+    case 'move': {
+      const read = readMove(rest)
+
+      return 'error' in read ? read.error : office.move(read.members, read.to)
+    }
+
+    case 'hand': {
+      const read = readHand(rest)
+
+      return 'error' in read ? read.error : office.hand(read.member, read.work)
     }
 
     // The tool has asked by now, and runs it itself (`commandCall`): this is the typed way alone.
     case 'fire': {
-      const asked = await office.fire(name)
+      const read = readFire(rest)
+
+      if ('error' in read) return read.error
+
+      const asked = await office.fire(name, read.to)
 
       if ('said' in asked) return asked.said
 
@@ -1957,8 +2071,13 @@ async function crewCommand($: EngineInterface, st: State, office: Office, args: 
     case 'budget':
       return office.budget(name, Number((rest[1] ?? '').replace('+', '')))
 
-    case 'close':
-      return office.close(name)
+    // The tool's second call closes over those who still work on it; whoever types it is asked.
+    case 'close': {
+      const ask = model ? undefined : office.closeAsk(name)
+      const no = ask === undefined ? undefined : await sure($, st, ask, `${name} is not closed`)
+
+      return no ?? (await office.close(name, !model))
+    }
 
     case 'limit':
       return office.limit(name, rest[1] ?? '')
@@ -1979,6 +2098,36 @@ async function crewCommand($: EngineInterface, st: State, office: Office, args: 
       const no = ask === undefined ? undefined : await sure($, st, ask, `instruction ${name} is not dropped`)
 
       return no ?? (await office.uninstruct(name))
+    }
+
+    // The memory (PROTOCOL 22).
+    case 'notes': {
+      const read = readNotes(rest)
+
+      return 'error' in read ? read.error : office.notes(read.book)
+    }
+
+    case 'sheet':
+      return office.sheet()
+
+    case 'share':
+    case 'refuse': {
+      const read = readNote(sub, rest)
+
+      if ('error' in read) return read.error
+
+      const seat = 'seat' in read.book ? read.book.seat : read.book.list
+
+      return sub === 'share' ? office.shareNote(seat, read.n) : office.refuseNote(seat, read.n)
+    }
+
+    // As `fire`: the tool has asked by now, and runs it itself (`commandCall`).
+    case 'drop': {
+      const asked = await dropOf(office, rest)
+
+      if ('said' in asked) return asked.said
+
+      return (await sure($, st, asked.ask, 'nothing was dropped')) ?? (await asked.go())
     }
 
     // G8. Everything after `hook` is the office's to read, as typed: the command keeps its quotes and its spaces.
@@ -2008,6 +2157,13 @@ async function crewCommand($: EngineInterface, st: State, office: Office, args: 
     default:
       return HELP
   }
+}
+
+/** `/crew drop …`: the question before a note goes, or why there is none. */
+async function dropOf(office: Office, rest: string[]): ReturnType<Office['dropNote']> {
+  const read = readNote('drop', rest)
+
+  return 'error' in read ? { said: read.error } : office.dropNote(read.book, read.n)
 }
 
 /**
@@ -2042,6 +2198,30 @@ function hisTurn(st: State, agentId: string | undefined, raisedBy: string): { of
   if (runtime.turnOrigin === 'office') return { not: 'mail' }
 
   return st.his ? { office } : { not: 'prompt' }
+}
+
+/** The last prompts the boss typed in the manager's conversation, whole where this load of the code saw them (`State.whole`). */
+async function typedNow($: EngineInterface, st: State): Promise<string[]> {
+  const { typed } = await read($, turnAtom).catch(() => NOTHING_TYPED)
+
+  return typed.map(one => st.whole.findLast(text => promptOf(text) === one.text) ?? one.text)
+}
+
+/** A call of the tool `note` or `decide`. The boss's words count only in a turn that holds a prompt of theirs. */
+async function noteCall($: EngineInterface, st: State, tool: 'note' | 'decide', e: object & { agentId?: string | undefined }, raisedBy: string): Promise<string> {
+  const input = crewInput(e)
+  const agent = !modelsOwnCall(e.agentId, raisedBy)
+  const { office, member } = st
+
+  if (office !== undefined) {
+    const his = 'office' in hisTurn(st, e.agentId, raisedBy)
+    const { managerBusy, turnOrigin } = office.input().runtime
+    const by: NoteTurn = { typed: his ? await typedNow($, st) : [], turn: his ? 'boss' : managerBusy && turnOrigin === 'office' ? 'mail' : '', agent }
+
+    return whole(st, () => office[tool](input, by))
+  }
+
+  return member === undefined ? 'This session is not on a crew.' : member[tool](input, { typed: agent ? [] : member.words(), agent })
 }
 
 /**
@@ -2094,9 +2274,9 @@ async function commandCall($: EngineInterface, st: State, e: object & { agentId?
 
     // What `allow` would open stands under the question. One that would change nothing, or that names what is not
     // there, is answered as the command would answer it, and nothing is asked.
-    // Under `set` it says the same of a setting that opens something. What deletes has a question of its own, the one it has typed.
+    // Of a change of position it says what stays as it is. Under `set` it says the same of a setting that opens something. What deletes has a question of its own, the one it has typed.
     const [, name = '', ...rest] = words(read.args)
-    const leaving = read.sub === 'fire' ? await office.fire(name) : undefined
+    const leaving = read.sub === 'fire' ? await office.fire(name, rest[0]) : read.sub === 'drop' ? await dropOf(office, [name, ...rest]) : undefined
 
     if (leaving !== undefined && 'said' in leaving) return leaving.said
 
@@ -2110,7 +2290,8 @@ async function commandCall($: EngineInterface, st: State, e: object & { agentId?
     }
 
     const own = leaving?.ask ?? (await deleteAsk(office, read.sub, name))
-    const facts = read.sub === 'allow' ? await office.allowFacts(words(read.args).slice(1)) : { lines: read.sub === 'set' ? await office.setFacts(name, rest) : await office.changeFacts(read.sub) }
+    const placed = read.sub === 'submanager' || read.sub === 'move' || read.sub === 'hand' || read.sub === 'hire'
+    const facts: { error: string } | { lines: string[]; asked?: AllowAsked } = read.sub === 'allow' ? await office.allowFacts(words(read.args).slice(1)) : placed ? await office.placeFacts(read.sub, words(read.args).slice(1)) : { lines: read.sub === 'set' ? await office.setFacts(name, rest) : await office.changeFacts(read.sub) }
 
     if ('error' in facts) return facts.error
     // Looking a name up may take seconds.
@@ -2147,7 +2328,7 @@ async function commandCall($: EngineInterface, st: State, e: object & { agentId?
       return answer
     }
 
-    return await ranForBoss($, st, office, read, true, 'asked' in facts ? facts.asked : undefined)
+    return await ranForBoss($, st, office, read, true, facts.asked)
   } finally {
     answered()
   }
@@ -2190,14 +2371,16 @@ function slipped({ keyboard }: State, element: string): boolean {
   return keyboard.on !== undefined && keyboard.on.key !== element && (keyboard.settling || !inPlace(keyboard))
 }
 
-/** Moves the keyboard to a button of the pane. A refusal means that the pane does not have it, as after a click: it is not taken from where it is. */
-async function toButton($: EngineInterface, st: State, key: string): Promise<void> {
+/** Moves the keyboard to a button of the pane: whether it is there now. A refusal means that the pane does not have it, as after a click: it is not taken from where it is. */
+async function toButton($: EngineInterface, st: State, key: string): Promise<boolean> {
   st.keyboard.moving += 1
 
   try {
     const done = await $.ui.focus({ requestId: PANE, key })
 
     if (done.deny === undefined) standOn(st, key)
+
+    return done.deny === undefined
   } finally {
     st.keyboard.moving -= 1
     giveUp(st.keyboard)
@@ -2264,7 +2447,7 @@ async function keepKeyboard($: EngineInterface, st: State): Promise<void> {
 }
 
 export const register: Register = on => {
-  const st: State = { role: 'inert', keyboard: { keys: [], lost: false, settling: false, moving: 0, drawing: 0, kept: 0, wake: () => undefined }, sys: undefined, loop: work => work(), office: undefined, member: undefined, hooks: undefined, hosted: false, cwd: '', mail: [], drawing: false, drawAgain: false, drawn: '', status: undefined, load: newLoad(), nonce: '', decidedFor: '', cleared: false, alone: false, worked: false, typed: [], stored: [], terminal: false, hiddenAt: undefined, meter: undefined, cut: false, costless: false, interactive: false, window: undefined, closing: undefined, his: false, turns: 0, saidNo: false, saidNoAt: 0, chain: undefined, rights: {}, open: 0, landed: undefined, midTurn: false, checks: undefined, origin: undefined, mine: undefined, starting: undefined, startedAt: 0, kit: undefined, taken: undefined, calls: { told: false, ran: new Set(), stopped: new Set(), judged: new Map() }, broken: undefined }
+  const st: State = { role: 'inert', keyboard: { keys: [], lost: false, settling: false, moving: 0, drawing: 0, kept: 0, wake: () => undefined }, sys: undefined, loop: work => work(), office: undefined, member: undefined, hooks: undefined, hosted: false, cwd: '', mail: [], drawing: false, drawAgain: false, drawn: '', status: undefined, load: newLoad(), nonce: '', decidedFor: '', cleared: false, alone: false, worked: false, typed: [], carried: [], stored: [], ahead: [], questions: new Set(), terminal: false, hiddenAt: undefined, meter: undefined, cut: false, putBack: false, compacts: 0, whole: [], shelf: { turn: 0, seen: '' }, costless: false, interactive: false, window: undefined, closing: undefined, his: false, turns: 0, saidNo: false, saidNoAt: 0, chain: undefined, rights: {}, places: {}, open: 0, landed: undefined, midTurn: false, checks: undefined, origin: undefined, mine: undefined, starting: undefined, startedAt: 0, kit: undefined, taken: undefined, calls: { told: false, ran: new Set(), stopped: new Set(), judged: new Map() }, broken: undefined }
 
   on('session.start', async ($, e, next) => {
     let over = (): void => undefined
@@ -2317,6 +2500,10 @@ export const register: Register = on => {
 
     if (e.source === 'clear') await afterClear($, st, e.session_id).catch(error => st.sys?.log(`after the clear: ${String(error)}`))
 
+    // `/rewind` can also sum up the prompts behind the one he picked, or those before it. The engine raises no
+    // `session.compact` for that, only this start, as it does inside of every compaction.
+    if (e.source === 'compact' && st.compacts === 0) await giveAgain(st, e.session_id).catch(error => st.sys?.log(`after the summary: ${String(error)}`))
+
     return answer
   }).catch(($, e, next) => next(e))
 
@@ -2332,10 +2519,14 @@ export const register: Register = on => {
 
     const { office } = st
 
-    if (office !== undefined) return { result: await whole(st, () => office.send(input, 'office' in hisTurn(st, e.agentId, next.origin.plugin))) }
+    if (office !== undefined) {
+      const his = 'office' in hisTurn(st, e.agentId, next.origin.plugin)
+
+      return { result: await whole(st, () => office.send(input, his, his ? st.carried : [])) }
+    }
 
     if (st.member !== undefined) {
-      const result = await st.member.send(input)
+      const result = await st.member.send(input, !modelsOwnCall(e.agentId, next.origin.plugin))
 
       // A subagent of the member sent it. The main loop has yet to read what that agent hands back: its turn is not
       // ended over a call it did not make (found by the review).
@@ -2368,14 +2559,21 @@ export const register: Register = on => {
     return { result: await whole(st, async () => proof.office.change(crewInput(e), (await read($, turnAtom)).typed)) }
   })
 
+  // The memory (PROTOCOL 22). A subagent works from what its own task told it, and another plugin from who knows what: both
+  // may read, and keep a note of the seat's own.
+  on('tool.call', { tool: `${TOOL}note` }, async ($, e, next) => ({ result: await noteCall($, st, 'note', e, next.origin.plugin) }))
+
+  on('tool.call', { tool: `${TOOL}decide` }, async ($, e, next) => ({ result: await noteCall($, st, 'decide', e, next.origin.plugin) }))
+
   on('tool.call', { tool: `${TOOL}release` }, async ($, e) => ({ result: st.member === undefined ? 'NOT RELEASED: only the member that changes Crew releases.' : await st.member.release(crewInput(e), e.agentId !== undefined) }))
     // The engine ended the call, or its code broke: nothing beneath knows this tool, and the model must not take it for done.
     .catch(() => ({ result: 'NOT RELEASED: the call was ended before the checks were through. Call release again; when that happens twice, report blocked.' }))
 
-  on('tool.call', { tool: `${TOOL}work` }, async ($, e) => {
+  on('tool.call', { tool: `${TOOL}work` }, async ($, e, next) => {
     const { office } = st
+    const typed = 'office' in hisTurn(st, e.agentId, next.origin.plugin) ? st.carried : []
 
-    return { result: office === undefined ? 'Only the manager has work items.' : await whole(st, () => office.work(crewInput(e))) }
+    return { result: office === undefined ? 'Only the manager has work items.' : await whole(st, () => office.work(crewInput(e), typed)) }
   })
 
   on('tool.call', { tool: `${TOOL}status` }, () => ({ result: st.office === undefined ? 'Only the manager sees the team.' : st.office.status() }))
@@ -2634,8 +2832,63 @@ export const register: Register = on => {
   // The engine tells every session to keep a memory folder under `<home>/.claude`, which a member's guard refuses:
   // 540 tokens in every request of a run that can only earn a refusal by following them. A member's memory is its
   // service document. Left out in the member's own window too: the guard refuses the folder there as well, and a
-  // run and a window of one conversation then send the same system prompt.
-  on('prompt.section', { name: 'memory' }, ($, e, next) => (st.role === 'member' ? { text: null } : next(e))).catch(($, e, next) => next(e))
+  // run and a window of one conversation then send the same system prompt. And for the manager: what the crew has to
+  // remember stands in its notes and decisions (PROTOCOL 22), where the boss sees it.
+  on('prompt.section', { name: 'memory' }, async ($, e, next) => {
+    await started($, st)
+
+    return st.role === 'inert' ? next(e) : { text: null }
+  }).catch(($, e, next) => next(e))
+
+  // The other half of it: what that memory holds of the repository comes with the first message, beside the CLAUDE.md
+  // files (measured with a stand-in for the model: each of the two hooks alone leaves the other half in).
+  on('prompt.context', async ($, e, next) => {
+    await started($, st)
+
+    const files = e.instructionFiles?.filter(file => file.kind !== 'memory')
+
+    return st.role === 'inert' || files === undefined || files.length === e.instructionFiles?.length ? next(e) : next({ ...e, instructionFiles: files })
+  }).catch(($, e, next) => next(e))
+
+  // Every compaction of a crew conversation (PROTOCOL 22), whoever asked for it: a summary keeps what it likes of the
+  // crew's lists. The engine makes one by itself (`auto`) in the middle of work, and the rest of that turn would go on
+  // without them: they are put back at once, as one message behind the summary; in a run whatever the trigger. That message
+  // stands on the screen like a prompt somebody typed. So where a person sits, one that was typed or asked for by a button,
+  // while nothing runs, leaves them to the next prompt, beside which nobody sees them.
+  // `precompute` changes nothing yet, and an agent's conversation is not the seat's.
+  on('session.compact', async ($, e, next) => {
+    st.compacts += 1
+
+    const done = await next(e).finally(() => {
+      st.compacts -= 1
+    })
+
+    if (e.trigger === 'precompute' || e.agentId !== undefined || done.skip !== undefined) return done
+
+    try {
+      await ensureRole($, st)
+
+      const later = e.trigger !== 'auto' && !st.hosted
+      const text = await (st.office?.compacted(later) ?? st.member?.compacted(later))
+
+      if (st.office !== undefined) st.putBack = text !== undefined
+
+      return text === undefined || text === '' ? done : { ...done, messages: [...done.messages, { role: 'user' as const, text, toolUses: [] }] }
+    } catch (error) {
+      // Without them now the lists come with the next prompt.
+      st.sys?.log(`after the compaction: ${String(error)}`)
+
+      return done
+    }
+  })
+
+  // `/rewind` takes rows off the end of the conversation and leaves its id, by which the books keep what it was given.
+  // Before the rows go: should they stay after all, it reads the lists twice.
+  on('session.load', async ($, e, next) => {
+    if (e.messages !== undefined) await giveAgain(st, e.id ?? (await $.session.id()))
+
+    return next(e)
+  }).catch(($, e, next) => next(e))
 
   // A prompt of his, from the first moment it is on its way (the outer hook of the two): it is on record for a load of
   // new code that comes in between, and the office asks for no such load before the prompt's turn has begun.
@@ -2653,6 +2906,7 @@ export const register: Register = on => {
       const at = await sys.now()
 
       await noteTurn($, was => withTyped(was, e.text, at))
+      st.whole = [...st.whole, e.text.trim()].slice(-8)
 
       const entered = await next(e)
 
@@ -2691,28 +2945,42 @@ export const register: Register = on => {
     // instructions for the seat beside it, when this conversation has not read them as they are now. Never in a run
     // the office started (the office heads the mail with them), and only where the turn's line can say so.
     //
-    // not run: an instruction as context beside a prompt in a member's own window was never tried in a real session
-    // (how the model reads a block that stands beside the boss's prompt there, and that it arrives once).
-    //
     // G9, G10. The same carrier for what a new conversation is given when its first prompt is typed here and no mail
     // came first: the seat's service document and what the conversation before it left, as one block behind the
     // instructions' own. A prompt that carries neither passes as typed.
     //
-    // not run: the service document as context beside a prompt in a member's own window was never tried either.
+    // Watched in a real window with a stand-in for the model: each arrives once. How a real model takes them there was not.
     if (st.office === undefined && st.window !== undefined && !st.hosted) {
+      // A submanager's own window (PROTOCOL 21, 22): on record before it enters, since its turn may have begun by then.
+      const { side } = st.window
+      const unsaid = side.spoken(e.text, (await st.sys?.now()) ?? 0)
+      const enter = async (as: typeof e): ReturnType<typeof next> => {
+        let passed = false
+
+        try {
+          const entered = await next(as)
+
+          passed = !('drop' in entered && entered.drop !== undefined)
+
+          return entered
+        } finally {
+          if (!passed) unsaid()
+        }
+      }
       const due = await st.window.side.instructed()
       const first = await st.window.side.arriving()
       // The member that changes Crew: its clone is made ready before it reads the first prompt he types here.
       const clone = await st.window.side.typed()
+      // PROTOCOL 22. And what of the memory is new to this conversation, as entries of their own.
+      const noted = await st.window.side.noted()
 
-      if (due === undefined && first === undefined && clone === undefined) return next(e)
-
-      const blocks = [...(due === undefined ? [] : [due.text]), ...(first === undefined || first.text === '' ? [] : [first.text]), ...(clone === undefined ? [] : [clone])]
-      const entered = await next(blocks.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...blocks] })
+      const blocks = [...(due === undefined ? [] : [due.text]), ...(first === undefined || first.text === '' ? [] : [first.text]), ...(noted?.texts ?? []), ...(clone === undefined ? [] : [clone])]
+      const entered = await enter(blocks.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...blocks] })
 
       if (!('drop' in entered && entered.drop !== undefined)) {
         due?.entered()
         first?.entered()
+        noted?.entered()
       }
 
       return entered
@@ -2751,14 +3019,16 @@ export const register: Register = on => {
     }
 
     if (riding.blocks.length === 0) {
-      riding.dropped()
-
       let passed = false
 
       try {
         const entered = await next(e)
 
         passed = true
+        // There can be something to remember where there was nothing to say.
+        if ('drop' in entered && entered.drop !== undefined) riding.dropped()
+        else riding.entered()
+
         await entry(entered)
 
         return entered
@@ -2801,33 +3071,41 @@ export const register: Register = on => {
       if (at >= 0) st.mail = st.mail.slice(at + 1)
 
       // A turn of its own: what the tool `command` knew of the turn before is over. The turn holds a prompt of the
-      // boss's when it is not the office's hand-over and its text is a prompt he typed in the last minutes, as he
-      // typed it (the engine starts a turn with the user's text). A note he typed long ago proves nothing, and
-      // neither does a text that only holds his words among others: a schedule's stored prompt could list the short
-      // answers he gives ("ok") one on each line.
+      // boss's when its text is a prompt he typed in the last minutes, as he typed it (the engine starts a turn with the
+      // user's text), or when the engine stored such a prompt for it: several that waited for the turn before to end enter
+      // together, and the turn is named after the last. A note he typed long ago proves nothing, and neither does a
+      // text that only holds his words among others: a schedule's stored prompt could list the short answers he gives
+      // ("ok") one on each line.
       const now = st.sys === undefined ? 0 : await st.sys.now()
+      const held = begunWith(st.typed, text, now, st.ahead)
 
+      st.ahead = []
       st.turns += 1
       st.saidNo = false
       endChain(st)
-      st.his = at < 0 && st.typed.some(one => now - one.at < JOIN_WINDOW_MS && plain(one.text) !== '' && plain(text) === plain(one.text))
+      st.his = held.length > 0
+      st.carried = held.map(one => one.text)
 
       // A prompt that starts a turn of its own is carried by that turn: it is not waiting to be folded into another.
-      st.typed = st.typed.filter(one => !plain(text).includes(plain(one.text)))
+      st.typed = st.typed.filter(one => !held.includes(one) && !plain(text).includes(plain(one.text)))
       st.midTurn = false
       st.landed?.()
-      await noteTurn($, was => withTurn(withMail(was, st.mail), { by: at >= 0 ? 'office' : 'boss', his: st.his }))
-      st.sys?.log(`turn: ${at >= 0 ? 'office' : 'boss'}`)
+
+      const by = at >= 0 && !st.his ? 'office' : 'boss'
+
+      await noteTurn($, was => withTurn(withMail(was, st.mail), { by, his: st.his }))
+      st.sys?.log(`turn: ${by}`)
       // With what the session has cost so far: the office books what was spent since it last looked. It is told of
       // the turn at once and waits for the engine's figures itself.
       const reading = readingOf($)
 
-      st.office.turnStart(at >= 0 ? 'office' : 'boss', reading)
+      st.office.turnStart(by, reading)
       await meter($, st, reading)
     } else if (e.agentId === undefined && st.member !== undefined) {
       const win = st.window
 
       // The boss's turn in the member's own window: what the session has cost so far is kept for the turn's line.
+      st.member.begins(e.text, (await st.sys?.now()) ?? 0)
       if (win !== undefined) win.base = await costOf($)
 
       await meter($, st, undefined, win?.base)
@@ -2897,12 +3175,16 @@ export const register: Register = on => {
       void noteTurn($, was => withTurn(was, undefined))
       // The tool `command` is closed until the next turn holds a prompt of his; a question still waiting in line ends its wait.
       st.his = false
+      st.carried = []
       endChain(st)
       void compactAfter($, st, reading)
     }
 
     // A member's own window writes a line for each turn of its main loop: the office books it from there.
-    if (e.agentId === undefined && st.window !== undefined) turnLine($, st.window, e.answer, e.usage)
+    if (e.agentId === undefined && st.window !== undefined) {
+      turnLine($, st.window, e.answer, e.usage)
+      st.window.side.ends()
+    }
 
     return next(e)
   })
@@ -2926,16 +3208,34 @@ export const register: Register = on => {
     st.role === 'member' && st.hosted && e.origin.kind === 'task-notification' && !st.worked ? next({ ...e, message: { ...e.message, content: [{ type: 'text', text: ENDED_TASK }] } }) : next(e),
   ).catch(($, e, next) => next(e))
 
+  // The prompts a turn begins with, one row each, stored before it begins (`begunWith`).
+  on('session.append', { door: 'prompt' }, async ($, e, next) => {
+    if (st.sys !== undefined && e.agentId === undefined && BOSS_ROWS.has(e.origin.kind)) {
+      const now = await st.sys.now()
+      const text = textOf(e.message.content)
+
+      if (st.office !== undefined) st.ahead = seen(st.ahead, text, now)
+      st.window?.side.stored(text, now)
+    }
+
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
   // A prompt the boss types while the manager reads team mail does not wait for that turn to end: the engine folds
   // it into the turn and stores it as a row of its own (door `delivery`, an attachment named `queued_command`).
   // That row is half of the evidence that his words are in the turn; the prompt he typed is the other (see `join`).
   on('session.append', { door: 'delivery' }, async ($, e, next) => {
     if (st.office !== undefined && st.sys !== undefined && e.agentId === undefined && e.message.name === 'queued_command' && BOSS_ROWS.has(e.origin.kind)) {
       const now = await st.sys.now()
-      const text = e.message.content.flatMap(block => (block.type === 'text' ? [block.text] : [])).join('\n')
+      const text = textOf(e.message.content)
 
       st.stored = seen(st.stored, text, now)
       join($, st, now)
+    }
+
+    // The same evidence in a member's own window: what is typed there proves what a submanager does with it (PROTOCOL 21, 22).
+    if (st.window !== undefined && st.sys !== undefined && e.agentId === undefined && e.message.name === 'queued_command' && BOSS_ROWS.has(e.origin.kind)) {
+      st.window.side.joined(textOf(e.message.content), await st.sys.now())
     }
 
     return next(e)
@@ -3040,7 +3340,8 @@ export const register: Register = on => {
       if (st.role === 'member') return say('this session is a crew member')
 
       if (sub === 'init') {
-        const folder = rest[1] ?? defaultOffice(st.sys, target)
+        // A path with a space, typed without quotes, is the rest of the line: cut at the space it would name another folder, and the office would be made there.
+        const folder = (rest.length > 2 ? after(e.args, 2) : rest[1]) ?? defaultOffice(st.sys, target)
 
         if (folder === undefined) return say('give a folder: /crew init <product> <folder>')
 
@@ -3108,6 +3409,7 @@ export const register: Register = on => {
     const ui = await read($, paneAtom)
     // Read only where a list of it is drawn: it can be a few hundred names.
     const gear = ui.tab === 'permissions' && ui.list !== '' ? await read($, gearAtom) : null
+    const notes = ui.tab === 'notes' && ui.book !== '' ? await read($, notesAtom) : null
     const tell = (line: Promise<string>): void => void line.then(text => $.ui.toast(text)).catch(() => undefined)
     // `drop` asks what the typed command asks.
     const droppable = async (what: 'instruction' | 'hook', id: number): Promise<boolean> => {
@@ -3153,8 +3455,8 @@ export const register: Register = on => {
     // From a row that opens the keyboard goes to the name at the top of its details, and from there back to the row.
     const opened = (kind: RowKind, id: string | number, open: boolean): Hand => (open ? { key: titleKey(kind, id), show: 'center' } : { key: rowKey(kind, id, false) })
     const act: PaneActions = {
-      tab: tab => moved(was => ({ ...was, tab, typing: '', kept: keptFirst((st.office?.view() ?? view)?.rights.find(one => one.name === was.member)) })),
-      pick: seat => moved(was => ({ ...was, typing: '', seat: was.seat === seat ? '' : seat }), now => opened('seat', seat, now.seat === seat)),
+      tab: tab => moved(was => ({ ...was, tab, typing: '', naming: false, picking: null, kept: keptFirst((st.office?.view() ?? view)?.rights.find(one => one.name === was.member)) })),
+      pick: seat => moved(was => ({ ...was, typing: '', naming: false, picking: null, seat: was.seat === seat ? '' : seat }), now => opened('seat', seat, now.seat === seat)),
       pickWork: work => moved(was => ({ ...was, work: was.work === work ? '' : work }), now => opened('work', work, now.work === work)),
       pickInstruction: id => moved(was => ({ ...was, instruction: was.instruction === id ? 0 : id }), now => opened('instruction', id, now.instruction === id)),
       // What `/crew uninstruct <id>` does (G7).
@@ -3167,7 +3469,8 @@ export const register: Register = on => {
       // opens then: the list `other…` was picked from.
       typing: what =>
         moved(
-          was => ({ ...was, typing: what, amount: '', turn: was.turn + (what === '' ? 0 : 1) }),
+          // One field at a time: both take what is typed from the same place.
+          was => ({ ...was, typing: what, naming: false, amount: '', turn: was.turn + (what === '' ? 0 : 1) }),
           now => (now.seat === '' ? undefined : what !== '' ? { key: fieldKey(now.seat, what) } : ui.typing === '' ? undefined : { key: pickerKey(now.seat, ui.typing, now.turn) }),
         ),
       // An amount the setting cannot have leaves the field open: what was typed is still there to be corrected.
@@ -3238,8 +3541,33 @@ export const register: Register = on => {
       noSync: seat => st.office !== undefined && answered(st.office.coreSync(seat, ['off'])),
       hire: path => st.office !== undefined && tell(st.office.hire({ path, cwd: st.cwd })),
       budget: (work, extra) => st.office !== undefined && tell(st.office.budget(work, extra)),
-      close: work => st.office !== undefined && tell(st.office.close(work)),
+      // Asks when somebody still works on it (PROTOCOL 21).
+      close: work => {
+        const ask = st.office?.closeAsk(work)
+
+        void (ask === undefined ? Promise.resolve(true) : confirmed($, st, ask, `${work} is not closed`)).then(yes => yes && st.office !== undefined && tell(st.office.close(work, true)))
+      },
       changeNow: () => st.office !== undefined && tell(st.office.changeNow()),
+      // Positions (PROTOCOL 21): what `/crew move`, `submanager`, `hand` and `fire` do.
+      ...placeActs({
+        office: () => st.office,
+        view: () => st.office?.view() ?? view ?? undefined,
+        moved,
+        told: answered,
+        asked: (question, labels, undone) => asked($, st, question, labels, undone),
+        confirmed: (ask, undone) => confirmed($, st, ask, undone),
+        running: (name, go) => firing($, st, name, go),
+        memo: st.places,
+      }),
+      // The tab `notes` (PROTOCOL 22): what `/crew share`, `/crew refuse` and `/crew drop` do. Only the last asks.
+      ...notesActs({
+        office: () => st.office,
+        moved,
+        show: key => void $.ui.scroll({ in: PANE, to: { key }, block: 'nearest' }).catch(() => undefined),
+        read: () => void readBook($, st),
+        told: line => $.ui.toast(line),
+        sure: (ask, undone) => confirmed($, st, ask, undone),
+      }),
       // The tab `permissions`: a press gives or takes at once, what `/crew allow` and `/crew deny` do. It asks nothing.
       ...rightsActs({
         office: () => st.office,
@@ -3254,7 +3582,7 @@ export const register: Register = on => {
 
     // Only the session that runs the office can change the team: any other draws it view only (design E16), a
     // member's own window and a second terminal whose office looks on while another one holds the folder.
-    const drawn = drawPane($.ui.resolve(e), view ?? undefined, ui, act, e.props.bodyColumns, e.props.scroll.bodyRows, st.office === undefined || view?.halted === OFFICE_ELSEWHERE, gear)
+    const drawn = drawPane($.ui.resolve(e), view ?? undefined, ui, act, e.props.bodyColumns, e.props.scroll.bodyRows, st.office === undefined || view?.halted === OFFICE_ELSEWHERE, gear, notes)
 
     follow(st, keysIn(drawn), e.props.isFocused)
 

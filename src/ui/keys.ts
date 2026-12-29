@@ -7,7 +7,7 @@
 // these keys says what the press changes: whether the row is open, or which page of the list is drawn.
 
 /** The rows that open under themselves, one at a time, so that opening one closes another above it. */
-export type RowKind = 'seat' | 'work' | 'instruction' | 'hook' | 'rights'
+export type RowKind = 'seat' | 'work' | 'instruction' | 'hook' | 'rights' | 'book' | 'note' | 'latest'
 
 export function rowKey(kind: RowKind, id: string | number, open: boolean): string {
   return `${kind}:${id}${open ? ':open' : ''}`
@@ -26,11 +26,16 @@ export function fieldKey(seat: string, what: 'limit' | 'compactat'): string {
   return `field:${what}:${seat}`
 }
 
+/** The field in which the name of a new submanager is typed, in the place of the picker `Under` of the open seat. */
+export function nameKey(seat: string): string {
+  return `naming:${seat}`
+}
+
 /**
  * A picker of the open seat. `turn`: how often a field was opened in the place of one. The engine shows what was picked last until another
  * value is drawn, so a picker that comes back under its old key would read `other…`.
  */
-export function pickerKey(seat: string, what: 'model' | 'effort' | 'limit' | 'compactat' | 'ask', turn = 0): string {
+export function pickerKey(seat: string, what: 'model' | 'effort' | 'limit' | 'compactat' | 'ask' | 'under', turn = 0): string {
   return `${what}:${seat}${turn > 0 ? `:${turn}` : ''}`
 }
 

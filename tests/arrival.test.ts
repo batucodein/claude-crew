@@ -12,6 +12,7 @@ import type { CrewFile, Envelope, Member, SeatRecord, SeatStats, WindowLine } fr
 import { arrivedInWindow, windowLineOf, windowLines, withWindowLine } from '../src/core/window'
 import { loadHost, newHost, readServiceDoc, saveHost, serviceDocPath } from '../src/io/office'
 import { fakeSys } from './helpers/fakesys'
+import { KEEP } from './helpers/lines'
 
 // What a member's new conversation is given (G9, G10): the two texts as the pure code writes them, where they stand
 // in a frame, the two fields that remember them (a seat's `arrival` in host.json, `arrival` on a line of a member's
@@ -230,23 +231,25 @@ describe('where the parts stand in a frame (G7, G9, G10)', () => {
 
     expect(frame).toBe(
       [
-        "[crew] the boss's instructions for you (they hold until he changes them)\n  1. Never change a file under migrations/.",
+        "[crew] the boss's instructions for you (they hold until the boss changes them)\n  1. Never change a file under migrations/.",
         LEFT,
         '[crew] your earlier conversation is gone. Your service document and your open orders:\n--- your service document\n  # orders\n  Takes orders.',
         '#m1 order from manager · W-3\n  Build the endpoint.',
         '[crew] 1 message',
         '#pa1 ask from payments — answer with send kind=reply re=pa1\n  Which currency?',
-        '[crew] Work the boss did with a member himself',
+        KEEP,
+        '[crew] Work the boss did with a member directly',
         '#o9 notice from office\n  orders worked with the boss directly (1 turn): Fixed. · files changed',
         '[crew] directory\n  orders — (no card yet)\n  web — (no card yet)\n  backlog — (no card yet)\n  manager — plans and coordinates',
       ].join('\n\n'),
     )
     expect(heads(frame).filter(line => line.startsWith('[crew]'))).toEqual([
-      "[crew] the boss's instructions for you (they hold until he changes them)",
+      "[crew] the boss's instructions for you (they hold until the boss changes them)",
       '[crew] left by your last conversation (2026-11-25)',
       '[crew] your earlier conversation is gone. Your service document and your open orders:',
       '[crew] 1 message',
-      '[crew] Work the boss did with a member himself',
+      KEEP,
+      '[crew] Work the boss did with a member directly',
       '[crew] directory',
     ])
   })
@@ -342,6 +345,9 @@ describe('that a conversation is new, in the books and on a window’s line (G9,
 
   test('a line says that its prompt was the first of a new conversation with `arrival: true`, and with nothing else; it is written with the line and read back', () => {
     expect(windowLineOf({ ...line, arrival: true })).toEqual({ ...line, arrival: true })
+    // What the prompt gave of the memory stands beside it, by its digest; an empty or a wrong one says nothing.
+    expect(windowLineOf({ ...line, notes: 'billing|0123456789abcdef' })).toEqual({ ...line, notes: 'billing|0123456789abcdef' })
+    for (const odd of ['', 7, null, true, ['x']]) expect(windowLineOf({ ...line, notes: odd })).toEqual(line)
 
     for (const odd of [false, 'true', 1, null, {}]) expect(windowLineOf({ ...line, arrival: odd })).toEqual(line)
 

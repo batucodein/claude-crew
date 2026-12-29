@@ -3,10 +3,12 @@
 // every text the boss reads about it. Pure: nothing is looked at or deleted here (src/io/remove.ts, src/host/remove.ts).
 
 import type { Ask } from './asks'
+import { gaveOf, leadName, membersOf } from './circles'
 import { branchPrefix, shownName, sortUntracked } from './copies'
 import { safeLine } from './harness'
 import { isUnder, join, key } from './paths'
-import type { DirEntry } from './types'
+import { ONBOARD } from './types'
+import type { CrewFile, DirEntry, Ledger } from './types'
 
 // ---------------------------------------------------------------------------------------------------------------
 // What is Crew's in an office folder
@@ -35,7 +37,7 @@ export function isDropped(entry: DirEntry): boolean {
 }
 
 /** The folders of an office that are looked into to tell Crew's files from others: below the office, with `/`. */
-export const LOOKED_INTO = ['', 'members', 'desks', 'cards', 'work', 'manager', 'manager/.claude'] as const
+export const LOOKED_INTO = ['', 'members', 'desks', 'cards', 'work', 'work/modules', 'manager', 'manager/.claude'] as const
 
 export type Sorted = {
   /** What is moved away, below the office with `/`: `crew.json` and its copy first, a folder whole where nothing in it is somebody else's. */
@@ -57,7 +59,8 @@ export function sortOffice(product: string, names: readonly string[], lists: Rea
     members: entry => entry.kind === 'dir' && known.has(entry.name),
     desks: entry => entry.kind === 'dir' && known.has(entry.name),
     cards: entry => entry.kind === 'file' && /^(.+)\.(?:json|md)$/.test(entry.name) && (known.has(entry.name.replace(/\.(?:json|md)$/, '')) || /^manager\./.test(entry.name)),
-    work: entry => entry.kind === 'dir' && /^(?:W-\d+|onboard)$/.test(entry.name),
+    // Below `modules` the office keeps one text for each submanager that is gone.
+    work: entry => entry.kind === 'dir' && (/^(?:W-\d+|onboard)$/.test(entry.name) || (entry.name === 'modules' && (lists['work/modules'] ?? []).every(one => one.kind === 'file' && (DROPPED.has(one.name) || (one.name.endsWith('.md') && known.has(one.name.slice(0, -3))))))),
     // Claude Code writes that one file there when the boss says yes for good to a tool of the manager's.
     manager: entry => entry.kind === 'dir' && entry.name === '.claude' && (lists['manager/.claude'] ?? []).every(one => one.kind === 'file' && one.name === 'settings.local.json'),
   }
@@ -138,6 +141,8 @@ export type Loss = {
   hooks: number
   /** The member that changes Crew has work in its clone that was never released. */
   unreleased?: true
+  /** A submanager has written about its module: that text does not go with its folder. */
+  moduleText?: true
   /** Where it works when that is no folder of the office (an office from before copies): its conversation lies there, among the boss's own, and stays. */
   away?: string
 }
@@ -210,13 +215,46 @@ function keptLines(loss: Loss, where: string): string[] {
 /** The label that lets a member of the team go; of one that is off it already the label is `Delete`. */
 export const FIRE = 'Fire'
 
-/** The question before a member is let go. `working`: a run of it is under way. `former`: it is off the team already and only its files are left. */
-export function fireAsk(loss: Loss, opts: { working?: boolean; former?: boolean } = {}): Ask {
+/** What changes hands when a submanager goes: its members, the open orders it gave, and the work items it has an order in itself. */
+export type HandedOn = { to: string; team: string[]; gave: { seat: string; work: string }[]; part: string[] }
+
+/** What `to`, the manager or another submanager, takes over from the submanager `name`. */
+export function handedOn(crew: Pick<CrewFile, 'members' | 'modules'>, ledger: Pick<Ledger, 'open'>, name: string, to: string): HandedOn {
+  return {
+    to,
+    team: membersOf(crew, name),
+    gave: gaveOf(ledger, name).flatMap(item => (item.work === undefined ? [] : [{ seat: item.to, work: item.work }])),
+    part: ledger.open.flatMap(item => (item.kind === 'order' && item.to === name && item.work !== undefined && item.work !== ONBOARD ? [item.work] : [])),
+  }
+}
+
+/** `payments, invoices +3 more`, in the order they were given. */
+function firstOf(names: readonly string[]): string {
+  return `${names.slice(0, SHOWN).join(', ')}${names.length > SHOWN ? ` +${names.length - SHOWN} more` : ''}`
+}
+
+function handedLines(name: string, { to, team, gave, part }: HandedOn, text: boolean): string[] {
+  const over = leadName(to)
+
+  return [
+    team.length === 0 ? 'Nobody stands under it.' : `${over === to ? to : 'The manager'} takes over: ${firstOf(team)}.`,
+    ...(gave.length === 0 ? [] : [`Open work it gave goes to ${over} too: ${firstOf(gave.map(one => `${one.seat} on ${one.work}`))}.`]),
+    ...(part.length === 0 ? [] : [team.length + gave.length === 0 ? `Its own part in ${firstOf(part)} goes to ${over}.` : `So does its own part in ${firstOf(part)}.`]),
+    `The notes and decisions of its module stay${text ? `, and its MODULE.md as work/modules/${name}.md` : ''}.`,
+  ]
+}
+
+/**
+ * The question before a member is let go. `working`: a run of it is under way. `former`: it is off the team already and only
+ * its files are left. `handed`: it is a submanager, and this is what somebody else takes over.
+ */
+export function fireAsk(loss: Loss, opts: { working?: boolean; former?: boolean; handed?: HandedOn } = {}): Ask {
   const { name, source } = loss
   const own = [...(loss.instructions > 0 ? [count(loss.instructions, 'instruction')] : []), ...(loss.hooks > 0 ? [count(loss.hooks, 'hook')] : [])]
   const lines = [
     opts.former === true ? `${name} was fired before. Delete what is left of it. Are you sure?` : `Fire ${name} and delete its files. Are you sure?`,
-    source !== undefined ? `This deletes its copy of ${source}, its notes, its card and its conversation.` : loss.away !== undefined ? `This deletes its folder and its card. Its conversation stays: it lies with yours of ${loss.away}.` : 'This deletes its folder, its card and its conversation.',
+    source !== undefined ? `This deletes its copy of ${source}, its notes, its card and its conversation.` : loss.away !== undefined ? `This deletes its folder, its notes and its card. Its conversation stays: it lies with yours of ${loss.away}.` : 'This deletes its folder, its notes, its card and its conversation.',
+    ...(opts.handed === undefined ? [] : handedLines(name, opts.handed, loss.moduleText === true)),
     ...(own.length > 0 ? [`Your ${own.join(' and ')} for ${name} alone ${loss.instructions + loss.hooks === 1 ? 'goes' : 'go'} too.`] : []),
     ...(opts.working === true ? ['It is at work now. What it is doing will be lost.'] : []),
     ...lostParts(loss),
@@ -231,12 +269,13 @@ export function fireAsk(loss: Loss, opts: { working?: boolean; former?: boolean 
 /** How many members the question about a crew has a line for. */
 const MEMBERS = 8
 
-/** The question before a crew is deleted. `team`: the present members of the boss's own. `parts`: what of Crew's lies there (`sortOffice`). */
-export function deleteAsk(input: { product: string; office: string; team: readonly string[]; losses: readonly Loss[]; parts: readonly string[]; others: readonly string[] }): Ask {
-  const { product, office, team, losses, parts, others } = input
+/** The question before a crew is deleted. `team`: the present members of the boss's own. `parts`: what of Crew's lies there (`sortOffice`). `shared`: the crew has shared notes or decisions. */
+export function deleteAsk(input: { product: string; office: string; team: readonly string[]; losses: readonly Loss[]; parts: readonly string[]; others: readonly string[]; shared?: boolean }): Ask {
+  const { product, office, team, losses, parts, others, shared = false } = input
   const has = (name: string): boolean => parts.some(part => part === name || part.startsWith(`${name}/`))
   const what = [
     team.length === 0 ? 'no members' : `${count(team.length, 'member')} (${team.slice(0, 2 * SHOWN).join(', ')}${team.length > 2 * SHOWN ? ` +${team.length - 2 * SHOWN} more` : ''}), their copies and notes`,
+    ...(shared ? ['the shared notes and decisions'] : []),
     has('manager') && losses.every(loss => loss.away === undefined) ? 'all conversations' : 'the conversations that began in this folder',
     ...(has('ARCHITECTURE.md') ? ['ARCHITECTURE.md'] : []),
     ...(has('work') ? ['the work texts'] : []),
@@ -330,8 +369,11 @@ export function endText(end: Ended, again: string): string {
 
 const whole = (end: Ended): boolean => end.left.length === 0 && end.unsafe.length === 0
 
-export function firedText(name: string, end: Ended): string {
-  return `${name} was let go · ${whole(end) ? 'its files are deleted' : 'not all its files are deleted'}${endText(end, `/crew fire ${name}`)}`
+/** `handed`: of a submanager, what somebody else has now. */
+export function firedText(name: string, end: Ended, handed?: HandedOn): string {
+  const went = handed === undefined || handed.team.length === 0 ? '' : ` · ${firstOf(handed.team)} ${handed.team.length === 1 ? 'stands' : 'stand'} under ${leadName(handed.to)} now`
+
+  return `${name} was let go${went} · ${whole(end) ? 'its files are deleted' : 'not all its files are deleted'}${endText(end, `/crew fire ${name}`)}`
 }
 
 export function deletedText(product: string, end: Ended, others: readonly string[], office: string): string {

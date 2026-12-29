@@ -112,7 +112,7 @@ describe('the first mail of a new conversation carries what the last one left an
     await sim.office.instruct('all', 'Never change a file under migrations/.')
     expect(await sim.office.clear('orders')).toBe('orders: cleared')
     expect(await woken(sim)).toBe(
-      ["[crew] the boss's instructions for you (they hold until he changes them)\n  1. Never change a file under migrations/.", LEFT, `[crew] your earlier conversation is gone. Your service document:\n${SECTION}`, notice('o3'), DIRECTORY].join('\n\n'),
+      ["[crew] the boss's instructions for you (they hold until the boss changes them)\n  1. Never change a file under migrations/.", LEFT, `[crew] your earlier conversation is gone. Your service document:\n${SECTION}`, notice('o3'), DIRECTORY].join('\n\n'),
     )
   })
 
@@ -556,7 +556,7 @@ describe('the parts beside what a frame already carried: open orders of a lost c
     await sim.office.clear('orders')
     expect((await woken(sim)).split('\n\n').slice(0, 3)).toEqual([RULE, LEFT, `[crew] your earlier conversation is gone. Your service document:\n${SECTION}`])
     expect(await sim.office.uninstruct('1')).toStartWith('instruction 1 dropped')
-    expect(await woken(sim)).toBe(`[crew] the boss took his instructions for you back\n\n${notice('o4')}`)
+    expect(await woken(sim)).toBe(`[crew] the boss took the instructions for you back\n\n${notice('o4')}`)
   })
 
   test('a compaction the engine made in the middle of a run makes no conversation new: the boss’s instructions come again with the next mail, the two parts do not', async () => {

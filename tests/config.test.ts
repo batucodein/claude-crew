@@ -561,7 +561,7 @@ test('names: a seat name matches ^[a-z][a-z0-9-]{1,23}$, is not reserved, not a 
   expect(seatNameError('a'.repeat(24), crew)).toBeUndefined()
 
   for (const bad of ['', 'a', 'Orders', '2fa', '-ab', 'ab_c', 'ab c', 'ab.c', 'ab/c', '..', 'a'.repeat(25), 'çarşı']) {
-    expect(seatNameError(bad, crew)).toMatch(/^A seat name is 2 to 24 chars/)
+    expect(seatNameError(bad, crew)).toMatch(/^A name has 2 to 24 characters/)
   }
 
   for (const reserved of ['manager', 'boss', 'office', 'all', 'crew', 'me', 'onboard']) {
@@ -615,7 +615,7 @@ test('names: a product name follows the same pattern and reserved words', () => 
   for (const fine of ['shop', 'ab', 'shop-2', 'a'.repeat(24), 'orders', 'console']) expect(productNameError(fine)).toBeUndefined()
 
   for (const bad of ['', 'a', 'Shop', '2shop', '-shop', 'my shop', 'shop_api', 'shop.io', 'shop/api', '..', 'a'.repeat(25), ' shop', 'çarşı']) {
-    expect(productNameError(bad)).toBe('A product name is 2 to 24 chars: a-z, 0-9 and "-", starting with a letter.')
+    expect(productNameError(bad)).toBe('A product name has 2 to 24 characters: a-z, 0-9 and "-", and starts with a letter.')
   }
 
   for (const reserved of ['manager', 'boss', 'office', 'all', 'crew', 'me', 'onboard', 'constructor']) {
@@ -834,7 +834,7 @@ test('hiring a custom member: its desk is inside the office', () => {
   // Two desks may not overlap either.
   const withBacklog = hire(crew, { name: 'backlog', kind: 'custom', root: `${OFFICE}/desks/backlog` }).crew
 
-  expect(refusal(withBacklog, { name: 'notes', kind: 'custom', root: `${OFFICE}/desks/backlog/notes` })).toMatch(/overlaps the root of backlog/)
+  expect(refusal(withBacklog, { name: 'minutes', kind: 'custom', root: `${OFFICE}/desks/backlog/minutes` })).toMatch(/overlaps the root of backlog/)
 })
 
 test('hiring refuses a bad or taken name', () => {
@@ -844,9 +844,9 @@ test('hiring refuses a bad or taken name', () => {
   expect(refusal(crew, { name: 'manager', root: '/code/other' })).toBe('"manager" is reserved.')
   expect(refusal(crew, { name: 'onboard', root: '/code/other' })).toBe('"onboard" is reserved.')
   expect(refusal(crew, { name: 'nul', root: '/code/other' })).toBe('"nul" is a device name on Windows.')
-  expect(refusal(crew, { name: 'Other Service', root: '/code/other' })).toMatch(/^A seat name is 2 to 24 chars/)
-  expect(refusal(crew, { name: '', root: '/code/other' })).toMatch(/^A seat name is 2 to 24 chars/)
-  expect(refusal(crew, { name: 'x', root: '/code/other' })).toMatch(/^A seat name is 2 to 24 chars/)
+  expect(refusal(crew, { name: 'Other Service', root: '/code/other' })).toMatch(/^A name has 2 to 24 characters/)
+  expect(refusal(crew, { name: '', root: '/code/other' })).toMatch(/^A name has 2 to 24 characters/)
+  expect(refusal(crew, { name: 'x', root: '/code/other' })).toMatch(/^A name has 2 to 24 characters/)
   expect(hire(crew, { name: ' other ', root: '/code/other' }).member.name).toBe('other')
 })
 

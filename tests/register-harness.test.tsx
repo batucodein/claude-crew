@@ -208,7 +208,7 @@ describe('/crew instruct, /crew instructions, /crew uninstruct as the boss types
     const help = await crew($, 'status')
 
     expect(help).toStartWith('no crew here — ')
-    expect(help).toContain(' · limit · spend · instruct · instructions · uninstruct · hook · hooks · unhook · changes · back · now · status')
+    expect(help).toContain(' · limit · spend · notes [name|shared|decisions] · sheet · share <name> <n> · refuse <name> <n> · drop <name|shared|decision> <n> · instruct · instructions · uninstruct · hook · hooks · unhook · changes · back · now · status')
     // Without a crew none of them does anything.
     expect(await crew($, 'instruct all Never push.')).toBe(help)
     expect(await crew($, 'instructions')).toBe(help)
@@ -326,7 +326,7 @@ describe('the manager reads the boss’s instructions as context beside a prompt
     await crew($, 'instruct orders Not for the manager.')
 
     expect(await typed($, 'Add discount codes.')).toMatchObject({ text: 'Add discount codes.' })
-    expect(m.prompts.at(-1)).toMatchObject({ text: 'Add discount codes.', context: [`[crew] the boss's instructions for you (they hold until he changes them)\n  1. ${PLAN}`] })
+    expect(m.prompts.at(-1)).toMatchObject({ text: 'Add discount codes.', context: [`[crew] the boss's instructions for you (they hold until the boss changes them)\n  1. ${PLAN}`] })
     await m.clock.settle()
     expect((await books(m)).seats.manager?.harnessSeen?.sessionId).toBe(SID)
 
@@ -342,7 +342,7 @@ describe('the manager reads the boss’s instructions as context beside a prompt
     await crew($, 'uninstruct 1')
     await crew($, 'uninstruct 3')
     await typed($, 'And now?')
-    expect(m.prompts.at(-1)?.context).toEqual(['[crew] the boss took his instructions for you back'])
+    expect(m.prompts.at(-1)?.context).toEqual(['[crew] the boss took the instructions for you back'])
     await m.clock.settle()
     await typed($, 'Still there?')
     expect(m.prompts.at(-1)?.context).toEqual([])
@@ -446,7 +446,7 @@ describe('a member’s run reads them at the head of its mail, and nowhere else 
     expect((await $.tool.call({ tool: 'mcp__crew__send', kind: 'order', to: 'orders', work: 'W-1', text: 'Build the endpoint.' })).result).toBe('sent #m1 to orders')
     await until(m, 'the run of orders', () => inputs.length > 0)
 
-    expect(inputs[0]).toStartWith("[crew] the boss's instructions for you (they hold until he changes them)\n  1. Answer the boss in Turkish.\n\n[crew] 1 message\n\n#m1 order from manager · W-1\n  Build the endpoint.")
+    expect(inputs[0]).toStartWith("[crew] the boss's instructions for you (they hold until the boss changes them)\n  1. Answer the boss in Turkish.\n\n[crew] 1 message\n\n#m1 order from manager · W-1\n  Build the endpoint.")
   })
 
   session('in the run itself the prompt passes as the office wrote it: no context is put beside it', async ($, on) => {
@@ -455,7 +455,7 @@ describe('a member’s run reads them at the head of its mail, and nowhere else 
     await saveCrew(m.sys, OFFICE, shop())
     await boot($, m, false)
 
-    const frame = "[crew] the boss's instructions for you (they hold until he changes them)\n  1. Never push.\n\n[crew] 1 message\n\n#m1 order from manager · W-1\n  Build the endpoint."
+    const frame = "[crew] the boss's instructions for you (they hold until the boss changes them)\n  1. Never push.\n\n[crew] 1 message\n\n#m1 order from manager · W-1\n  Build the endpoint."
 
     await $.prompt.submit({ text: frame, origin: { kind: 'sdk' }, wait: false })
     expect(m.prompts.at(-1)).toMatchObject({ text: frame, context: [] })
@@ -470,7 +470,7 @@ describe('with no harness.json the wiring is what it was (G7)', () => {
 
     const without = { tools: JSON.stringify(m.tools), sections: JSON.stringify((await $.prompt.compose({ model: 'claude-fable-5', promptModel: 'claude-fable-5', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })).sections) }
 
-    expect(m.tools.map(tool => tool.name)).toEqual(['send', 'card', 'work', 'status', 'spend', 'command', 'change'])
+    expect(m.tools.map(tool => tool.name)).toEqual(['send', 'card', 'work', 'status', 'spend', 'command', 'change', 'note', 'decide'])
     expect(m.tools.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }))).toEqual(MANAGER_TOOLS.map(spec => ({ name: spec.name, description: spec.description, inputSchema: spec.inputSchema })))
     expect(without.sections).toBe(JSON.stringify([...ENGINE_SECTIONS, { id: 'crew:manager', text: managerRules(shop(), OFFICE), scope: 'session' }]))
     expect(await typed($, 'hello')).toEqual({ text: 'hello' })
@@ -548,7 +548,7 @@ describe('a member’s own window: the boss’s instructions ride his prompt as 
 
     await boot($, m)
     await typed($, 'hello')
-    expect(m.prompts.at(-1)).toEqual({ text: 'hello', context: ["[crew] the boss's instructions for you (they hold until he changes them)\n  1. Never push.\n  2. Answer the boss in Turkish."], origin: 'composer', command: undefined })
+    expect(m.prompts.at(-1)).toEqual({ text: 'hello', context: ["[crew] the boss's instructions for you (they hold until the boss changes them)\n  1. Never push.\n  2. Answer the boss in Turkish."], origin: 'composer', command: undefined })
     await $.turn.start({ text: 'hello', turnId: 't1' })
     await $.turn.complete({ answer: 'ok', durationMs: 10, isAborted: false, turnId: 't1', reason: 'answer', usage: USAGE })
     await m.clock.settle()

@@ -38,7 +38,8 @@ function inOrder(works: readonly WorkRow[]): WorkRow[] {
 
 const blocked = (work: WorkRow): Seg[] => (work.blocked > 0 ? [{ text: `${work.blocked} blocked`, color: 'warning' }] : [])
 const paused = (work: WorkRow): Seg[] => (work.paused ? [{ text: 'paused', color: 'warning' }] : [])
-const reported = (work: WorkRow): Seg[] => (work.orders > 0 ? [{ text: `${work.reported}/${work.orders}` }] : [])
+// Once an item is closed nobody knows any more which of its orders had been reported on.
+const reported = (work: WorkRow): Seg[] => (work.orders > 0 && work.open ? [{ text: `${work.reported}/${work.orders}` }] : [])
 
 /**
  * `W-3 Add discount codes to checkout   1/3`, and roomy under it `1 blocked · 11 of 80 messages · $5.50`. On one line
@@ -78,7 +79,7 @@ function workDetail(ctx: Ctx, work: WorkRow, room: number): RenderElement {
         { key: `close:${work.id}`, labels: ['Close'], press: () => act.close(work.id) },
       ]
     : []
-  const orders: Seg[][] = [[{ text: String(work.orders) }], work.orders > 0 ? [{ text: `${work.reported} reported` }] : [], blocked(work)]
+  const orders: Seg[][] = [[{ text: String(work.orders) }], work.orders > 0 && work.open ? [{ text: `${work.reported} reported` }] : [], blocked(work)]
   const name = broken(work.title, room)
 
   return (

@@ -5,12 +5,14 @@ import {
   deliver,
   dropSeat,
   dropWork,
+  firstPart,
   fold,
   handed,
   live,
   newLedger,
   openFrom,
   openTo,
+  orderKey,
   orderOf,
   pairKey,
   remind,
@@ -554,10 +556,19 @@ describe('reading the open items', () => {
     expect(live(dropWork(ledger, 'W-1'), mail('or2', 'orders', 'manager', 'escalate', { work: 'W-1', category: 'contract' }))).toBe(false)
   })
 
+  test('live: that somebody else leads an order matters while the order is open', () => {
+    const told = mail('o3', 'office', 'orders', 'notice', { work: 'W-1', re: 'm1', quiet: true })
+
+    expect(live(ledger, told)).toBe(true)
+    expect(live(fold(ledger, report('or1', 'orders', 'W-1', 'partial', 'm1'), CREW, 'orders'), told)).toBe(true)
+    expect(live(fold(ledger, report('or1', 'orders', 'W-1', 'done', 'm1'), CREW, 'orders'), told)).toBe(false)
+  })
+
   test('live: everything else is information and stays live', () => {
     const empty = newLedger()
 
     expect(live(empty, mail('or5', 'orders', 'payments', 'tell'))).toBe(true)
+    expect(live(empty, mail('o5', 'office', 'orders', 'notice', { re: 'm1' }))).toBe(true)
     expect(live(empty, mail('pa5', 'payments', 'orders', 'reply', { re: 'or1' }))).toBe(true)
     expect(live(empty, report('or6', 'orders', 'W-1', 'done', 'm1'))).toBe(true)
     expect(live(empty, mail('m9', 'manager', 'orders', 'bounce', { re: 'or2' }))).toBe(true)
@@ -1228,5 +1239,209 @@ describe('handed and deliver (PROTOCOL 6 Obligations 1: an ask of its own "that 
     expect(fresh?.deliveredAt).toBeUndefined()
     // The ask the same run carried is still marked.
     expect(itemOf(replaced, 'pa1')?.handedAt).toBe(T0 + 10 * MIN)
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// Submanagers (PROTOCOL 21)
+// ---------------------------------------------------------------------------------------------------------------
+
+describe('the books of a crew with submanagers', () => {
+  const lead = (name: string, tag: string): Member => ({ ...member(name, tag), kind: 'custom' })
+  /** billing leads orders and payments, sales leads inventory; stock stands under the manager. */
+  const TEAM = crewOf({
+    members: [member('orders', 'or'), member('payments', 'pa'), member('inventory', 'in'), member('stock', 'st'), lead('billing', 'bi'), lead('sales', 'sa')],
+    retired: [],
+    modules: { billing: ['orders', 'payments'], sales: ['inventory'] },
+  })
+  const gives = (id: string, from: string, to: string, work = 'W-1', more: Partial<Envelope> = {}): Envelope => mail(id, from, to, 'order', { work, ...more })
+  const reports = (id: string, from: string, to: string, status: 'done' | 'blocked' | 'partial', re: string, work = 'W-1', more: Partial<Envelope> = {}): Envelope => mail(id, from, to, 'report', { work, status, re, ...more })
+  const books = (...envs: Envelope[]): Ledger => folded(envs, TEAM)
+  const givers = (ledger: Ledger): Record<string, string> => Object.fromEntries(ledger.open.filter(item => item.kind === 'order').map(item => [`${item.to} ${item.work ?? ''}`, item.from]))
+  const no = (env: Envelope, ledger: Ledger = newLedger()): string => admissible(ledger, env, TEAM) ?? ''
+
+  test('a submanager sends what the manager and what a member sends; a member still gives no order', () => {
+    const ledger = books(gives('m1', 'manager', 'billing'), gives('bi1', 'billing', 'payments'), mail('pa1', 'payments', 'billing', 'escalate', { work: 'W-1', category: 'scope' }), mail('or1', 'orders', 'billing', 'ask'))
+
+    expect(no(gives('bi9', 'billing', 'orders'), ledger)).toBe('')
+    expect(no(mail('bi9', 'billing', 'inventory', 'ask'), ledger)).toBe('')
+    expect(no(mail('bi9', 'billing', 'orders', 'reply', { re: 'or1' }), ledger)).toBe('')
+    expect(no(mail('bi9', 'billing', 'payments', 'bounce', { re: 'pa1' }), ledger)).toBe('')
+    expect(no(mail('bi9', 'billing', 'orders', 'tell'), ledger)).toBe('')
+    expect(no(reports('bi9', 'billing', 'manager', 'partial', 'm1'), ledger)).toBe('')
+    expect(no(mail('bi9', 'billing', 'manager', 'escalate', { category: 'scope' }), ledger)).toBe('')
+    expect(no(mail('bi9', 'billing', 'orders', 'nudge'), ledger)).toBe('a submanager sends kind=order, ask, reply, tell, report, escalate or bounce.')
+    expect(no(gives('or9', 'orders', 'payments'), ledger)).toBe('a member sends kind=ask, reply, tell, report or escalate.')
+  })
+
+  test('a report and an escalate go to the manager or to a submanager, to nobody else', () => {
+    const ledger = books(gives('m1', 'manager', 'billing'), gives('bi1', 'billing', 'payments'))
+
+    expect(no(reports('pa9', 'payments', 'billing', 'done', 'bi1'), ledger)).toBe('')
+    expect(no(reports('pa9', 'payments', 'manager', 'done', 'bi1'), ledger)).toBe('')
+    expect(no(reports('pa9', 'payments', 'orders', 'done', 'bi1'), ledger)).toBe('a report goes to whoever gave you the work: leave to out.')
+    expect(no(mail('pa9', 'payments', 'orders', 'escalate', { category: 'scope' }), ledger)).toBe('an escalate goes to whoever gave you the work: leave to out.')
+  })
+
+  test('a submanager reaches the manager as a member does, and never the boss or the member that changes Crew', () => {
+    expect(no(mail('bi9', 'billing', 'manager', 'ask'))).toBe('a submanager reaches the manager with report or escalate: use kind=escalate with a category, or ask the colleague who owns it.')
+    expect(no(mail('bi9', 'billing', 'manager', 'tell'))).toBe('a submanager reaches the manager with report or escalate: put it in your report.')
+    expect(no(mail('bi9', 'billing', 'boss', 'tell'))).toBe('only the manager talks to the boss: send a report or an escalate.')
+
+    const dev = { ...TEAM, members: [...TEAM.members, { ...lead('crew-dev', 'cd'), dev: true as const }] }
+
+    expect(admissible(newLedger(), gives('bi9', 'billing', 'crew-dev'), dev)).toContain('crew-dev works on Crew itself')
+  })
+
+  test('an order without a work item names those the submanager has a part in, orders alone; a file goes to its own folder of the item', () => {
+    const ledger = books(gives('m1', 'manager', 'billing'), mail('or1', 'orders', 'billing', 'ask', { work: 'W-2' }))
+
+    expect(no(mail('bi9', 'billing', 'orders', 'order'), ledger)).toBe('an order needs work=<id>. You have a part in W-1.')
+    expect(no(mail('bi9', 'billing', 'orders', 'order'))).toBe('an order needs work=<id>, and you have a part in no work item: escalate what has to be done.')
+    expect(no(gives('bi9', 'billing', 'orders', 'W-1', { attach: ['notes.md'] }), ledger)).toContain('like work/W-1/modules/billing/orders.md.')
+    expect(no(gives('bi9', 'billing', 'orders', 'W-1', { attach: ['work/W-1/modules/billing/orders.md'] }), ledger)).toBe('')
+  })
+
+  test('whether an order is allowed by the positions is not asked when it is taken in: a move must not swallow one that was sent', () => {
+    // inventory stands under sales by now.
+    expect(no(gives('bi9', 'billing', 'inventory'), books(gives('m1', 'manager', 'billing')))).toBe('')
+  })
+
+  test('an order of the manager to a submanager puts what it gave its members in that item under it, with the questions about it', () => {
+    const ledger = books(
+      gives('m1', 'manager', 'payments'),
+      gives('m2', 'manager', 'payments', 'W-2'),
+      gives('m3', 'manager', 'inventory'),
+      mail('pa1', 'payments', 'manager', 'escalate', { work: 'W-1', category: 'scope' }),
+      mail('pa2', 'payments', 'manager', 'escalate', { work: 'W-2', category: 'scope' }),
+      gives('m4', 'manager', 'billing'),
+    )
+
+    expect(givers(ledger)).toEqual({ 'payments W-1': 'billing', 'payments W-2': 'manager', 'inventory W-1': 'manager', 'billing W-1': 'manager' })
+    expect(ledger.open.filter(item => item.kind === 'escalate').map(item => [item.id, item.to])).toEqual([['pa1', 'billing'], ['pa2', 'manager']])
+    // The member goes on with what it was given: the order keeps its id.
+    expect(orderOf(ledger, 'W-1', 'payments')?.id).toBe('m1')
+  })
+
+  test('an order to a member takes nothing along but the piece itself: with another giver, its open questions too', () => {
+    const start = books(gives('m1', 'manager', 'billing'), gives('bi1', 'billing', 'payments'), gives('bi2', 'billing', 'orders'), mail('pa1', 'payments', 'billing', 'escalate', { work: 'W-1', category: 'scope' }), mail('pa2', 'payments', 'billing', 'escalate', { category: 'scope' }))
+    const read = deliver(start, [mail('pa1', 'payments', 'billing', 'escalate')], 'billing', T0 + 30 * MIN)
+    const taken = fold(remind(read, ['pa1']), gives('m9', 'manager', 'payments'), TEAM, 'manager')
+
+    expect(givers(taken)).toEqual({ 'billing W-1': 'manager', 'orders W-1': 'billing', 'payments W-1': 'manager' })
+    expect(orderOf(taken, 'W-1', 'payments')).toMatchObject({ id: 'm9', replaces: ['bi1'] })
+
+    // New to the manager: unread, and not reminded. The question about no work item stays where it was asked.
+    const moved = taken.open.find(item => item.id === 'pa1')
+
+    expect(moved).toMatchObject({ to: 'manager', reminded: false })
+    expect(moved?.deliveredAt).toBeUndefined()
+    expect(taken.open.find(item => item.id === 'pa2')?.to).toBe('billing')
+  })
+
+  test('an order of the same giver leaves the questions where they are, read as they were', () => {
+    const start = books(gives('m1', 'manager', 'billing'), gives('bi1', 'billing', 'payments'), mail('pa1', 'payments', 'billing', 'escalate', { work: 'W-1', category: 'scope' }))
+    const again = fold(deliver(start, [mail('pa1', 'payments', 'billing', 'escalate')], 'billing', T0 + 30 * MIN), gives('bi2', 'billing', 'payments'), TEAM, 'billing')
+
+    expect(again.open.find(item => item.id === 'pa1')).toMatchObject({ to: 'billing', deliveredAt: T0 + 30 * MIN })
+  })
+
+  test('a second onboarding order of the office takes no question from the manager', () => {
+    const start = books(gives('o1', 'office', 'orders', 'onboard'), mail('or1', 'orders', 'manager', 'escalate', { category: 'scope' }))
+
+    expect(fold(start, gives('o2', 'office', 'orders', 'onboard'), TEAM, 'office').open.map(item => [item.id, item.from, item.to])).toEqual([['or1', 'orders', 'manager'], ['o2', 'office', 'orders']])
+  })
+
+  test('`done` of a submanager closes what its members left partial or blocked in that item, and nothing else', () => {
+    const start = books(
+      gives('m1', 'manager', 'billing'),
+      gives('m2', 'manager', 'billing', 'W-2'),
+      gives('bi1', 'billing', 'payments'),
+      gives('bi2', 'billing', 'orders'),
+      gives('bi3', 'billing', 'orders', 'W-2'),
+      gives('m3', 'manager', 'stock'),
+      reports('pa1', 'payments', 'billing', 'partial', 'bi1'),
+      reports('or1', 'orders', 'billing', 'blocked', 'bi2'),
+      reports('or2', 'orders', 'billing', 'partial', 'bi3', 'W-2'),
+      reports('st1', 'stock', 'manager', 'partial', 'm3'),
+    )
+
+    for (const status of ['partial', 'blocked'] as const) expect(fold(start, reports('bi9', 'billing', 'manager', status, 'm1'), TEAM, 'billing').open).toHaveLength(start.open.length)
+
+    const done = fold(start, reports('bi9', 'billing', 'manager', 'done', 'm1'), TEAM, 'billing')
+
+    expect(givers(done)).toEqual({ 'billing W-2': 'manager', 'orders W-2': 'billing', 'stock W-1': 'manager' })
+    // Closed by a report of `done`: a late word on one of them is not "about a replaced order".
+    expect(done.doneOrders).toEqual(['m1', 'bi1', 'bi2'])
+    expect(reportIsCurrent(done, reports('pa9', 'payments', 'billing', 'done', 'bi1'))).toBe(true)
+  })
+
+  test('a member that was asked again in the moment before that `done` came in is not lost: it reports to the manager', () => {
+    const start = books(gives('m1', 'manager', 'billing'), gives('bi1', 'billing', 'payments'), mail('pa1', 'payments', 'billing', 'escalate', { work: 'W-1', category: 'scope' }))
+    const done = fold(start, reports('bi9', 'billing', 'manager', 'done', 'm1'), TEAM, 'billing')
+
+    expect(givers(done)).toEqual({ 'payments W-1': 'manager' })
+    expect(done.open.find(item => item.id === 'pa1')?.to).toBe('manager')
+  })
+
+  test('a `done` of a member closes no order but its own', () => {
+    const done = books(gives('m1', 'manager', 'billing'), gives('bi1', 'billing', 'payments'), gives('bi2', 'billing', 'orders'), reports('pa1', 'payments', 'billing', 'done', 'bi1'))
+
+    expect(givers(done)).toEqual({ 'billing W-1': 'manager', 'orders W-1': 'billing' })
+  })
+
+  test('orders are counted by the member for the manager and the office, and by giver and member for a submanager', () => {
+    const ledger = books(gives('m1', 'manager', 'billing'), gives('bi1', 'billing', 'payments'), gives('bi2', 'billing', 'payments'), gives('m3', 'manager', 'payments'), gives('sa1', 'sales', 'payments'))
+
+    expect(statsOf(ledger, 'W-1').orders).toEqual({ billing: 1, 'billing>payments': 2, payments: 1, 'sales>payments': 1 })
+    expect(orderKey('manager', 'payments')).toBe('payments')
+    expect(orderKey('office', 'payments')).toBe('payments')
+    expect(orderKey('billing', 'payments')).toBe('billing>payments')
+  })
+
+  test('firstPart: the first order of the manager to a submanager in an item, however often it is ordered there later', () => {
+    const first = gives('m1', 'manager', 'billing')
+    const ledger = books(first)
+    const closed = fold(ledger, reports('bi9', 'billing', 'manager', 'done', 'm1'), TEAM, 'billing')
+
+    expect(firstPart(newLedger(), first, TEAM)).toBe(true)
+
+    // One that the office gave counts as no message, and is the first one all the same.
+    const quiet = fold(newLedger(), { ...gives('o1', 'manager', 'billing'), auto: true, quiet: true }, TEAM, 'office')
+
+    expect(statsOf(quiet, 'W-1')).toMatchObject({ total: 0, orders: { billing: 0 } })
+    expect(firstPart(quiet, gives('o2', 'manager', 'billing'), TEAM)).toBe(false)
+    expect(firstPart(ledger, gives('m2', 'manager', 'billing', 'W-2'), TEAM)).toBe(true)
+    expect(firstPart(ledger, gives('m2', 'manager', 'billing'), TEAM)).toBe(false)
+    expect(firstPart(closed, gives('m2', 'manager', 'billing'), TEAM)).toBe(false)
+    expect(firstPart(newLedger(), gives('m1', 'manager', 'payments'), TEAM)).toBe(false)
+    expect(firstPart(newLedger(), gives('bi1', 'billing', 'payments'), TEAM)).toBe(false)
+    expect(firstPart(newLedger(), mail('m1', 'manager', 'billing', 'ask', { work: 'W-1' }), TEAM)).toBe(false)
+  })
+
+  test('what wakes nobody is outside every count, and reading it asks for no second report', () => {
+    const quiet = mail('o9', 'office', 'payments', 'notice', { work: 'W-1', quiet: true })
+    const start = books(gives('m1', 'manager', 'payments'), reports('pa1', 'payments', 'manager', 'partial', 'm1'))
+    const after = fold(start, quiet, TEAM, 'office')
+
+    expect(after.scopes).toEqual(start.scopes)
+    expect(after.seq.office).toBe(9)
+    expect(deliver(after, [quiet], 'payments', T0 + 60 * MIN).open).toEqual(after.open)
+    // Any other mail of that work does.
+    expect(deliver(after, [{ ...quiet, quiet: undefined }], 'payments', T0 + 60 * MIN).open[0]?.state).toBeUndefined()
+  })
+
+  test('dropSeat closes what is open to a submanager and its own questions; the orders it gave stay open, whoever leads them then', () => {
+    const start = books(gives('m1', 'manager', 'billing'), gives('bi1', 'billing', 'payments'), mail('bi2', 'billing', 'orders', 'ask'), mail('bi3', 'billing', 'manager', 'escalate', { category: 'scope' }), mail('pa1', 'payments', 'billing', 'escalate', { category: 'scope' }))
+
+    expect(dropSeat(start, 'billing').open.map(item => item.id)).toEqual(['bi1'])
+  })
+
+  test('nothing of this changes the ledger it was given', () => {
+    const start = frozen(books(gives('m1', 'manager', 'payments'), mail('pa1', 'payments', 'manager', 'escalate', { work: 'W-1', category: 'scope' })))
+    const led = frozen(fold(start, gives('m2', 'manager', 'billing'), TEAM, 'manager'))
+    const partial = frozen(fold(led, reports('pa2', 'payments', 'billing', 'partial', 'm1'), TEAM, 'payments'))
+
+    expect(fold(partial, reports('bi1', 'billing', 'manager', 'done', 'm2'), TEAM, 'billing').open.map(item => item.id)).toEqual(['pa1'])
   })
 })

@@ -256,7 +256,8 @@ export function joiningFor(text: unknown, version: string, now: number): number 
 export const TYPED_KEPT = 3
 export const TYPED_CHARS = 1000
 
-const promptOf = (text: string): string => [...text.trim()].slice(0, TYPED_CHARS).join('')
+/** A prompt as the record of the turn keeps it. */
+export const promptOf = (text: string): string => [...text.trim()].slice(0, TYPED_CHARS).join('')
 
 /** One more prompt of his; one he takes back and sends again unchanged is one prompt, but not one that went with a wish: he asks for it again. */
 export function withTyped(note: TurnNote, text: string, at: number): TurnNote {

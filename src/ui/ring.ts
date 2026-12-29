@@ -23,16 +23,24 @@ export function keysIn(node: RenderNode): string[] {
 /** The buttons under a row of the list: they come and go with what the seat needs. */
 const CARD: readonly string[] = ['raise', 'card-state', 'card-open']
 /** The buttons in the details of a seat, and of a work item. */
-const SEAT: readonly string[] = ['title-raise', 'state', 'stop', 'open', 'sync', 'nosync', 'compact', 'clear', 'model', 'effort', 'compactat', 'limit', 'ask', 'cancel', 'may', 'refused']
+const SEAT: readonly string[] = ['title-raise', 'state', 'stop', 'open', 'sync', 'nosync', 'compact', 'clear', 'model', 'effort', 'compactat', 'limit', 'ask', 'cancel', 'may', 'refused', 'under', 'team']
 const WORK: readonly string[] = ['budget', 'close']
-const ROWS: readonly string[] = ['seat', 'work', 'rights', 'instruction', 'hook'] satisfies RowKind[]
+const ROWS: readonly string[] = ['seat', 'work', 'rights', 'instruction', 'hook', 'book'] satisfies RowKind[]
+/** The rows of the tab `Notes` that belong to a book, and the buttons under an open one. Behind the kind stand the book and the note: `orders-14`. */
+const NOTE: readonly string[] = ['note', 'latest', 'sharenote', 'refusenote', 'dropnote']
+/** `More` and `Back` under the notes and under a document, each with its page. */
+const PAGE = /^(more|back)(older|leaf)$/
 
 const rows = (kind: RowKind, id: string): string[] => [rowKey(kind, id, true), rowKey(kind, id, false)]
+
+/** `orders-api-14` → itself, `orders-api`, `orders`: a name can hold a `-` itself, so the longest one that is there counts. */
+const names = (joined: string): string[] => joined.split('-').map((_, at, all) => all.slice(0, all.length - at).join('-'))
 
 /**
  * The buttons that stand for one that is gone, the first that is there: a row for itself, open or closed; the row for a
  * button under it; the other one of `sync` and `no sync`; for any other button of the details the name at their top, and
- * the row where they are closed. None for the lists of the tab `Permissions`, whose lines keep their places.
+ * the row where they are closed. For a button under a note the note, then the name of its book; for the end of the pages the
+ * way back. None for the lists of the tab `Permissions`, whose lines keep their places.
  */
 export function heirsOf(key: string): string[] {
   const [what = '', first = '', second = ''] = key.split(':')
@@ -40,6 +48,27 @@ export function heirsOf(key: string): string[] {
   if (ROWS.includes(what)) return rows(what as RowKind, first)
   if (what === 'title') return rows(first as RowKind, second)
   if (what === 'field') return [titleKey('seat', second), ...rows('seat', second)]
+  // The field for a new submanager and its `Cancel`, a box and `Hand to …`: the name at the top.
+  if (what === 'naming' || what === 'unname') return [titleKey('seat', first), ...rows('seat', first)]
+  if (what === 'hand' || what === 'tick') return names(first).flatMap(seat => [titleKey('seat', seat), ...rows('seat', seat)])
+  // The seat that was let go has neither: the tab, which does nothing by itself, and no neighbour.
+  if (what === 'fire') return [titleKey('seat', first), ...rows('seat', first), 'tab:team']
+  // An instruction or a hook that is dropped has nothing left but its tab.
+  if (what === 'drop') return [titleKey('instruction', first), ...rows('instruction', first), 'tab:instructions']
+  if (what === 'unhook') return [titleKey('hook', first), ...rows('hook', first), 'tab:hooks']
+  // From the details of a seat into its book.
+  if (what === 'notes') return [titleKey('seat', first), ...rows('seat', first), titleKey('book', first === 'manager' ? '*decisions' : first)]
+  if (NOTE.includes(what)) return [...rows('note', first), ...names(first).map(book => titleKey('book', book))]
+
+  const page = PAGE.exec(what)
+
+  if (page !== null) {
+    const [, way = '', list = ''] = page
+    const next = Number(first) + (way === 'more' ? 1 : -1)
+
+    return [`${way}${list}:${next}`, `${way === 'more' ? 'back' : 'more'}${list}:${next}`]
+  }
+
   if (CARD.includes(what)) return rows('seat', first)
   if (WORK.includes(what)) return [titleKey('work', first), ...rows('work', first)]
   if (!SEAT.includes(what)) return []

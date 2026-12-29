@@ -417,7 +417,7 @@ export function noteText(change: Pick<Change, 'note' | 'removed' | 'safety' | 'u
 export function noteError(note: string): string | undefined {
   const text = note.trim()
 
-  if (text === '') return 'note is empty: write one line that says what he will see.'
+  if (text === '') return 'note is empty: write one line that says what the boss will see.'
   if (safeLine(text) !== text) return 'note must be one line of visible characters. Write it again.'
   if ([...text].length > NOTE_CHARS) return `note has ${[...text].length} characters, ${NOTE_CHARS} are allowed. Write a shorter one.`
 
@@ -649,9 +649,9 @@ export function undoneText(commit: string, row: LogRow): string {
   const update = deliveredBy(row)
 
   return [
-    `your work contains a change he took back (${row.note}). Take it out in the clone with:`,
+    `your work contains a change the boss took back (${row.note}). Take it out in the clone with:`,
     `  git rebase --onto origin/live ${commit}`,
-    'Then call release again. Only when he asked for that change again, bring it back after the rebase with:',
+    'Then call release again. Only when the boss asked for that change again, bring it back after the rebase with:',
     `  git ${update === undefined ? `cherry-pick ${row.commit}` : `merge --no-ff ${update}`}`,
   ].join('\n')
 }

@@ -392,6 +392,13 @@ describe('cardLine and directoryText', () => {
     )
   })
 
+  test('a submanager without a card is told by what it is; with one its own words stand there, like everybody’s', () => {
+    const crew: CrewFile = { ...crewOf(member('orders'), member('billing', 'custom'), member('scribe', 'custom')), modules: { billing: ['orders'], stock: [] } }
+
+    expect(directoryText(crew, {})).toBe('orders — (no card yet)\nbilling — submanager\nscribe — (no card yet)\nmanager — plans and coordinates')
+    expect(directoryText(crew, { billing: cardOf({ purpose: 'leads payments and invoices' }, { name: 'billing', kind: 'custom' }) })).toContain('\nbilling — leads payments and invoices\n')
+  })
+
   test('a crew without members is the manager alone', () => {
     expect(directoryText(crewOf(), {})).toBe('manager — plans and coordinates')
     expect(directoryText(crewOf(), { orders })).toBe('manager — plans and coordinates')

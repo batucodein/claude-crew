@@ -308,7 +308,7 @@ describe('compact at (E11): /crew set <name> compactat=<n|default>', () => {
     expect(sim.row(MANAGER).compactAt).toBe(60)
     expect(await sim.office.set(MANAGER, ['compactat=default'])).toBe('manager: compact at default')
     expect(sim.crew().manager.compactAt).toBeUndefined()
-    expect(await sim.office.set(MANAGER, ['ask=off'])).toBe('manager: ask off · fire, clear, uninstruct, back, allow, limit and budget still ask')
+    expect(await sim.office.set(MANAGER, ['ask=off'])).toBe('manager: ask off · fire, clear, uninstruct, drop, back, allow, limit and budget still ask')
     expect([sim.crew().manager.ask, sim.row(MANAGER).asks]).toEqual([false, false])
     expect(await sim.office.set(MANAGER, ['ask=on'])).toBe('manager: ask on')
     expect([sim.crew().manager.ask, sim.row(MANAGER).asks]).toEqual([undefined, true])

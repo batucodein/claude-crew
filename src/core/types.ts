@@ -9,7 +9,7 @@ import type { BehindFacts } from './behind'
 import type { CoreMarks, CoreSync } from './coresync'
 import type { PermissionId, RemoteHost } from './permissions'
 
-export type { Choice, GearRow, HookRow, InstructionRow, KeptName, Kind, MailLine, ModelName, PaneUi, Phase, RefusedRow, RightsRow, SeatRow, TurnNote, TypedPrompt, View, WorkRow } from '../../types'
+export type { BookRow, LatestRow, NoteRow, OpenBook, Choice, GearRow, HookRow, InstructionRow, KeptName, Kind, MailLine, ModelName, PaneUi, Phase, RefusedRow, RightsRow, SeatRow, TurnNote, TypedPrompt, View, WorkRow } from '../../types'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Seats and settings
@@ -118,6 +118,12 @@ export type Policy = {
   runTimeoutMs: number
 }
 
+/**
+ * `<office>/.crew/modules.json`: each submanager with the members of its module (PROTOCOL 21). A name without a seat is a
+ * module that is gone: its list says whom older notes and decisions mean by that name.
+ */
+export type Modules = Record<string, string[]>
+
 /** `<office>/crew.json`. Written only by the office. */
 export type CrewFile = {
   v: 1
@@ -151,6 +157,12 @@ export type CrewFile = {
    * for the same key (src/core/prices.ts), and a key the mod does not know adds a model. Absent = the mod's table alone.
    */
   prices?: Record<string, Price>
+  /**
+   * The positions, read from their own file with every load of this one and never written here: an older Crew would drop
+   * a field it does not know. Absent: there are no submanagers, or the file cannot be read; everybody then stands under
+   * the manager. Read them with src/core/circles.ts.
+   */
+  modules?: Modules
 }
 
 /**
@@ -196,7 +208,24 @@ export type Envelope = {
    * never makes a hand-over due and is outside every count: it rides on the boss's next prompt or the next hand-over.
    */
   ride?: boolean
+  /**
+   * Written by the office alone: what a seat has to know with its next mail and nobody is woken for (a member that came
+   * or went, work that has another giver now). Outside every count.
+   */
+  quiet?: true
+  /**
+   * order: the words the boss typed that it goes back to, as the office found them (PROTOCOL 21): at most 4,000 characters.
+   * In an order a submanager gives out of a talk in its own window: what they typed there.
+   */
+  said?: string
+  /** report of a submanager, added by the office when it takes it in: what its members reported to it in that item. */
+  below?: Below[]
+  /** escalate and blocked report: the submanager that did not answer it, so that it came to the manager. */
+  passed?: string
 }
+
+/** One member's last report under the report of its submanager: who, how it ended, its first line, and where the whole text lies (office-relative). */
+export type Below = { seat: string; status: ReportStatus; first: string; file: string }
 
 /** What a tool call or the office hands in before the id, counter, time and inferred fields exist. */
 export type Draft = Omit<Envelope, 'id' | 'n' | 'ts' | 'to'> & { to?: string; colleague?: string }
@@ -362,6 +391,14 @@ export type SeatStats = {
   refusedTold?: Record<string, number>
   /** The time of the newest line of the seat's file of refusals that is in the books: a row goes long before its line leaves the file, and must not come back with the next line. */
   refusedAt?: number
+  /**
+   * What the seat's conversation has read of the memory (PROTOCOL 22): the conversation's id, the digest of what it was
+   * given (`notesDigest` in src/core/notes.ts: whom it stands under, and the lists), and when. Absent: that conversation
+   * was given nothing yet, and gets all of it with its next prompt.
+   */
+  notesSeen?: { sessionId: string; digest: string; at: number }
+  /** The manager's seat only: the conversations before that one, oldest first, at most 20. The boss can come back to one of them. */
+  notesBefore?: { sessionId: string; digest: string; at: number }[]
 }
 
 /** What a seat last did, as its details and the head of its next conversation say it. */
@@ -453,6 +490,13 @@ export type HostFile = {
   windows: Record<string, number>
   /** Seats a compaction is running for: set when it starts, cleared when it is settled. With `inflight` it tells a member's own window that the office is using the seat. */
   compacting: string[]
+  /**
+   * The positions the office acted on last (PROTOCOL 21): each member that stands or stood under a submanager, with whom
+   * it stands under and whom it stood under before. A file that was changed by hand is found by comparing.
+   */
+  stood?: Record<string, { lead: string; was: string }>
+  /** Work items the office opened for what the boss typed in a submanager's own window; key = the seat and the mark of that talk. */
+  talks?: Record<string, string>
 }
 
 /** What lives only in memory. */
@@ -546,6 +590,11 @@ export type WindowLine = {
    * then gives that conversation neither again. Absent on every other line.
    */
   arrival?: true
+  /** The turn's prompt, or a compaction since the line before, gave the conversation the memory: the digest of it (`SeatStats.notesSeen`). Absent when nothing of it was given. */
+  notes?: string
+  /** With `notes`: when that was read, which is earlier than the turn's end, and the proposals it told of (`Delivered.asked` in src/core/notes.ts). */
+  notesAt?: number
+  asked?: string[]
 }
 
 /** Where a member's window script runs. `wsl`: Linux under Windows, where no terminal can be started. */
@@ -586,6 +635,8 @@ export type Action =
   | { do: 'remind'; ids: string[] }
   /** Take these envelopes out of a seat's queue unread (their recipient is gone, or they were answered by the office). */
   | { do: 'drop'; seat: string; ids: string[] }
+  /** A question or a `blocked` report that a submanager did not answer, or cannot: it goes to the manager. Of a seat that is gone: every report and question left in its queue. */
+  | { do: 'pass'; seat: string; ids: string[] }
   /** Tell the boss once (toast + notification); `key` goes into `HostFile.told`. */
   | { do: 'tell'; key: string; text: string }
   /** Mark the roster/cards as synced with the manager. */
@@ -656,6 +707,8 @@ export type Sys = {
   read: (path: string) => Promise<string | undefined>
   /** Writes the whole file, making parent folders. */
   write: (path: string, text: string) => Promise<void>
+  /** Writes the whole file where there is none, making parent folders: of two callers one makes it, in whatever process they are. False when something lies there already. Rejects when it cannot tell or cannot write. */
+  create: (path: string, text: string) => Promise<boolean>
   /** Entries of a folder; empty when it is missing. */
   list: (path: string) => Promise<DirEntry[]>
   /** The same for a caller that may not take a refusal for an empty folder (one that deletes): undefined for a folder that is there and cannot be listed. */

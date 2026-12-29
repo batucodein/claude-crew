@@ -218,7 +218,7 @@ describe('what a member’s run is started with', () => {
     for (const fired of [false, true]) {
       const sim = await machine()
       const gate = latch()
-      let waits = false
+      let waits = 0
       let past = false
 
       await sim.office.allow(['orders', 'push', 'mcp:linear'])
@@ -227,11 +227,12 @@ describe('what a member’s run is started with', () => {
       await sim.tick(11 * MINUTE)
       await sim.settle()
 
-      // The start asks git which server the repository lies on, and git takes its time.
-      sim.knobs.gitGate = command => (command.includes('remote -v') && !past ? ((waits = true), gate.opened) : undefined)
+      // The start asks git which server the repository lies on, and git takes its time. The look beside the cycle asks the
+      // same by then: both wait, whichever came first.
+      sim.knobs.gitGate = command => (command.includes('remote -v') && !past ? ((waits += 1), gate.opened) : undefined)
       sim.sys.clock.now += 11 * MINUTE
       await wake(sim, 'orders', 'Look.')
-      await sim.until(() => waits && sim.office.input().runtime.running.orders !== undefined, 'the start waits for git')
+      await sim.until(() => waits === 2 && sim.office.input().runtime.running.orders !== undefined, 'the start waits for git')
       past = true
 
       const asked = fired ? await sim.office.fire('orders') : undefined
@@ -570,7 +571,7 @@ describe('the first start with a crew.json from before the catalog', () => {
 
   /** The file as an older Crew wrote it: three switches, and none of the newer keys. */
   async function older(sim: Sim, notes: Record<string, unknown> = {}): Promise<void> {
-    const made = addMember(sim.crew(), { name: 'notes', kind: 'custom', root: `${OFFICE}/members/notes`, job: 'notes', office: OFFICE, protect: [], sessionId: '99999999-9999-4999-8999-999999999999', now: 0 })
+    const made = addMember(sim.crew(), { name: 'minutes', kind: 'custom', root: `${OFFICE}/members/minutes`, job: 'minutes', office: OFFICE, protect: [], sessionId: '99999999-9999-4999-8999-999999999999', now: 0 })
 
     if ('error' in made) throw new Error(made.error)
 
@@ -582,11 +583,11 @@ describe('the first start with a crew.json from before the catalog', () => {
       file.defaults[kind] = { ...kept, push: false, mcp: kind === 'custom', userSettings: kind === 'custom' }
     }
 
-    for (const member of file.members) if (member.name === 'notes') member.settings = notes
+    for (const member of file.members) if (member.name === 'minutes') member.settings = notes
 
     sim.sys.clock.now += SECOND
     for (const path of [sim.paths.crew, sim.paths.crewBak]) await sim.sys.write(path, JSON.stringify(file))
-    await sim.sys.write(`${OFFICE}/members/notes/JOB.md`, 'notes')
+    await sim.sys.write(`${OFFICE}/members/minutes/JOB.md`, 'minutes')
   }
 
   test('each member that lost something is named once, with the words that bring it back, and the team once', async () => {
@@ -594,8 +595,8 @@ describe('the first start with a crew.json from before the catalog', () => {
 
     await older(sim)
     await sim.restart()
-    expect(findMember(sim.crew(), 'notes')?.name).toBe('notes')
-    expect(sim.shown.lines).toEqual(['notes no longer has your MCP servers, settings, skills and plugins · /crew allow notes mcp:* settings skill:* plugin:*', TEAM])
+    expect(findMember(sim.crew(), 'minutes')?.name).toBe('minutes')
+    expect(sim.shown.lines).toEqual(['minutes no longer has your MCP servers, settings, skills and plugins · /crew allow minutes mcp:* settings skill:* plugin:*', TEAM])
     expect(sim.shown.toasts).toEqual([])
 
     await sim.restart()
@@ -607,7 +608,7 @@ describe('the first start with a crew.json from before the catalog', () => {
 
     await older(sim, { mcp: false })
     await sim.restart()
-    expect(sim.shown.lines).toEqual(['notes no longer has your settings, skills and plugins · /crew allow notes settings skill:* plugin:*', TEAM])
+    expect(sim.shown.lines).toEqual(['minutes no longer has your settings, skills and plugins · /crew allow minutes settings skill:* plugin:*', TEAM])
   })
 
   test('an older Crew was at work in between, and dropped what was allowed: each member is named with the words that give it again', async () => {

@@ -11,6 +11,7 @@ import { LINK, fakeStore } from './helpers/fakestore'
 import type { FakeStore } from './helpers/fakestore'
 import { fakeSys } from './helpers/fakesys'
 import type { FakeSys } from './helpers/fakesys'
+import { SLOW } from './helpers/slow'
 
 const SRC = '/code/crew'
 const HOME = '/Users/b'
@@ -805,7 +806,7 @@ describe('the way back', () => {
     await l.code.backTo(ids[0] ?? '')
     put(l.sys, CLONE, { 'src/new.ts': 'n\n' })
 
-    expect(await refusal(l)).toContain(`your work contains a change he took back (three). Take it out in the clone with:\n  git rebase --onto origin/live ${ids[2]}\nThen call release again.`)
+    expect(await refusal(l)).toContain(`your work contains a change the boss took back (three). Take it out in the clone with:\n  git rebase --onto origin/live ${ids[2]}\nThen call release again.`)
 
     // The next wish starts from the live version and holds nothing of it.
     await l.code.clone(CLONE, { wish: 'W-2' })
@@ -1177,7 +1178,7 @@ describe('a clone is a model\u2019s', () => {
     expect(await cloned(l, 'W-3')).toEqual(['left/work-1'])
   })
 
-  test('a link inside `.git` makes it a git folder that is not used: git writes through some of them', async () => {
+  test('a link inside `.git` makes it a git folder that is not used: git writes through some of them', SLOW, async () => {
     for (const name of ['config', 'crew-wish', 'COMMIT_EDITMSG', 'whatever', 'info', 'info/attributes', 'objects/info/alternates', 'HEAD', 'index', 'refs', 'refs/heads/left', 'logs/HEAD', 'logs/refs/heads/work']) {
       const l = lab()
 
@@ -1344,7 +1345,7 @@ describe('a clone is a model\u2019s', () => {
 
     put(l.sys, git, { 'refs/heads/work': `${gone}\n` })
     put(l.sys, CLONE, { 'src/b.ts': 'b\n' })
-    expect(await refusal(l)).toContain('contains a change he took back (one)')
+    expect(await refusal(l)).toContain('contains a change the boss took back (one)')
   })
 
   test('a `.gitattributes` does not hide a line: git is told to read every file as text', async () => {

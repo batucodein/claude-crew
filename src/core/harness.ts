@@ -578,11 +578,11 @@ function item(one: Instruction): string {
  * session. The rules a seat was started with call indented text the sender's words; the line above says whose.
  */
 export function harnessText(list: Instruction[]): string {
-  return list.length === 0 ? '' : ["[crew] the boss's instructions for you (they hold until he changes them)", ...list.map(item)].join('\n')
+  return list.length === 0 ? '' : ["[crew] the boss's instructions for you (they hold until the boss changes them)", ...list.map(item)].join('\n')
 }
 
 /** What a seat reads when the last instruction for it is gone and its conversation still holds the list. */
-export const HARNESS_BACK = '[crew] the boss took his instructions for you back'
+export const HARNESS_BACK = '[crew] the boss took the instructions for you back'
 
 /**
  * What the office remembers a delivery by: `1,3|74|9f3a…`, the ids of the list, the length of the text the seat read

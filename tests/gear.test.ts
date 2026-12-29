@@ -50,7 +50,7 @@ const found = (word: string, member?: string, gear = GEAR): string => {
 function team(): CrewFile {
   let crew = newCrew('shop', 's-manager', 1000)
 
-  for (const [name, kind] of [['orders', 'service'], ['payments', 'service'], ['notes', 'custom']] as const) {
+  for (const [name, kind] of [['orders', 'service'], ['payments', 'service'], ['minutes', 'custom']] as const) {
     const made = addMember(crew, { name, kind, root: kind === 'service' ? `/code/${name}` : `${OFFICE}/members/${name}`, office: OFFICE, protect: [], sessionId: `s-${name}`, now: 2000, ...(kind === 'custom' ? { job: 'Notes.' } : {}) })
 
     if ('error' in made) throw new Error(made.error)
@@ -245,14 +245,14 @@ describe('no line that begins with deny gives anything', () => {
       team(),
       changed(team(), 'allow', 'all everything'),
       changed(changed(team(), 'allow', 'all pr web skill:products-manual'), 'allow', 'orders push-any mcp:tracker plugin:manual@market / crew-dev merge'),
-      changed(changed(team(), 'deny', 'all run,web'), 'allow', 'notes everything'),
-      { ...team(), members: team().members.map(one => (one.name === 'orders' ? { ...one, settings: { tools: 'Read,Glob,Grep' } } : one.name === 'notes' ? { ...one, settings: { tools: null } } : one)) },
+      changed(changed(team(), 'deny', 'all run,web'), 'allow', 'minutes everything'),
+      { ...team(), members: team().members.map(one => (one.name === 'orders' ? { ...one, settings: { tools: 'Read,Glob,Grep' } } : one.name === 'minutes' ? { ...one, settings: { tools: null } } : one)) },
     ]
     const words = [...CATALOG.map(one => one.id), 'everything', 'all', '*', 'skill:*', 'mcp:*', 'plugin:*', 'skill:products-manual', 'skill:wording', 'skill:deploy', 'mcp:tracker', 'mcp:github', 'plugin:manual', 'allow', 'orders pr / allow payments merge', 'pr allow merge', 'read,pr web']
     let ran = 0
 
     for (const crew of starts) {
-      for (const who of ['orders', 'notes', 'orders,payments', 'all', 'crew-dev', 'orders,all', 'allow']) {
+      for (const who of ['orders', 'minutes', 'orders,payments', 'all', 'crew-dev', 'orders,all', 'allow']) {
         for (const word of words) {
           const read = readGrants([who, ...word.split(' ')], 'usage')
 
@@ -284,8 +284,8 @@ describe('/crew permissions', () => {
   test('one line for each member: beyond its start, taken from it, refused; what `all` has for whoever is hired later', () => {
     const start = { service: startRights('service'), custom: startRights('custom') }
 
-    expect(teamText([row(), row({ name: 'payments', may: ['edit', 'push', 'read-remote', 'pr'], skills: ['products-manual'], plugins: ['manual@market'], refused: [{ need: 'merge', what: 'gh pr merge 12', n: 2, at: 0 }] }), row({ name: 'notes', kind: 'custom', may: ['edit', 'run', 'web', 'agents'] })], start)).toBe(
-      ['orders · nothing given', 'payments · may push, read-remote, pr, skill:products-manual, plugin:manual · may not run · refused merge 2×', 'notes · nothing given'].join('\n'),
+    expect(teamText([row(), row({ name: 'payments', may: ['edit', 'push', 'read-remote', 'pr'], skills: ['products-manual'], plugins: ['manual@market'], refused: [{ need: 'merge', what: 'gh pr merge 12', n: 2, at: 0 }] }), row({ name: 'minutes', kind: 'custom', may: ['edit', 'run', 'web', 'agents'] })], start)).toBe(
+      ['orders · nothing given', 'payments · may push, read-remote, pr, skill:products-manual, plugin:manual · may not run · refused merge 2×', 'minutes · nothing given'].join('\n'),
     )
     expect(teamText([], start)).toBe('no members')
 

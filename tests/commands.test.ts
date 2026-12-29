@@ -78,10 +78,10 @@ describe('what answers the list of forms: nothing runs, no pane opens', () => {
     const lines = FORMS.split('\n')
 
     expect(lines.slice(0, 6)).toEqual(['status', 'spend [month|last|YYYY-MM|all]', 'changes', 'pause <name>', 'stop <name>', 'close <work>'])
-    for (const form of ['hire <path> [name]', 'hire --custom <name> <job>', 'fire <name>', 'bring <name> [file]', 'set <name> key=value …', 'set <name> base=<branch>', 'set manager ask=on|off', 'fetch [on|off]', 'sync <name> [later|done|off]', 'pause all', 'resume <name|all>', 'run <name>', 'talk <name>', 'compact <name>', 'clear <name>', 'budget <work|today> +<n>', 'limit <name|manager|all> <usd|none|default>', 'instruct <all|manager|name[,name]> <text>', 'instructions', 'uninstruct <id>', 'back', 'now']) {
+    for (const form of ['hire <path> [name] [--under <submanager>]', 'hire --custom <name> [--under <submanager>] <job>', 'submanager <name> [member[,member…]]', 'move <member[,member…]> <submanager|manager>', 'hand <member> <W-n>', 'notes [name|shared|decisions]', 'sheet', 'share <name> <n>', 'refuse <name> <n>', 'drop <name|shared|decision> <n>', 'fire <name>', 'bring <name> [file]', 'set <name> key=value …', 'set <name> base=<branch>', 'set manager ask=on|off', 'fetch [on|off]', 'sync <name> [later|done|off]', 'pause all', 'resume <name|all>', 'run <name>', 'talk <name>', 'compact <name>', 'clear <name>', 'budget <work|today> +<n>', 'limit <name|manager|all> <usd|none|default>', 'instruct <all|manager|name[,name]> <text>', 'instructions', 'uninstruct <id>', 'back', 'now']) {
       expect(lines.indexOf(form)).toBeGreaterThan(5)
     }
-    expect(lines.at(-1)).toBe('typed by the boss himself: /crew alone, init, open, delete, hook, hooks, unhook, compact manager')
+    expect(lines.at(-1)).toBe('typed by the boss only: /crew alone, init, open, delete, hook, hooks, unhook, compact manager')
     expect(lines.every(line => line.trim() === line && line !== '')).toBe(true)
   })
 })
@@ -94,7 +94,7 @@ describe('typed by the boss only, whatever the turn', () => {
 
   test('`hook`, `hooks` and `unhook`, also in quotes', () => {
     for (const command of ['hook all guard before Bash /usr/bin/check', 'hook', 'hooks', 'unhook 3', '"hook" all guard before * x', "'hooks'", '"unhook" 1', 'h"ook"s']) expect([command, text(command)]).toEqual([command, HOOKS_TYPED])
-    expect(HOOKS_TYPED).toBe("NOT RUN: hooks are the boss's own programs: he types /crew hook, /crew hooks and /crew unhook himself.")
+    expect(HOOKS_TYPED).toBe("NOT RUN: hooks are the boss's own programs: only the boss types /crew hook, /crew hooks and /crew unhook.")
   })
 
   test('`compact manager`: the model would compact its own conversation inside its turn; a member is compacted after a question', () => {
@@ -143,7 +143,7 @@ describe('one line of visible characters', () => {
 
   test('a line break, a tab, a control, format, separator or other space, a blank letter, a lone surrogate, a private-use or unassigned code point: refused', () => {
     for (const command of UNSEEN) expect([command, text(command)]).toEqual([command, UNSEEN_TEXT])
-    expect(UNSEEN_TEXT).toBe('NOT RUN: a crew command is one line of visible characters. The boss types this one himself.')
+    expect(UNSEEN_TEXT).toBe('NOT RUN: a crew command is one line of visible characters. The boss has to type this one.')
   })
 
   test('the text of an instruction may hold any visible character: letters of every script, emoji written as one character, punctuation', () => {
@@ -271,7 +271,7 @@ describe('the text as shown is built from the parse', () => {
   test('a word the question shows with both kinds of quote marks is refused; the rest of a line as typed may hold both', () => {
     expect(text(`set orders 'a"b'"c'd"`)).toBe(MIXED_QUOTES)
     expect(text(`hire '/x/a"b'"c'd" shop`)).toBe(MIXED_QUOTES)
-    expect(MIXED_QUOTES).toBe('NOT RUN: a word holds both kinds of quote marks. The boss types this one himself.')
+    expect(MIXED_QUOTES).toBe('NOT RUN: a word holds both kinds of quote marks. The boss has to type this one.')
     expect(shown(`set orders 'a"b' c`)).toBe(`set orders 'a"b' c`)
     expect(shown(`instruct all Say 'a"b'"c'd" twice`)).toBe(`instruct all Say 'a"b'"c'd" twice`)
   })
@@ -283,7 +283,7 @@ describe('at most 400 characters as shown, 2000 as sent', () => {
 
     expect(shown(at)).toHaveLength(400)
     expect(text(`${at}y`)).toBe(TOO_LONG)
-    expect(TOO_LONG).toBe('NOT RUN: too long to show the boss in one question (400 characters at most). He types this one himself.')
+    expect(TOO_LONG).toBe('NOT RUN: too long to show the boss in one question (400 characters at most). The boss has to type this one.')
   })
 
   test('characters are counted as the boss sees them: an emoji is one', () => {
@@ -312,7 +312,8 @@ describe('only the words a command reads', () => {
       ['pause orders please', 'please'],
       ['stop orders now', 'now'],
       ['close W-3 done', 'done'],
-      ['fire orders today', 'today'],
+      // The second word is who takes over: whether `orders` is a submanager is the office's to say (`fireRefusal`).
+      ['fire billing sales today', 'today'],
       ['resume orders now', 'now'],
       ['run orders again', 'again'],
       ['talk orders now', 'now'],
@@ -404,11 +405,11 @@ describe('two groups: what runs at once, what asks first', () => {
 
     for (const command of asking) expect([command, group(command)]).toEqual([command, 'ask'])
     for (const command of ['fire orders', 'clear orders', 'uninstruct 3', 'back', 'allow orders pr', 'limit orders 5', 'limit all none', 'budget W-3 +20', 'fire', 'clear', 'limit']) expect([command, group(command)]).toEqual([command, 'always'])
-    // Every command there is has a place in one of the groups above, and the seven are what the sentence to him names.
+    // Every command there is has a place in one of the groups above, and the eight are what the sentence to him names.
     const forms = new Set(FORMS.split('\n').slice(0, -1).map(form => form.split(' ')[0]))
 
     expect(ALWAYS_ASK.every(sub => forms.has(sub))).toBe(true)
-    expect(STILL_ASK).toBe('fire, clear, uninstruct, back, allow, limit and budget still ask')
+    expect(STILL_ASK).toBe('fire, clear, uninstruct, drop, back, allow, limit and budget still ask')
   })
 
   test('`set`: a setting that gives something asks as `allow` and `limit` do, whatever its spelling and whatever stands beside it; the others ask like any change', () => {
@@ -439,7 +440,7 @@ describe('the question and what comes back', () => {
   test('a text he typed is his words: on one line, at most 200 characters, and no no', () => {
     expect(commandAnswer({ picked: 'make it 3\nnot 5' }, 'limit orders 5')).toEqual({
       run: false,
-      text: 'NOT RUN: the boss answered: make it 3 not 5. He did not choose Run: follow his words, and call again only if they ask for it.',
+      text: 'NOT RUN: the boss answered: make it 3 not 5. They did not choose Run: follow their words, and call again only if those ask for it.',
       no: false,
     })
     // The labels in other letters are a text of his own too.
@@ -462,10 +463,10 @@ describe('the question and what comes back', () => {
   test('any other rejection: he could not be asked, with the reason on one line, and the line to type; it counts as a no', () => {
     expect(commandAnswer({ error: new Error('crew: $.ui.ask: no answer (no dialog\nhere)') }, 'limit orders 5')).toEqual({
       run: false,
-      text: 'NOT RUN: the boss could not be asked (no dialog here). Tell him the line to type: /crew limit orders 5',
+      text: 'NOT RUN: the boss could not be asked (no dialog here). Tell them the line to type: /crew limit orders 5',
       no: true,
     })
-    expect(unasked('this session has no terminal', 'fire orders')).toBe('NOT RUN: the boss could not be asked (this session has no terminal). Tell him the line to type: /crew fire orders')
+    expect(unasked('this session has no terminal', 'fire orders')).toBe('NOT RUN: the boss could not be asked (this session has no terminal). Tell them the line to type: /crew fire orders')
   })
 
   test('the pane reads the same word test: Esc on its questions is a silent cancel', () => {
@@ -473,7 +474,7 @@ describe('the question and what comes back', () => {
   })
 
   test('the other texts', () => {
-    expect(NO_AGAIN).toBe('NOT RUN: the boss said no to a crew command. Wait for his next prompt.')
+    expect(NO_AGAIN).toBe('NOT RUN: the boss said no to a crew command. Wait for their next prompt.')
     expect(ASK_ENDED).toBe('NOT RUN: the turn that asked has ended.')
   })
 })

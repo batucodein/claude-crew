@@ -99,12 +99,21 @@ export type Rights = {
   plugins: string[]
 }
 
+/** Whose start a member has: one with a repository, one without, or a submanager. */
+export type StartKind = 'service' | 'custom' | 'sub'
+
+/**
+ * What a submanager does not have of a custom member's start. Mail alone wakes it, and it reads the code of a whole
+ * module: with a shell, the web and helper agents it could do more in such a turn than the manager itself.
+ */
+const NOT_SUB: readonly PermissionId[] = ['run', 'web', 'agents']
+
 /** What a member of a kind has at the start. A fresh value each time. */
-export function startMay(kind: 'service' | 'custom'): Record<PermissionId, boolean> {
-  return Object.fromEntries(CATALOG.map(one => [one.id, one.start[kind]])) as Record<PermissionId, boolean>
+export function startMay(kind: StartKind): Record<PermissionId, boolean> {
+  return Object.fromEntries(CATALOG.map(one => [one.id, kind === 'sub' ? one.start.custom && !NOT_SUB.includes(one.id) : one.start[kind]])) as Record<PermissionId, boolean>
 }
 
-export function startRights(kind: 'service' | 'custom'): Rights {
+export function startRights(kind: StartKind): Rights {
   return { may: startMay(kind), skills: [], servers: [], plugins: [] }
 }
 
@@ -420,7 +429,7 @@ export function everyItem(): Item[] {
 }
 
 /** `deny <who> everything`: whatever the member has beyond the start of its kind, and every name; what it had from the start stays. */
-export function beyondStart(rights: Rights, kind: 'service' | 'custom'): Item[] {
+export function beyondStart(rights: Rights, kind: StartKind): Item[] {
   const start = startMay(kind)
   const names = (['skill', 'mcp', 'plugin'] as const).flatMap((one): Item[] => (rights[LISTS[one]].length === 0 ? [] : [{ kind: one, name: EVERY }]))
 

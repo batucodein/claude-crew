@@ -128,6 +128,13 @@ export function cut(segs: readonly Seg[], max: number): Seg[] {
   return [...out.slice(0, -1), { ...last, text: `${last.text.trimEnd()}…` }]
 }
 
+/** `left ──────  right`: a row that heads those under it. Its line fills what is free, and is left out where that is nothing. */
+export function headed(room: number, left: readonly Seg[], right: readonly Seg[] = []): Seg[] {
+  const free = room - size(left) - (size(right) > 0 ? size(right) + 2 : 0) - 1
+
+  return free > 0 ? [...left, { text: ' ' }, { text: '─'.repeat(free), dim: true }, ...(size(right) > 0 ? [{ text: '  ' }, ...right] : [])] : spread(room, left, right)
+}
+
 /** One line of exactly `width` cells: `left`, cut to what `right` leaves it, and `right` flush at the end, two cells behind it at least. `right` gives way as a whole where it would leave nothing. */
 export function spread(width: number, left: readonly Seg[], right: readonly Seg[]): Seg[] {
   const taken = size(right)

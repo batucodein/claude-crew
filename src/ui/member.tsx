@@ -7,16 +7,18 @@ import type { RenderElement } from 'claude-code'
 import { comparedParts } from '../core/behind'
 import { reached } from '../core/books'
 import { branchParts } from '../core/head'
+import { DECISIONS_BOOK } from '../core/notes'
 import { age, clock, tokensText, usd } from '../core/text'
 import type { SeatRow } from '../core/types'
-import { LABEL, WARMTH, cutStart, cutText, fold, meter, plain, size } from './cells'
+import { LABEL, WARMTH, cutName, cutStart, cutText, fold, meter, plain, size, widthOf } from './cells'
 import type { Seg } from './cells'
 import { OTHER, askChoices, compactChoices, effortChoices, limitChoices, modelChoices, raised } from './choices'
 import type { Choices } from './choices'
-import { fieldKey, pickerKey, titleKey } from './keys'
+import { fieldKey, nameKey, pickerKey, titleKey } from './keys'
 import type { Ctx } from './kit'
-import { broken, fact, facts, pressRows, presses, pressesWidth, tells, title, valueRoom } from './parts'
+import { broken, fact, facts, names, pressRows, presses, pressesWidth, tells, title, valueRoom } from './parts'
 import type { Press } from './parts'
+import { noteParts } from './notes'
 import { assignedLines, mayParts, refusedLines } from './permissions'
 import { rightsOfRow } from './rights'
 
@@ -25,6 +27,8 @@ const BAR = 12
 const BAR_NARROW = 5
 /** The most lines a text of the boss's own work takes (what a seat was told, said, owes and waits on). */
 const TEXT_LINES = 4
+/** Cells between two columns. */
+const BETWEEN = 2
 /** The least a folder's name keeps in the step `pull in <folder>`, in cells. */
 const NAME_ROOM = 8
 /** Cells the field of an amount of dollars takes with its whole label, `$ a month: 12.50`; in a narrower room the label is `$`. */
@@ -46,13 +50,13 @@ export function why(row: SeatRow): string {
   return row.phase === 'needs you' && atLimit(row) ? `Limit reached, ${usd(row.monthUsd)} of ${usd(row.limitUsd)}` : note.slice(0, 1).toUpperCase() + note.slice(1)
 }
 
-/** What a seat does at this moment, in words: `Bash npm test`, `waits on orders #or7`, `queued · 2 waiting`, `window open`, or its state alone. */
+/** What a seat does at this moment, in words: `Bash npm test`, `waits on orders #or7`, `queued · 2 waiting`, `paused · 2 waiting`, `window open`, or its state alone. */
 export function doing(row: Pick<SeatRow, 'phase' | 'note'>): string {
   const note = plain(row.note)
 
   if (note === '') return row.phase
 
-  return row.phase === 'waiting' ? `waits ${note}` : row.phase === 'queued' ? `queued · ${note}` : note
+  return row.phase === 'waiting' ? `waits ${note}` : row.phase === 'queued' || row.phase === 'paused' ? `${row.phase} · ${note}` : note
 }
 
 /** `Raise to $10`, the way out for a seat at its limit, or the amount alone where that is too wide; none above the last step. */
@@ -164,15 +168,10 @@ function under(ctx: Ctx, all: readonly Press[], room: number): RenderElement[] {
   return pressRows(ctx.kit, all, valueRoom(room)).map(row => <Box paddingLeft={room - valueRoom(room)}>{row}</Box>)
 }
 
-function core(ctx: Ctx, row: SeatRow, room: number): RenderElement[] {
-  if (row.core === null) return []
-
-  const { kit, act, viewOnly } = ctx
+/** A line of a label and its text with buttons behind it, or under it where they do not fit. */
+function withPresses(ctx: Ctx, lines: Seg[][], all: readonly Press[], room: number): RenderElement[] {
+  const { kit } = ctx
   const { Box } = kit.els
-  const { offer, warn } = row.core
-  const lines = tells('Core', row.core.line, room, warn ? { color: 'warning' } : {})
-  const all: Press[] =
-    viewOnly || offer === null ? [] : offer === 'sync' ? [{ key: `sync:${row.name}`, labels: ['Sync'], press: () => act.sync(row.name) }] : [{ key: `nosync:${row.name}`, labels: ['No sync'], press: () => act.noSync(row.name) }]
   const last = lines[lines.length - 1]
 
   if (all.length === 0 || last === undefined || size(last) + 2 + pressesWidth(all, room) > room) return [...kit.lines(lines, room), ...under(ctx, all, room)]
@@ -184,6 +183,18 @@ function core(ctx: Ctx, row: SeatRow, room: number): RenderElement[] {
       {presses(kit, all, room)}
     </Box>,
   ]
+}
+
+function core(ctx: Ctx, row: SeatRow, room: number): RenderElement[] {
+  if (row.core === null) return []
+
+  const { act, viewOnly } = ctx
+  const { offer, warn } = row.core
+  const lines = tells('Core', row.core.line, room, warn ? { color: 'warning' } : {})
+  const all: Press[] =
+    viewOnly || offer === null ? [] : offer === 'sync' ? [{ key: `sync:${row.name}`, labels: ['Sync'], press: () => act.sync(row.name) }] : [{ key: `nosync:${row.name}`, labels: ['No sync'], press: () => act.noSync(row.name) }]
+
+  return withPresses(ctx, lines, all, room)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -266,6 +277,121 @@ function setting(ctx: Ctx, row: SeatRow, one: Setting, room: number): RenderElem
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Whom it stands under, and who stands under it
+// ---------------------------------------------------------------------------------------------------------------
+
+/** A submanager stands under the manager alone, and so does the member that changes Crew itself. */
+function movable(row: SeatRow): boolean {
+  return (row.kind === 'service' || row.kind === 'custom') && row.dev !== true
+}
+
+/** The value of the last option of `Under`, which no name can have: a field opens in which the name of a new submanager is typed. */
+const NEW = '*new'
+/** Cells the field for that name takes with its whole label, `Submanager: name`; in a narrower room the label is `Name`. */
+const NAMED = 16
+
+/** `Under      billing ▾`: the manager and every submanager. A pick moves the member at once. */
+function standsUnder(ctx: Ctx, row: SeatRow, room: number): RenderElement[] {
+  const { kit, view, ui, act, viewOnly } = ctx
+  const { Box, Input, Select } = kit.els
+  const now = row.lead === '' ? 'manager' : row.lead
+  const all = ['manager', ...view.rows.filter(one => one.kind === 'submanager').map(one => one.name)]
+
+  if (viewOnly) return kit.lines(tells('Under', now, room), room)
+  if (ui.naming) {
+    return [
+      ...beside(
+        ctx,
+        'Under',
+        <Box width={valueRoom(room)}>
+          <Input key={nameKey(row.name)} autoFocus label={valueRoom(room) < NAMED ? 'Name' : 'Submanager'} placeholder="name" submitLabel="make" {...(ui.amount === '' ? {} : { value: ui.amount })} onSubmit={text => act.named(row.name, text)} />
+        </Box>,
+        room,
+      ),
+      ...under(ctx, [{ key: `unname:${row.name}`, labels: ['Cancel'], press: () => act.naming(false) }], room),
+    ]
+  }
+
+  const pick = (value: string): void => {
+    if (value === NEW) act.naming(true)
+    else if (value !== now) act.under(row.name, value)
+  }
+
+  return beside(
+    ctx,
+    'Under',
+    <Select key={pickerKey(row.name, 'under', ui.turn)} value={now} options={[...all.map(one => ({ value: one, label: cutText(plain(one), valueRoom(room) - 2) })), { value: NEW, label: 'new…' }]} onSelect={pick} />,
+    room,
+  )
+}
+
+/** What a name is cut to in the boxes, where that gives a second column, and the cells of the box before it. */
+const BOX_NAME = 12
+const TICK = 4
+
+/**
+ * `Members    orders · cart · refunds`; a press opens every member of the crew with a box, ticked where it stands under this
+ * one, in columns filled downwards. Where a member stands now is seen in the list, which stays. A box that is unticked again
+ * brings the member back to where it stood when the boxes were opened.
+ */
+function teamLines(ctx: Ctx, row: SeatRow, room: number): RenderElement[] {
+  const { kit, view, ui, act, viewOnly } = ctx
+  const { Box } = kit.els
+  const lines = names('Members', row.team.length === 0 ? ['none'] : row.team, room)
+
+  if (viewOnly) return kit.lines(lines, room)
+
+  const head = kit.row(`team:${row.name}`, lines, room, ui.picking !== null, act.pickTeam)
+
+  if (ui.picking === null) return [head]
+
+  // Its own first, then the others, in the order of the list when the boxes were opened: a tick moves a member in the list, and
+  // no box may move while they are ticked. Who joined since stands at the end.
+  const stood = Object.keys(ui.picking)
+  const at = (one: SeatRow): number => (stood.includes(one.name) ? stood.indexOf(one.name) - (ui.picking?.[one.name] === row.name ? stood.length : 0) : stood.length)
+  const all = view.rows.filter(movable).sort((a, b) => at(a) - at(b))
+  const longest = Math.max(1, ...all.map(one => widthOf(plain(one.name))))
+  const across = (name: number): number => Math.max(1, Math.floor((room + BETWEEN) / (TICK + name + BETWEEN)))
+  const name = across(longest) > 1 ? longest : across(BOX_NAME) > 1 ? BOX_NAME : Math.min(longest, Math.max(1, room - TICK))
+  const down = Math.max(1, Math.ceil(all.length / across(name)))
+  const leads = view.rows.filter(one => one.kind === 'submanager' && one !== row).map(one => one.name)
+  const box = (one: SeatRow): RenderElement => {
+    const on = one.lead === row.name
+    // Where it stood can be a submanager that was let go since.
+    const was = leads.find(lead => lead === ui.picking?.[one.name]) ?? 'manager'
+
+    return kit.row(`tick:${row.name}-${one.name}`, [[{ text: `${on ? '[x]' : '[ ]'} ${cutName(plain(one.name), name)}` }]], TICK + name, false, () => act.tick(one.name, row.name, was))
+  }
+
+  return [
+    head,
+    <Box columnGap={BETWEEN}>
+      {Array.from({ length: Math.ceil(all.length / down) }, (_, at) => (
+        <Box flexDirection="column" width={TICK + name}>
+          {all.slice(at * down, (at + 1) * down).map(box)}
+        </Box>
+      ))}
+    </Box>,
+  ]
+}
+
+/** `Given by   sales · W-3  [ Hand to billing ]`: work that somebody else gave than whom the seat stands under. That one gets the report, and the button changes it. */
+function givenBy(ctx: Ctx, row: SeatRow, room: number): RenderElement[] {
+  const over = row.lead === '' ? 'manager' : row.lead
+
+  return row.given
+    .filter(one => one.from !== over)
+    .flatMap((one, at) =>
+      withPresses(
+        ctx,
+        tells(at === 0 ? 'Given by' : '', `${plain(one.from)} · ${plain(one.work)}`, room),
+        ctx.viewOnly ? [] : [{ key: `hand:${row.name}-${one.work}`, labels: [`Hand to ${over}`, 'Hand over'], press: () => ctx.act.handOver(row.name, one.work) }],
+        room,
+      ),
+    )
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // All of it
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -274,41 +400,52 @@ export function memberDetails(ctx: Ctx, row: SeatRow, room: number): RenderEleme
   const { kit, view, act, viewOnly } = ctx
   const { Box } = kit.els
   const member = row.kind !== 'manager'
+  const sub = row.kind === 'submanager'
   const seat = row.name
   const inner = valueRoom(room)
   const lines = (all: readonly (readonly Seg[])[]): RenderElement[] => kit.lines(all, room)
   const told = (label: string, all: readonly string[]): Seg[][] => fact(label, all.flatMap(text => broken(plain(text), inner, {}, TEXT_LINES)), room)
+  // A submanager has such a row only while it was given or refused something.
   const rights = member ? view.rights.find(one => one.name === seat) : undefined
   // What it may do and what it was refused lead to the tab where that is changed.
   const pressed = (key: string, all: Seg[][]): RenderElement[] => (all.length === 0 ? [] : viewOnly ? lines(all) : [kit.row(key, all, room, false, () => act.showRights(seat))])
   const branch = branchParts(row.head, Infinity).map((part, at) => (at === 0 ? cutStart(plain(part), inner) : part))
   const figures = context(row, room)
+  const noted = facts('Notes', noteParts(view.books, seat, !member), room)
   const holds: Press[] = viewOnly ? [] : [{ key: `compact:${seat}`, labels: ['Compact'], press: () => act.compact(seat) }, ...(member ? [{ key: `clear:${seat}`, labels: ['Clear'], press: () => act.clear(seat) }] : [])]
   const place = (label: string, text: string): Seg[][] => facts(label, [[{ text: cutStart(plain(text, Infinity), inner) }]], room)
   // Another key than the same button has in the list: the keyboard is found again by the key, and both can be drawn at once.
   const buttons: Press[] = [
     ...raise(ctx, row, `title-raise:${seat}`),
     ...(member ? [...stateOf(ctx, row, `state:${seat}`), { key: `stop:${seat}`, labels: ['Stop'], press: () => act.halt(seat) }, opener(ctx, row, `open:${seat}`)] : []),
+    ...(sub ? [{ key: `fire:${seat}`, labels: ['Fire'], press: () => act.fireSub(seat) }] : []),
   ]
 
   const groups: RenderElement[][] = [
     title(ctx, room, titleKey('seat', seat), seat, () => act.pick(seat), buttons),
-    lines([...state(row, room), ...(member ? [...told('Task', [row.task]), ...told('Last', [row.last])] : []), ...told('Owes', row.owes), ...told('Waits', row.waits), ...facts('Pending', row.pending > 0 ? [[{ text: String(row.pending) }]] : [], room)]),
+    // Whom it leads stands first: with the boxes open there, all of them are seen without scrolling.
+    sub ? teamLines(ctx, row, room) : [],
+    [
+      ...lines([...state(row, room), ...(member ? told('Task', [row.task]) : [])]),
+      ...givenBy(ctx, row, room),
+      ...lines([...(member ? told('Last', [row.last]) : []), ...told('Owes', row.owes), ...told('Waits', row.waits), ...facts('Pending', row.pending > 0 ? [[{ text: String(row.pending) }]] : [], room)]),
+    ],
     [
       ...lines([...(member ? changed(row, room) : []), ...facts('Branch', texts([...branch, ...comparedParts(row.behind, clock).map(part => plain(part))]), room)]),
       ...core(ctx, row, room),
       ...lines(facts('Base', texts(baseParts(row.coreBase, room)), room)),
     ],
+    noted.length === 0 ? [] : viewOnly ? lines(noted) : [kit.row(`notes:${seat}`, noted, room, false, () => act.openNote(member ? seat : DECISIONS_BOOK, ''))],
     [
       // The buttons stay where nothing is known of the conversation yet, under their label alone.
       ...lines(figures.length === 0 && holds.length > 0 ? [[{ text: 'Context', dim: true }]] : figures),
       ...under(ctx, holds, room),
-      ...lines(facts('Spent', texts([`${usd(row.monthUsd)} this month`, `${usd(row.costUsd)} in all`]), room)),
+      ...lines(facts('Spent', texts([`${usd(row.monthUsd)} this month`, `${usd(row.costUsd)} in all`, ...(sub ? [`its module ${usd(row.teamUsd)} this month`] : [])]), room)),
     ],
-    settings(ctx, row).flatMap(one => setting(ctx, row, one, room)),
+    [...(movable(row) ? standsUnder(ctx, row, room) : []), ...settings(ctx, row).flatMap(one => setting(ctx, row, one, room))],
     [
       ...(rights === undefined ? [] : [...pressed(`may:${seat}`, [...facts('May', texts(mayParts(rightsOfRow(rights))), room), ...assignedLines(rights, room)]), ...pressed(`refused:${seat}`, refusedLines(rights.refused, room))]),
-      ...lines([...(member ? place('Folder', row.root) : []), ...place('Window', member ? view.script.replace('{name}', seat) : '')]),
+      ...lines([...(member && !sub ? place('Folder', row.root) : []), ...place('Window', member ? view.script.replace('{name}', seat) : '')]),
     ],
   ]
 

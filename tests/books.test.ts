@@ -293,6 +293,8 @@ describe('what a seat last did, in two lines (G6)', () => {
   test('task: the work id and the first line of the order, cut to 80 characters; nothing without an order', () => {
     expect(taskOf({ work: 'W-3', text: 'Add discount codes to checkout\n\nThe codes are in the catalog service.' })).toBe('W-3 Add discount codes to checkout')
     expect(taskOf({ work: 'W-3', text: '\n\n  Add discount codes  \n' })).toBe('W-3 Add discount codes')
+    // An order about Crew begins with a heading over what the boss typed: its work item says what it is about.
+    expect(taskOf({ work: 'W-3', text: 'The boss typed, oldest first:\n  a star' }, 'Crew: a star')).toBe('W-3 Crew: a star')
     expect(taskOf({ work: 'W-3', text: 'x'.repeat(200) })).toBe(`W-3 ${'x'.repeat(78)} …`)
     expect(taskOf({ work: 'W-3', text: '' })).toBe('W-3')
     expect(taskOf({ text: 'An order outside any work' })).toBe('An order outside any work')

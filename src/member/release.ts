@@ -207,12 +207,12 @@ export function createReleaser(deps: ReleaserDeps): Releaser {
 
       return [
         isOn ? 'code/ stands on the version that is released.' : 'code/ holds what you began here before: release joins it with the version that is released.',
-        ...(clone.left.length === 0 ? [] : [`${leftNote(clone.left)}: merge it when he wants to go on with that.`]),
+        ...(clone.left.length === 0 ? [] : [`${leftNote(clone.left)}: merge it when the boss wants to go on with that.`]),
       ].join('\n')
     } catch (error) {
       sys.log(`the clone of Crew's code is not ready: ${reason(error)}`)
 
-      return `code/ is not ready: ${reason(error)}. Tell the boss; his next prompt tries again.`
+      return `code/ is not ready: ${reason(error)}. Tell the boss; their next prompt tries again.`
     }
   }
 

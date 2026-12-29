@@ -8,9 +8,11 @@ import { docSection, leftText } from '../core/arrival'
 import { FETCH_OFF, FETCH_ON, FETCH_USAGE, ROUND_MS, baseAnswer, baseRefusal, baseWords, behindSeats, fetchingText, noAnswer, noBranch, noCopy, onRemotesWords, parseRemotes, remoteWith, REMOTES_WORDS } from '../core/behind'
 import type { Ask } from '../core/asks'
 import type { BehindFacts, BehindSeat } from '../core/behind'
-import { DUST, WARM_MS, atLimit, contextPercent, lastOf, leftOf, limitLine, limitNote, monthTotals, nextPromptUsd, periodOf, spendText, taskOf, turnRecord, unseenOf } from '../core/books'
+import { DUST, WARM_MS, atLimit, contextPercent, lastOf, leftOf, limitLine, limitNote, monthTotals, nextPromptUsd, periodOf, spendText, taskOf, turnRecord, unseenOf, wishOf } from '../core/books'
 import { directoryText, renderCard } from '../core/cards'
-import { STILL_ASK } from '../core/commands'
+import { isSub, readModules, subsOf } from '../core/circles'
+import { HIRE_USAGE, STILL_ASK, fireRefusal } from '../core/commands'
+import type { NoteBook } from '../core/commands'
 import { draftOf } from '../core/draft'
 import { DEV_JOB, WISH_TITLE, addBring, addDev, addMember, budgetOf, changeRights, closeWork, devOf, effective, findMember, isOpenWork, launchArgv, launchKey, limitOf, listedOff, newCrew, openWork, parseSet, raiseBudget, relPath, removeMember, rightsOf, setAsk, setBase, setCompactAt, setLimit, setMember, teamOf, windowArgv, wishName, workOf, worktreeOf } from '../core/config'
 import type { Kit } from '../core/config'
@@ -70,23 +72,24 @@ import { kitFile, laterItems, leftLine, readKit, withSaid } from '../core/kit'
 import type { KitFile, Left } from '../core/kit'
 import { admissible, deliver, dropSeat, dropWork, fold, handed, openTo, remind, scopeOf, statsOf, unpause } from '../core/ledger'
 import { isLiveFolder, rescueFile } from '../core/live'
-import { basename, expandHome, isUnder, join, key, resolve } from '../core/paths'
+import { basename, dirname, expandHome, isUnder, join, key, resolve } from '../core/paths'
 import { EVERY, PERMISSION_IDS, differs, hostOf, isPermission, itemWord, needLabel, permissionOf, reachesRemote, readGrants, rightsText, serverKey } from '../core/permissions'
 import type { Grant, Item, RemoteHost, Rights } from '../core/permissions'
 import { validate } from '../core/policy'
 import { isCommit } from '../core/refs'
 import { foldRefused, hasNeed } from '../core/refused'
-import { endText, fireAsk, firedText, lostMore, noEnd } from '../core/remove'
-import type { Ended, Loss } from '../core/remove'
+import { endText, fireAsk, firedText, handedOn, lostMore, noEnd } from '../core/remove'
+import type { Ended, HandedOn, Loss } from '../core/remove'
 import type { RefusedLine } from '../core/refused'
 import { plan, retryDelay, rideAlong, startable } from '../core/schedule'
 import { failureMove } from '../core/stream'
+import { isKeep } from '../core/notes'
 import { emptySync, marksOut, syncText as syncFileText } from '../core/sync'
 import type { SyncFile, SyncSeat } from '../core/sync'
 import { clip, dayBefore, firstLine, hash16, localMonth, oneLine, usd, utcDay, uuid } from '../core/text'
 import { MANAGER, OFFICE, ONBOARD, PLUGIN } from '../core/types'
-import type { CrewFile, Draft, Envelope, GearRow, HostFile, Member, OpenItem, PlanInput, Platform, Reading, Runtime, RefusedRow, RightsRow, SeatRecord, SeatStats, SpendKind, SpendLine, Sys, TypedPrompt, View, WindowBeat, WindowLine } from '../core/types'
-import { OFFICE_ELSEWHERE, buildView, statusText } from '../core/view'
+import type { CrewFile, Draft, Envelope, GearRow, HostFile, Member, Modules, OpenBook, OpenItem, PlanInput, Platform, Reading, Runtime, RefusedRow, RightsRow, SeatRecord, SeatStats, SpendKind, SpendLine, Sys, TypedPrompt, View, WindowBeat, WindowLine } from '../core/types'
+import { OFFICE_ELSEWHERE, buildView, rightsRow, statusText } from '../core/view'
 import { isOpen, launcherFile, noteOf, noteText, scriptFile, scriptText, TERMINAL_MS, terminalArgv, terminalStarted } from '../core/window'
 import { baseRow, hisBranchOf, lookOn, storedFacts } from '../io/behind'
 import { liveSessions, resolveClaude } from '../io/claude'
@@ -100,7 +103,7 @@ import { dropKit, layKit } from '../io/kit'
 import { askModels } from '../io/models'
 import type { Laid } from '../io/kit'
 import { endLeftovers } from '../io/procs'
-import { appendOutbox, appendSpend, beat, forgetSeat, harnessStamp as copyStamp, held, loadCards, loadCrew, loadHarness, loadHost, newHost, officePaths, readHarnessFile, readHookLines, readOutbox, readServiceDoc, readSpend, registerSeat, registerTeam, replaced, saveCrew, saveHarness, saveHarnessFile, saveHost, scanOutbox, serviceDocPath, unbeat } from '../io/office'
+import { appendOutbox, appendSpend, beat, forgetSeat, harnessStamp as copyStamp, held, keepCrew, keepModules, loadCards, loadCrew, loadHarness, loadHost, newHost, officePaths, readHarnessFile, readHookLines, readOutbox, readServiceDoc, readSpend, registerSeat, registerTeam, replaced, saveCrew, saveHarness, saveHarnessFile, saveHost, saveModules, scanOutbox, serviceDocPath, unbeat } from '../io/office'
 import type { Load } from '../io/office'
 import { localOffset } from '../io/sys'
 import { claudePlaces, realOf } from '../io/real'
@@ -111,7 +114,10 @@ import { moveBack, removeTree } from '../io/remove'
 import { platformOf, pluginFlag, readBeat, readWindow, syncLauncher, writeScript } from '../io/window'
 import { createChanger } from './change'
 import type { ChangeDeps, Facts, Look } from './change'
-import { asideMember, finishMember, formerOf, lossOf, waiting, whoOf } from './remove'
+import { createModules } from './modules'
+import { createNotes } from './notes'
+import type { NoteDrop, NoteTurn, Noted } from './notes'
+import { asideMember, dropFormerNotes, finishMember, formerOf, lossOf, waiting, whoOf } from './remove'
 import type { Who } from './remove'
 import { startRun } from './runner'
 import type { RunEnd, RunHandle } from './runner'
@@ -187,10 +193,11 @@ export type Office = {
   input: () => PlanInput
   view: () => View
   guardCtx: (cwd: string) => GuardCtx
-  /** `his`: the call is on the boss's word (`hisTurn` in the wiring). Only then the manager's model answers the member that changes Crew. */
-  send: (input: Record<string, unknown>, his?: boolean) => Promise<string>
+  /** `his`: the call is on the boss's word (`hisTurn` in the wiring). Only then the manager's model answers the member that changes Crew. `typed`: the prompts of theirs that are in this turn: an order keeps them with its work item (PROTOCOL 21). */
+  send: (input: Record<string, unknown>, his?: boolean, typed?: readonly string[]) => Promise<string>
   card: (input: Record<string, unknown>) => Promise<string>
-  work: (input: Record<string, unknown>) => Promise<string>
+  /** `typed`: as for `send`; an item that is opened keeps them. */
+  work: (input: Record<string, unknown>, typed?: readonly string[]) => Promise<string>
   /**
    * The manager's tool `change`: a wish of the boss's about Crew itself becomes a work item and an order to the member
    * that changes Crew. `typed`: what he typed last in this conversation; the caller has made sure that a prompt of his
@@ -207,8 +214,8 @@ export type Office = {
   turnStart: (origin: 'boss' | 'office', reading?: Taken) => void
   /** `cut`: the mod ended the turn itself, between two steps, because the manager's spend limit was reached. */
   turnEnd: (reading?: Taken, cut?: boolean) => void
-  /** A reading taken after a compaction of the manager's conversation: what that cost is booked as `compact`. */
-  reading: (reading: Taken) => void
+  /** A reading taken after a compaction of the manager's conversation: what that cost is booked as `compact`. `putBack`: `compacted` was asked in it, so the conversation has the crew's lists again. */
+  reading: (reading: Taken, putBack?: boolean) => void
   /** `/crew spend` and the manager's `spend` tool: what each seat and work cost in a period (`month`, `last`, `YYYY-MM`, `all`). */
   spend: (period?: string) => Promise<string>
   /** `/crew limit <name|manager|all> <usd|none|default>`: sets a spend limit and answers where the seat stands against it. */
@@ -234,6 +241,33 @@ export type Office = {
   bossContext: (fresh?: boolean) => Promise<{ blocks: string[]; entered: () => void; dropped: () => void }>
   /** The same for a prompt the office hands over itself: the rules, when this conversation has not read them. */
   mailContext: (fresh?: boolean) => Promise<{ blocks: string[]; entered: () => void }>
+  /**
+   * A conversation began in this process while its session is the manager's (a typed `/clear`): its system prompt has
+   * the manager rules, though the engine counts a turn in it before its first prompt. So they do not ride it.
+   */
+  began: (sessionId: string) => void
+  /**
+   * The manager's conversation was compacted (PROTOCOL 22): what of the memory is put back into it, kept in the books as
+   * read. '' or undefined: nothing is. `later`: no turn goes on behind it, so the next prompt brings it, as it does the
+   * boss's instructions. Never rejects.
+   */
+  compacted: (later?: boolean) => Promise<string | undefined>
+  /** The manager's conversation `id` was rewound, or summed up in part: what it still holds of the memory, of the boss's instructions and of rules that stood beside a prompt is not known, so its next prompt carries all of it. */
+  rewound: (id: string) => void
+  /** The manager's tool `note`, and its tool `decide`. */
+  note: (input: Record<string, unknown>, by: NoteTurn) => Promise<string>
+  decide: (input: Record<string, unknown>, by: NoteTurn) => Promise<string>
+  /** `/crew notes`: the books with how much each holds, or the notes of one. */
+  notes: (book?: NoteBook) => Promise<string>
+  /** `/crew sheet`: what a new conversation of the manager's is given. */
+  sheet: () => Promise<string>
+  /** `/crew share <name> <n>` and `/crew refuse <name> <n>`: the boss's yes or no to what a member proposed. `share` also takes a note nobody proposed, or one that was refused. */
+  shareNote: (name: string, n: number) => Promise<string>
+  refuseNote: (name: string, n: number) => Promise<string>
+  /** `/crew drop <name|shared|decision> <n>`: the question before it and `go`, the work after a yes; `said`: there is nothing to drop, and why. */
+  dropNote: (book: NoteBook, n: number) => Promise<NoteDrop>
+  /** One book of notes whole, for the pane that has it open. Never rejects. */
+  book: (name: string) => Promise<OpenBook | undefined>
   /**
    * `/crew instruct <all|manager|name[,name]> <text>` (G7): one more instruction of the boss's for the seats named,
    * written to his `harness.json` and to the office's copy. Each of those seats reads its whole list with its next
@@ -276,13 +310,23 @@ export type Office = {
   catalog: (word: string) => Promise<string>
   /** What the boss has that can be assigned, for the pane: read when it was never read or is older than a few minutes. Never rejects. */
   gear: () => Promise<GearRow[]>
-  hire: (input: { path?: string; name?: string; custom?: boolean; job?: string; cwd: string }) => Promise<string>
+  /** `under`: the submanager the new member stands under from its first moment (PROTOCOL 21). */
+  hire: (input: { path?: string; name?: string; custom?: boolean; job?: string; cwd: string; under?: string }) => Promise<string>
+  /** `/crew submanager <name> [member,…]`: a new submanager, with these members under it. No order and no run. */
+  submanager: (name: string, members: readonly string[]) => Promise<string>
+  /** `/crew move <member,…> <submanager|manager>`: whom they stand under from now on. Work that runs stays with whoever gave it. */
+  move: (members: readonly string[], to: string) => Promise<string>
+  /** `/crew hand <member> <W>`: that piece of work goes to whom the member stands under. */
+  hand: (member: string, work: string) => Promise<string>
+  /** What stands under the question before one of those three, or before a hire, when the manager's model runs it; `error`: why it would do nothing. Never rejects. */
+  placeFacts: (sub: string, rest: readonly string[]) => Promise<{ error: string } | { lines: string[] }>
   /**
    * `/crew fire <name>` (PROTOCOL 20): what the boss is asked before a member goes with its files, and `go`, the work after his
    * yes. No `ask`: he said yes to it before, and it is only finished. `said`: nothing is to be done, and this is why. Looks only;
-   * `go` looks again and does nothing when more would be lost than the question named. Neither rejects.
+   * `go` looks again and does nothing when more would be lost than the question named. Neither rejects. `to`: who takes over
+   * from a submanager, the manager where nobody is named.
    */
-  fire: (name: string) => Promise<{ ask?: Ask; go: () => Promise<string> } | { said: string }>
+  fire: (name: string, to?: string) => Promise<{ ask?: Ask; go: () => Promise<string> } | { said: string }>
   /** `file` empty: lists what is not in the member's copy. Else copies that one file into it, for good. */
   bring: (name: string, file: string) => Promise<string>
   /**
@@ -318,7 +362,10 @@ export type Office = {
   open: (name: string) => Promise<string>
   halt: (name: string) => Promise<string>
   budget: (scope: string, extra: number) => Promise<string>
-  close: (work: string) => Promise<string>
+  /** `sure`: the boss was asked about those who still work on it, and said yes. Without it a crew with submanagers answers their names first, and a second call closes. */
+  close: (work: string, sure?: boolean) => Promise<string>
+  /** The question before a work item is closed that somebody still works on; undefined where nobody does, and in a crew without submanagers. */
+  closeAsk: (work: string) => Ask | undefined
   /** `/crew changes`: the boss's changes to Crew, newest first, and the delivered version. No model. */
   changes: () => Promise<string>
   /** `/crew back`: takes the last change to Crew out, and has the office load the version before at once. */
@@ -341,8 +388,9 @@ export type Office = {
  * conversation it was written for and the digest of the list (G7); undefined when the frame carried nothing of them.
  * `arrival`: the run's frame was the first mail of a new conversation, this one (G9, G10): whatever a new one is
  * given stood in it; undefined for every other frame.
+ * `notes`: what of the memory the run's frame carried (PROTOCOL 22); undefined when nothing was new.
  */
-type Settlement = { seat: string; batch: Envelope[]; end: RunEnd; compact: boolean; directory: number | undefined; elsewhere: boolean; booked?: boolean; asked?: boolean; launchKey?: string; launchBase?: string; harness?: { sessionId: string; digest: string }; arrival?: { sessionId: string }; core?: { commit: string; written: boolean } }
+type Settlement = { seat: string; batch: Envelope[]; end: RunEnd; compact: boolean; directory: number | undefined; elsewhere: boolean; booked?: boolean; asked?: boolean; launchKey?: string; launchBase?: string; harness?: { sessionId: string; digest: string }; arrival?: { sessionId: string }; core?: { commit: string; written: boolean }; notes?: Noted }
 
 /**
  * What a question about a seat's core found, beside the cycle; the cycle takes it into the books (`applyCore`).
@@ -395,6 +443,8 @@ const END_LOOKS = 150
 const END_LOOK_MS = 100
 /** What an office says that a newer load of the code took the place of. */
 const REPLACED = 'a newer load of the mod runs this office'
+/** Ends the entry of a conversation that read the manager's rules beside a prompt (`host.briefed`). */
+const BESIDE = ' beside'
 /** A conversation id as the engine makes them (a UUID). */
 const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 /** Passes one kick may make in a row before it leaves the rest to the timer. */
@@ -410,6 +460,8 @@ const MAX_UNLOGGED = 1000
 const OPENING_TOLD_MS = 60_000
 /** After this long a window that never reported is no longer waited for (the first start of a member's folder asks the boss whether he trusts it). */
 const OPENING_MAX_MS = 10 * 60_000
+/** How soon a `claude` that was not found is looked for again. */
+const CLAUDE_AGAIN_MS = 60_000
 /**
  * How long the boss's `harness.json` has to be gone before the office takes his instructions back (G7). An editor
  * that saves a file by writing another one and renaming it leaves no file for a moment: a look that falls into that
@@ -495,6 +547,8 @@ export function createOffice(deps: HostDeps): Office {
   let hostRead = false
   let claude: string[] | undefined
   let claudeTried = false
+  // When it was looked for last: a program that did not answer in time (a busy computer) is asked again.
+  let claudeAt = 0
   // What the words for the models stand for is to be asked of the installed Claude Code (`readModels`): at the start, and
   // after crew.json was read anew, which may name another one. `asked`: how often since then; `next`: not before.
   const models = { due: true, out: false, asked: 0, next: 0 }
@@ -521,6 +575,18 @@ export function createOffice(deps: HostDeps): Office {
   let crewDirty = false
   // What crew.json looked like on disk when the office last read or wrote it (size:mtime).
   let crewStamp = ''
+  // The same of the file of positions (PROTOCOL 21), and its path while it is there and cannot be read.
+  let modulesStamp = ''
+  let unplaced: string | undefined
+  // The same path while the file's second copy stands in for it, and whether a look before this one found that too. `placedDue`:
+  // the file was read, and its second copy has to follow it.
+  let unused: string | undefined
+  let unusedSeen = false
+  // The same three of crew.json.
+  let spare: string | undefined
+  let spareSeen = false
+  let crewDue = false
+  let placedDue = false
   let liveAt = -1
   // The counter of the manager's newest envelope, and the newest one written in a turn that has ended.
   let lastN = 0
@@ -707,6 +773,51 @@ export function createOffice(deps: HostDeps): Office {
   let harnessKept = ''
   let harnessError: string | undefined
   let harnessGoneAt: number | undefined
+  // The memory (src/host/notes.ts). `born`: the conversations that began in this process while its session was the
+  // manager's (`began`).
+  const born = new Set<string>()
+  const crewNotes = createNotes({
+    sys,
+    office,
+    team: () => crew,
+    unplaced: () => unplaced,
+    host: () => host,
+    stats: seat,
+    runtime: () => runtime,
+    sessionId: () => deps.sessionId(),
+    offsetMin: zone,
+    touched: () => {
+      dirty = true
+    },
+    holds: () => hostLoaded && !stopped,
+    book: fn =>
+      serial(async () => {
+        // Another office took the folder meanwhile: the books are not this one's to write.
+        if (!hostLoaded || stopped) return
+
+        await fn()
+        await save()
+      }),
+    act,
+    beside: async work => {
+      asking += 1
+
+      try {
+        await work()
+      } catch (error) {
+        sys.log(`beside the cycle: ${String(error)}`)
+      } finally {
+        asking -= 1
+        cleared()
+        release()
+      }
+    },
+    tell: async (name, line) => {
+      await appendOutbox(sys, office, OFFICE, 'o', { from: OFFICE, to: name, kind: 'notice', quiet: true, text: line })
+      again = wrote = true
+    },
+    changed: () => ui.changed(),
+  })
   // A changed Crew goes live (src/host/change.ts); undefined where this office has no part in that. `changeSeen`: it
   // was asked in this pass.
   let changeSeen = false
@@ -732,6 +843,32 @@ export function createOffice(deps: HostDeps): Office {
           kick,
           changed: () => ui.changed(),
         })
+
+  // Positions and submanagers (src/host/modules.ts). Every call is made under the mutex.
+  const modules = createModules({
+    sys,
+    office,
+    input: () => input(),
+    setCrew,
+    change: patch => {
+      Object.assign(host, patch)
+      dirty = true
+    },
+    save,
+    place,
+    unplaced: () => unplaced,
+    again: mail => {
+      again = true
+      if (mail) wrote = true
+    },
+    zero: zeroStats,
+    unread: module => crewNotes.unread(module),
+    settled: async member => {
+      await registerSeat(sys, member.sessionId, office, member.name)
+      await syncScripts(member.name)
+    },
+    trouble,
+  })
 
   // -------------------------------------------------------------------------------------------------------------
   // The mutex and the cycle's pacing
@@ -846,9 +983,9 @@ export function createOffice(deps: HostDeps): Office {
       } finally {
         cycling = false
         ui.changed()
-        release()
-
+        // Before anybody is told that the office is at rest: with more to look at it is not.
         if (more) kick()
+        release()
       }
     })
   }
@@ -1012,6 +1149,13 @@ export function createOffice(deps: HostDeps): Office {
 
     stats.harnessBefore = before.map(one => (one.sessionId === sessionId ? { ...one, digest: harnessForgotten(one.digest) } : one))
     dirty = true
+  }
+
+  /** G7: the same for the manager's conversation `id`, once it was compacted or rewound in its own terminal. Books this office has not read, or gave up, are not its own to change. */
+  function blurManager(id: string): void {
+    const stats = host.seats[MANAGER]
+
+    if (hostLoaded && !stopped && stats !== undefined) blurSeen(stats, id)
   }
 
   /** G7: the seat's conversation is a new one, or its transcript is gone: it holds nothing of the boss's instructions. */
@@ -1665,8 +1809,8 @@ export function createOffice(deps: HostDeps): Office {
   }
 
   /** What a file of the office folder looks like on disk: its size and time; '' when the folder's listing shows none. */
-  async function stampOf(name: string): Promise<string> {
-    const entry = (await sys.list(office)).find(one => one.name === name)
+  async function stampOf(name: string, folder = office): Promise<string> {
+    const entry = (await sys.list(folder)).find(one => one.name === name)
 
     return entry === undefined ? '' : `${entry.size}:${entry.mtimeMs}`
   }
@@ -1675,15 +1819,71 @@ export function createOffice(deps: HostDeps): Office {
     return stampOf('crew.json')
   }
 
+  function stampOfModules(): Promise<string> {
+    return stampOf(basename(paths.modules), dirname(paths.modules))
+  }
+
+  /** The positions are these from now on: their own file first, then the team as this office has it. */
+  async function place(next: Modules): Promise<void> {
+    await outdated()
+
+    if (retired) throw new Error(REPLACED)
+
+    await saveModules(sys, office, next)
+    if (crew !== undefined) crew = { ...crew, modules: next }
+    modulesStamp = await stampOfModules()
+    unused = undefined
+  }
+
+  /**
+   * What follows from crew.json and the file of positions as they were read last, for the office that holds the folder: the
+   * second copy of each is the last file that could be used, and a file that cannot be is said to the boss. Not at the first
+   * look that finds it so: another program may hold it for a moment. Never throws.
+   */
+  async function placedLook(): Promise<void> {
+    if (placedDue && crew?.modules !== undefined) {
+      try {
+        await keepModules(sys, office, crew.modules)
+      } catch (error) {
+        trouble('the second copy of the positions could not be written', error)
+      }
+    }
+
+    if (crewDue && crew !== undefined && !crewDirty) {
+      try {
+        await keepCrew(sys, office, crew)
+      } catch (error) {
+        trouble('the second copy of crew.json could not be written', error)
+      }
+    }
+
+    placedDue = crewDue = false
+
+    if (spare === undefined) untell('crewfile')
+    else if (spareSeen) tell('crewfile', `${spare} cannot be used: the settings before it hold, and the next change of one writes over it.`)
+
+    spareSeen = spare !== undefined
+
+    if (unused === undefined) untell('positions')
+    else if (unusedSeen) tell('positions', `${unused} cannot be used: the positions before it hold, and the next change of one writes over it.`)
+
+    unusedSeen = unused !== undefined
+  }
+
   /**
    * crew.json as it is on disk: read at start, and again when it changed there since the office last read or wrote it
    * (the boss may edit it by hand, PROTOCOL 2). Not while the office holds a change of its own it has yet to save.
+   * The file of positions is read with it, and either of the two is looked at again each time while it cannot be used.
    * False, with the reason as the halt, when there is no crew file that can be read.
    */
   async function readCrew(): Promise<boolean> {
-    if (crew !== undefined && (crewDirty || (await stampOfCrew()) === crewStamp)) return true
+    const same = crew !== undefined && (crewDirty || ((await stampOfCrew()) === crewStamp && (await stampOfModules()) === modulesStamp))
+
+    if (same && (crewDirty || (unplaced ?? unused ?? spare) === undefined)) return true
 
     const got = await loadCrew(sys, office)
+
+    if (same && got.state === 'ok' && got.unplaced === unplaced && got.unused === unused && got.spare === spare) return true
 
     if (got.state !== 'ok') {
       block(got.state === 'broken' ? `${got.path} cannot be read` : `no crew.json in ${office}`)
@@ -1694,8 +1894,14 @@ export function createOffice(deps: HostDeps): Office {
     const before = crew
 
     crew = got.crew
+    unplaced = got.unplaced
+    unused = got.unused
+    spare = got.spare
+    crewDue = spare === undefined
+    placedDue = (unplaced ?? unused) === undefined
     lost = got.lost ?? lost
     crewStamp = await stampOfCrew()
+    modulesStamp = await stampOfModules()
     // The file may name another `claude`, and the books are checked against the roster it holds (the next cycle).
     claudeTried = false
     Object.assign(models, { due: true, asked: 0, next: 0 })
@@ -1722,7 +1928,11 @@ export function createOffice(deps: HostDeps): Office {
 
     if (members.length === 0 && works.length === 0) return
 
-    setCrew({ ...read, members: [...read.members, ...members], works: [...read.works, ...works], nextWork: Math.max(read.nextWork, before.nextWork) })
+    const whole = { ...read, members: [...read.members, ...members], works: [...read.works, ...works], nextWork: Math.max(read.nextWork, before.nextWork) }
+    // Who stands where was read for the members the file names.
+    const placed = read.modules === undefined ? undefined : readModules(read.modules, whole)
+
+    setCrew(placed === undefined ? whole : { ...whole, modules: placed })
 
     for (const one of members) tell(`kept:${one.name}`, `${one.name} is missing from crew.json, or its entry there is not valid: kept. /crew fire ${one.name} lets it go and deletes its files.`)
     for (const one of works) tell(`kept:${one.id}`, `${one.id} is missing from crew.json: kept. /crew close ${one.id} closes it.`)
@@ -1737,6 +1947,7 @@ export function createOffice(deps: HostDeps): Office {
       await saveCrew(sys, office, crew)
       crewStamp = await stampOfCrew()
       crewDirty = false
+      spare = undefined
     }
 
     if (dirty) {
@@ -2035,6 +2246,7 @@ export function createOffice(deps: HostDeps): Office {
     coreFound.length = 0
     // It draws what the other office stored, and starts no process for it.
     behindLook(team, false)
+    await crewNotes.look(team)
 
     return block(OFFICE_ELSEWHERE)
   }
@@ -2074,6 +2286,7 @@ export function createOffice(deps: HostDeps): Office {
 
     if (stats.sessionId === from) stats.sessionId = id
     if (stats.harnessSeen?.sessionId === from) stats.harnessSeen = { ...stats.harnessSeen, sessionId: id }
+    crewNotes.moved(MANAGER, from, id)
     host.briefed = host.briefed.map(one => (one.startsWith(`${from} `) ? `${id}${one.slice(from.length)}` : one))
     if (turned) followManager()
   }
@@ -2180,6 +2393,8 @@ export function createOffice(deps: HostDeps): Office {
 
       // A run that was in flight when the office last stopped was cut off with it.
       for (const [name, ids] of Object.entries(host.inflight)) failed(name, 'the office stopped during its run', ids)
+      // What such a run, or a compaction, left its conversation of the memory is not known: it is given all of it again.
+      for (const name of [...Object.keys(host.inflight), ...host.compacting]) crewNotes.forget(name)
 
       host.inflight = {}
       // So was a compaction: nothing failed, and it is not tried again.
@@ -2195,6 +2410,10 @@ export function createOffice(deps: HostDeps): Office {
 
       // The registry has a right row for everybody on the team, whatever Crew this computer was used with before.
       await registerTeam(sys, office, team)
+      // An older Crew that let a member go does not know its notes and left them.
+      await dropFormerNotes(sys, office, team)
+      // And what an office that ended while it closed a work item left of that.
+      await modules.closed()
 
       if (changer !== undefined && devOf(team) === undefined && (await devAdded(team))) {
         // The look is made anew with the roster as it is now: everything below works with one roster from end to end.
@@ -2215,14 +2434,17 @@ export function createOffice(deps: HostDeps): Office {
     await readHarness()
     await restoreCopy()
 
+    await placedLook()
+
     if (reloaded) {
       reloaded = false
       await reconcile(team)
     }
 
-    if (!claudeTried) {
+    if (!claudeTried || (claude === undefined && now - claudeAt >= CLAUDE_AGAIN_MS)) {
       claude = await resolveClaude(sys, team)
       claudeTried = true
+      claudeAt = now
     }
 
     runtime.halted = claude === undefined ? 'claude not found — set claudePath in crew.json' : undefined
@@ -2274,8 +2496,14 @@ export function createOffice(deps: HostDeps): Office {
     // Before anything is planned: who is at its limit now, by books that hold every run that has ended.
     tellLimits(team)
 
+    // Positions (PROTOCOL 21): what is left to be done of a change, before a report that is on its way closes what it is about.
+    await modules.parts()
+
     // Ingest.
     for (const owner of [...team.members.map(one => one.name), MANAGER, OFFICE]) {
+      // And what the mail that was just read brought: the office's own lines about it are read right behind, before anybody is started.
+      if (owner === OFFICE) await modules.parts()
+
       const scan = await scanOutbox(sys, office, owner, host.ledger.seq[owner] ?? 0, host.sizes)
 
       for (const [key, size] of Object.entries(scan.sizes)) {
@@ -2285,8 +2513,10 @@ export function createOffice(deps: HostDeps): Office {
         }
       }
 
-      for (const env of scan.envelopes) await take(owner, env, team)
+      for (const env of scan.envelopes) await take(owner, env)
     }
+
+    modules.look()
 
     // What each run that was settled above last did (G6): now that its last sends are in the books.
     while (recordsDue.length > 0) {
@@ -2308,6 +2538,10 @@ export function createOffice(deps: HostDeps): Office {
         dirty = true
       }
     }
+
+    // The memory as the pane shows it, with what was asked for in this look; what git says of its files comes beside it.
+    await crewNotes.look(team)
+    if (!clear) crewNotes.marks(team)
 
     // Mail a seat sent while it was at work leaves when its run or turn has ended. The manager's turns can follow one
     // another without a pause (a prompt the boss queued): what the turn that ended wrote leaves all the same (`freeN`).
@@ -2337,7 +2571,7 @@ export function createOffice(deps: HostDeps): Office {
 
     // Which sessions are open elsewhere matters only while some seat could be started (a tell parked for a seat with
     // no order, or mail for a paused seat, can wait for days: no `claude` process is started every few seconds for it).
-    if (claude !== undefined && runtime.halted === undefined && now - liveAt >= 5000 && startable({ now, crew: team, host, runtime }).length > 0) await look(team, claude)
+    if (claude !== undefined && runtime.halted === undefined && now - liveAt >= 5000 && startable({ now, crew: crew ?? team, host, runtime }).length > 0) await look(team, claude)
 
     // A changed Crew goes live before this look starts or hands over anything (src/host/change.ts).
     changeSeen = true
@@ -2346,7 +2580,8 @@ export function createOffice(deps: HostDeps): Office {
     const launches: Launch[] = []
 
     try {
-      await apply(team, launches, may)
+      // With the team as it is by now: what was taken in may have opened a work item, or given one more messages.
+      await apply(crew ?? team, launches, may)
     } catch (error) {
       // Nothing was started: the seats this cycle marked as running are not. Without this they would read "working"
       // for good, with no process to end and no time limit to hit.
@@ -3694,6 +3929,10 @@ export function createOffice(deps: HostDeps): Office {
             dirty = true
             break
 
+          case 'pass':
+            await modules.pass(action.seat, action.ids)
+            break
+
           case 'tell':
             tell(action.key, action.text)
             break
@@ -3733,7 +3972,7 @@ export function createOffice(deps: HostDeps): Office {
             }
 
             runtime.submitting = action.batch.map(env => env.id)
-            void handOver(action.batch)
+            void handOver(action.batch).catch(error => trouble('what the manager has read could not be noted', error))
             break
 
           case 'run':
@@ -3813,6 +4052,10 @@ export function createOffice(deps: HostDeps): Office {
    */
   async function reconcile(team: CrewFile): Promise<void> {
     const seats = new Set([...team.members.map(one => one.name), MANAGER, OFFICE])
+
+    // What a submanager gave that is gone is led by somebody else from now on: before the books forget the seat.
+    await modules.strays()
+
     const gone = [...new Set(host.ledger.open.flatMap(item => [item.from, item.to]).filter(name => !seats.has(name)))]
     const shut = [...new Set(host.ledger.open.flatMap(item => (item.work === undefined || item.work === ONBOARD || isOpenWork(team, item.work) ? [] : [item.work])))]
     const waiting = host.onboardPending.filter(name => seats.has(name))
@@ -3828,8 +4071,12 @@ export function createOffice(deps: HostDeps): Office {
       }
 
       const pending = { ...host.pending }
+      // What the members of a submanager had reported to it, and it had not read, is the manager's: the next plan passes it on.
+      const reports = (pending[name] ?? []).filter(env => env.kind === 'report')
 
-      delete pending[name]
+      if (reports.length > 0) pending[name] = reports
+      else delete pending[name]
+
       host.pending = pending
       host.ledger = dropSeat(host.ledger, name)
     }
@@ -3871,8 +4118,20 @@ export function createOffice(deps: HostDeps): Office {
   }
 
   /** One envelope read from an outbox (PROTOCOL 5). */
-  async function take(owner: string, env: Envelope, team: CrewFile): Promise<void> {
-    const refused = admissible(host.ledger, env, team)
+  async function take(owner: string, written: Envelope): Promise<void> {
+    // PROTOCOL 22: a submanager's request about the memory is a line of its outbox and no mail. It counts for the cursor alone.
+    if (isKeep(written)) {
+      if (crew !== undefined) await crewNotes.keep(owner, written, crew)
+      host.ledger = { ...host.ledger, seq: { ...host.ledger.seq, [owner]: Math.max(host.ledger.seq[owner] ?? 0, written.n) } }
+      dirty = true
+
+      return
+    }
+
+    // PROTOCOL 21: whom a report goes to, and which work item an order out of a talk is about, are looked up here.
+    const arriving = modules.arriving(owner, written)
+    let env = arriving.env
+    const refused = admissible(host.ledger, env, arriving.crew)
 
     dirty = true
 
@@ -3883,8 +4142,12 @@ export function createOffice(deps: HostDeps): Office {
       return
     }
 
+    arriving.good()
+
+    const team = modules.raised(env, arriving.crew)
     const scope = scopeOf(env)
     const wasPaused = statsOf(host.ledger, scope).paused
+    const { open: before } = host.ledger
 
     host.ledger = fold(host.ledger, env, team, owner)
     host.mail = [...host.mail, { id: env.id, ts: env.ts, from: env.from, to: env.to, kind: env.kind, work: env.work ?? '', first: firstLine(env.text, 80) }].slice(-40)
@@ -3912,6 +4175,8 @@ export function createOffice(deps: HostDeps): Office {
     } catch (error) {
       trouble(`the copy of #${env.id} could not be written`, error)
     }
+
+    env = await modules.carried(owner, env, team)
 
     if (!wasPaused && statsOf(host.ledger, scope).paused) {
       const name = scope.startsWith('day:') ? 'today' : scope
@@ -3943,6 +4208,7 @@ export function createOffice(deps: HostDeps): Office {
     const held = atWork || (host.outgoing[owner]?.length ?? 0) > 0
 
     push(held ? host.outgoing : host.pending, held ? owner : env.to, env)
+    await modules.taken(owner, arriving, env, before)
   }
 
   /** Which members' sessions are open in another process (PROTOCOL 6 Member runs). */
@@ -4019,9 +4285,13 @@ export function createOffice(deps: HostDeps): Office {
           windows[name] = 'open'
           if (beat?.later !== undefined) said[name] = beat.later
           if (asked !== undefined) endOpening(name)
-          // One that was moved from another session is followed once a turn has ended there (`takeWindow`).
-          if (beat !== undefined && beat.sessionId !== '' && beat.from !== findMember(crew ?? team, name)?.sessionId) await follow(name, beat)
-        } else if (asked !== undefined && now - asked >= OPENING_MAX_MS) {
+          // One that was moved from another session is followed once a turn has ended there (`takeWindow`). Where that
+          // other one is not the member's either, the boss cleared and moved it since the last look: the clear comes first.
+          const holds = findMember(crew ?? team, name)?.sessionId
+
+          if (beat !== undefined && beat.sessionId !== '' && beat.sessionId !== holds && beat.from !== holds) await follow(name, { sessionId: beat.from ?? beat.sessionId })
+        } else if (asked !== undefined && (now - asked >= OPENING_MAX_MS || (beat !== undefined && beat.at >= asked))) {
+          // Too long ago, or it came and has gone again between two looks: the seat's mail must not wait for it.
           endOpening(name)
         } else if (asked !== undefined) {
           windows[name] = 'opening'
@@ -4098,6 +4368,7 @@ export function createOffice(deps: HostDeps): Office {
 
     if (stats.harnessSeen?.sessionId === from) stats.harnessSeen = { ...stats.harnessSeen, sessionId }
     if (stats.arrival?.sessionId === from) stats.arrival = { ...stats.arrival, sessionId }
+    crewNotes.moved(name, from, sessionId)
     if (toldInWindows.delete(from)) toldInWindows.add(sessionId)
 
     dirty = true
@@ -4137,10 +4408,17 @@ export function createOffice(deps: HostDeps): Office {
    * conversation). The engine writes the moved conversation to disk with its first turn (measured), so the seat goes
    * over to it with that turn's line and not with the beat: a run of the member could not resume it before.
    */
-  async function takeWindow(name: string, lines: WindowLine[], closed?: WindowBeat): Promise<void> {
+  async function takeWindow(name: string, left: WindowLine[], beat?: WindowBeat): Promise<void> {
     const member = crew === undefined ? undefined : findMember(crew, name)
 
-    if (member === undefined || lines.length === 0) return
+    if (member === undefined || left.length === 0) return
+
+    // One conversation under two ids: its lines are all of the one it has now, once a turn has ended under that; until
+    // then it is the one before, which alone is on the disk.
+    const from = beat?.from
+    const under = beat !== undefined && left.some(line => line.sessionId === beat.sessionId)
+    const lines = beat === undefined || from === undefined || !under ? left : left.map(line => (line.sessionId === from ? { ...line, sessionId: beat.sessionId } : line))
+    const closed: WindowBeat | undefined = beat === undefined || from === undefined || under ? beat : { sessionId: from, at: beat.at, open: beat.open }
 
     let stats = seat(name)
     let turns = 0
@@ -4227,6 +4505,8 @@ export function createOffice(deps: HostDeps): Office {
     // G9, G10: the window gave the seat's conversation what a new one is given, and its line says so: the office
     // does not put the two parts at the head of that conversation's next mail again.
     if (holder !== undefined && told.has(holder)) arrived(seat(name), holder)
+    // And the same of the memory (PROTOCOL 22).
+    if (holder !== undefined) await crewNotes.windowed(name, holder, lines)
 
     // What he did in the window of the member that changes Crew is not the product's business.
     if (last === undefined || (crew !== undefined && devOf(crew)?.name === name)) return
@@ -4472,7 +4752,9 @@ export function createOffice(deps: HostDeps): Office {
    * what is new of it; one that went and came back is new as a whole.
    */
   function refusals(batch: Envelope[]): { after: Record<string, string>; told: Record<string, Record<string, number>> } {
-    const last = new Map(batch.filter(env => env.kind === 'report' && env.ride !== true).map(env => [env.from, env.id]))
+    const reports = batch.filter(env => env.kind === 'report' && env.ride !== true)
+    // What a submanager's members were refused stands under its report: the manager reads none of theirs, and only the boss can give what was missing.
+    const last = new Map([...reports.flatMap(env => modules.under(env).map(name => [name, env.id] as const)), ...reports.map(env => [env.from, env.id] as const)])
     const after: Record<string, string> = {}
     const told: Record<string, Record<string, number>> = {}
 
@@ -4490,7 +4772,7 @@ export function createOffice(deps: HostDeps): Office {
       })
       const line = refusedNote(name, fresh, isTheirs)
 
-      if (line !== '') after[id] = line
+      if (line !== '') after[id] = after[id] === undefined ? line : `${after[id]}\n${line}`
 
       told[name] = Object.fromEntries(rows.map(row => [row.need, row.n]))
     }
@@ -4564,7 +4846,10 @@ export function createOffice(deps: HostDeps): Office {
       if (item.kind !== 'order' || item.work === undefined || item.work === ONBOARD) continue
 
       const body = await sys.read(paths.order(item.work, name, item.id))
-      const written = (await readOutbox(sys, office, MANAGER, [utcDay(item.ts)])).find(env => env.id === item.id && env.kind === 'order')
+      // Kept by the office where a submanager has to do with it: the one who gave it may be gone, with its outbox.
+      const beside = await modules.beside(item.work, name, item.id)
+      const sent = (await readOutbox(sys, office, MANAGER, [utcDay(item.ts)])).find(env => env.id === item.id && env.kind === 'order')
+      const written: Partial<Envelope> | undefined = beside === undefined ? sent : { ...sent, ...beside }
 
       orders.push({
         id: item.id,
@@ -4577,15 +4862,17 @@ export function createOffice(deps: HostDeps): Office {
         text: body ?? written?.text ?? item.first,
         ...(written?.attach === undefined ? {} : { attach: written.attach }),
         ...(written?.with === undefined ? {} : { with: written.with }),
+        ...(written?.said === undefined ? {} : { said: written.said }),
       })
     }
 
     for (const item of openTo(host.ledger, name)) {
-      if (item.kind !== 'ask' || item.deliveredAt === undefined) continue
+      // A question of its members to a submanager is one too.
+      if ((item.kind !== 'ask' && item.kind !== 'escalate') || item.deliveredAt === undefined) continue
 
-      const written = (await readOutbox(sys, office, item.from, [utcDay(item.ts)])).find(env => env.id === item.id && env.kind === 'ask')
+      const written = (await readOutbox(sys, office, item.from, [utcDay(item.ts)])).find(env => env.id === item.id && env.kind === item.kind)
 
-      asks.push({ id: item.id, n: written?.n ?? 0, ts: item.ts, from: item.from, to: name, kind: 'ask', ...(item.work === undefined ? {} : { work: item.work }), text: written?.text ?? item.first })
+      asks.push({ id: item.id, n: written?.n ?? 0, ts: item.ts, from: item.from, to: name, kind: item.kind, ...(item.work === undefined ? {} : { work: item.work }), ...(written?.category === undefined ? {} : { category: written.category }), text: written?.text ?? item.first })
     }
 
     return [...orders, ...asks]
@@ -4604,6 +4891,7 @@ export function createOffice(deps: HostDeps): Office {
     let delivered: { sessionId: string; digest: string } | undefined
     let arrival: { sessionId: string } | undefined
     let core: { commit: string; written: boolean } | undefined
+    let noted: Noted | undefined
 
     try {
       const team = crew
@@ -4620,6 +4908,9 @@ export function createOffice(deps: HostDeps): Office {
       // A run that was planned for a sync alone carries nothing without the sync's text: it is not started, and
       // settles as a run that failed (a wait that grows, and after six tries the seat waits for the boss).
       if (!one.compact && one.batch.length === 0 && cored?.text === undefined) throw new Error('the sync could not be written into a mail')
+
+      // What the seat is given of the memory, read here for the same reason (PROTOCOL 22).
+      noted = one.compact ? undefined : await crewNotes.forRun(member)
 
       // A run of the member that changes Crew works on one wish, in a clone that stands ready for it. Git is asked here
       // too, for the same reason.
@@ -4678,13 +4969,14 @@ export function createOffice(deps: HostDeps): Office {
         // not run: no first mail of a new conversation was ever read by a real model (the tests read the frame on
         // the machine in memory).
         const first = arriving(stats, member)
+        // (A submanager's document, as every custom member's, is none of these: it stands in what it is given of the memory.)
         const path = member.dev === true ? undefined : serviceDocPath(office, member)
         const parts = first === undefined ? {} : { left: first.left === undefined ? '' : leftText(first.left, zone(first.left.at)), doc: path === undefined ? '' : docSection(await readServiceDoc(sys, office, member), team.policy.maxAttachChars, path) }
 
         if (first !== undefined) arrival = { sessionId: member.sessionId }
 
         directory = ctx.directory ? shown : undefined
-        input = stdinLine(renderBatch(one.batch, { ...ctx, ...(due === undefined ? {} : { harness: due.text }), ...parts, ...(cored?.text === undefined ? {} : { sync: cored.text }), ...(cored === undefined || Object.keys(cored.after).length === 0 ? {} : { after: cored.after }), notes }))
+        input = stdinLine(renderBatch(one.batch, { ...ctx, ...(due === undefined ? {} : { harness: due.text }), ...parts, ...(noted === undefined ? {} : { memory: noted.text }), ...(cored?.text === undefined ? {} : { sync: cored.text }), ...(cored === undefined || Object.keys(cored.after).length === 0 ? {} : { after: cored.after }), notes }))
       }
 
       const { argv, env } = launchArgv({ ...flags, fresh, kit: ready.kit })
@@ -4754,7 +5046,7 @@ export function createOffice(deps: HostDeps): Office {
     }
 
     children.delete(one.seat)
-    settlements.push({ seat: one.seat, batch: one.batch, end, compact: one.compact, directory, elsewhere, ...(one.asked === true ? { asked: true } : {}), ...(started === undefined ? {} : { launchKey: started }), ...(startedBase === undefined ? {} : { launchBase: startedBase }), ...(delivered === undefined ? {} : { harness: delivered }), ...(arrival === undefined ? {} : { arrival }), ...(core === undefined ? {} : { core }) })
+    settlements.push({ seat: one.seat, batch: one.batch, end, compact: one.compact, directory, elsewhere, ...(one.asked === true ? { asked: true } : {}), ...(started === undefined ? {} : { launchKey: started }), ...(startedBase === undefined ? {} : { launchBase: startedBase }), ...(delivered === undefined ? {} : { harness: delivered }), ...(arrival === undefined ? {} : { arrival }), ...(core === undefined ? {} : { core }), ...(noted === undefined ? {} : { notes: noted }) })
     kick()
   }
 
@@ -4976,6 +5268,8 @@ export function createOffice(deps: HostDeps): Office {
         sys.log(`compaction of ${done.seat} failed: ${end.error ?? 'no result'}`)
       }
 
+      await crewNotes.ended({ seat: done.seat, sessionId: findMember(team, done.seat)?.sessionId ?? '', since: readAt, ok: end.ok, read: false, compacted: end.ok })
+
       // The boss asked for this one himself: he is told how it ended (design E10). Last, and nothing above throws
       // after it: a settlement that is applied again does not say it twice.
       if (done.asked === true) {
@@ -4986,6 +5280,9 @@ export function createOffice(deps: HostDeps): Office {
 
       return
     }
+
+    // What the run's conversation holds of the memory now (PROTOCOL 22). Before the books of a lost one are emptied below.
+    await crewNotes.ended({ seat: done.seat, sessionId: findMember(team, done.seat)?.sessionId ?? '', since: readAt, ok: end.ok, read: end.answeredAt > 0, compacted: end.compacted !== undefined, ...(done.notes === undefined ? {} : { noted: done.notes }) })
 
     if (end.ok) {
       const ids = new Set(done.batch.map(env => env.id))
@@ -5069,6 +5366,7 @@ export function createOffice(deps: HostDeps): Office {
         // of the boss's instructions (G7).
         unstamp(stats)
         unseen(stats)
+        crewNotes.forget(done.seat)
 
         // G9, G10: the conversation that starts in its place is a new one, and is told what the lost one left. One
         // that was new already (its first run never got as far as a conversation) keeps what it is to be told, and
@@ -5100,15 +5398,18 @@ export function createOffice(deps: HostDeps): Office {
     }
 
     if (move === 'hold') {
-      const waiting = openTo(host.ledger, done.seat).map(item => `#${item.id} ${item.kind} from ${item.from}`)
+      const owes = openTo(host.ledger, done.seat)
+      const waiting = owes.map(item => `#${item.id} ${item.kind} from ${item.from}`)
+      // Whoever gave it work: that is the manager, but for the work a submanager gave.
+      const givers = modules.owedBy(owes.filter(item => item.kind === 'order')).map(one => one.giver)
 
       stats.hold = error
       tell(`hold:${done.seat}`, `${done.seat} cannot run: ${error}`)
 
       try {
-        await appendOutbox(sys, office, OFFICE, 'o', {
+        for (const to of givers.length === 0 ? [MANAGER] : givers) await appendOutbox(sys, office, OFFICE, 'o', {
           from: OFFICE,
-          to: MANAGER,
+          to,
           kind: 'notice',
           urgent: true,
           text: `${done.seat} cannot run: ${error}.${waiting.length === 0 ? '' : ` Waiting on it: ${waiting.join(', ')}.`}`,
@@ -5163,7 +5464,7 @@ export function createOffice(deps: HostDeps): Office {
 
       order ??= [...due.batch].reverse().find(env => env.kind === 'order') ?? (read === undefined ? undefined : { ...(read.work === undefined ? {} : { work: read.work }), text: read.first })
 
-      const record: SeatRecord = { at: due.at, task: taskOf(order), last: lastOf(sent?.text, due.text), branch: '', commit: '', files: null, names: [] }
+      const record: SeatRecord = { at: due.at, task: taskOf(order, wishOf(crew, due.seat, order)), last: lastOf(sent?.text, due.text), branch: '', commit: '', files: null, names: [] }
 
       seat(due.seat).record = record
       dirty = true
@@ -5223,6 +5524,7 @@ export function createOffice(deps: HostDeps): Office {
     let entered = true
     let delivered: { sessionId: string; digest: string } | undefined
     let told: Record<string, Record<string, number>> = {}
+    let noted: Noted | undefined
 
     try {
       const team = crew
@@ -5234,12 +5536,13 @@ export function createOffice(deps: HostDeps): Office {
 
       told = refused.told
 
-      // The conversation is asked for only where there is something to say or to take back: an office without a
-      // harness hands over exactly as it always did.
-      const id = instructionsFor(harness, MANAGER).length > 0 || seenAny(host.seats[MANAGER]) ? await deps.sessionId() : ''
+      const id = await deps.sessionId()
       const due = instructed(id)
 
       if (due !== undefined) delivered = { sessionId: id, digest: due.digest }
+
+      // And what the manager is given of the memory, in the frame for the same reason.
+      noted = await crewNotes.forManager(id)
 
       // The folder went to another office while the mail was put together, a newer load of the code included: it is
       // that office's to hand over, and it would come twice. (The session may stand in another conversation by now,
@@ -5248,7 +5551,7 @@ export function createOffice(deps: HostDeps): Office {
 
       if (stopped || !hostLoaded) entered = false
       else {
-        await deps.submit(renderBatch(batch, due === undefined ? ctx : { ...ctx, harness: due.text }))
+        await deps.submit(renderBatch(batch, { ...ctx, ...(due === undefined ? {} : { harness: due.text }), ...(noted === undefined ? {} : { memory: noted.text }) }))
         handFails = 0
         handAt = 0
         untell('handover')
@@ -5275,6 +5578,7 @@ export function createOffice(deps: HostDeps): Office {
       host.ledger = deliver(host.ledger, batch, MANAGER, await sys.now())
       // Only here, where the prompt entered: a hand-over the engine refused has told the conversation nothing.
       if (delivered !== undefined) noteSeen(seat(MANAGER), delivered.sessionId, delivered.digest, true)
+      if (noted !== undefined) await crewNotes.entered(noted)
       toldRefusals(told)
       dirty = true
       await save()
@@ -5290,7 +5594,7 @@ export function createOffice(deps: HostDeps): Office {
   // The manager model's tools
   // -------------------------------------------------------------------------------------------------------------
 
-  function send(input: Record<string, unknown>, his = false): Promise<string> {
+  function send(input: Record<string, unknown>, his = false, typed: readonly string[] = []): Promise<string> {
     return act(async team => {
       const draft = draftOf(MANAGER, input)
 
@@ -5298,6 +5602,9 @@ export function createOffice(deps: HostDeps): Office {
       if (draft.to !== undefined && draft.to === devOf(team)?.name && draft.kind !== 'reply' && draft.kind !== 'bounce') return `${NOT_SENT}a wish about Crew goes through the tool change.`
 
       const sent = await posted(team, draft, his)
+
+      // Before the office takes the order in: what they typed goes along with it to a submanager.
+      if (his && typeof sent !== 'string' && sent.kind === 'order' && sent.work !== undefined) await modules.addWords(sent.work, typed, sent.ts)
 
       return typeof sent === 'string' ? NOT_SENT + sent : receipt(sent)
     }, NOT_SENT)
@@ -5308,12 +5615,12 @@ export function createOffice(deps: HostDeps): Office {
     const at = await sys.now()
     const today = utcDay(at)
     const recent = await readOutbox(sys, office, MANAGER, [dayBefore(today), today])
-    const verdict = validate(draft, { from: MANAGER, crew: team, ledger: host.ledger, recent, now: at, bossTurn: runtime.turnOrigin === 'boss' })
+    const verdict = validate(draft, { from: MANAGER, crew: team, ledger: host.ledger, recent, now: at, bossTurn: runtime.turnOrigin === 'boss', able: modules.able })
 
     if (!verdict.ok) return verdict.reason
     // Only words the boss typed start a change of Crew, so only such words steer one. The recipient is looked at here,
     // where it is known: an answer names it by the question alone.
-    if (!his && verdict.draft.to === devOf(team)?.name) return `${verdict.draft.to}'s question is the boss's to answer: tell him what it asks, and answer in the turn he does.`
+    if (!his && verdict.draft.to === devOf(team)?.name) return `${verdict.draft.to}'s question is the boss's to answer: tell them what it asks, and answer in the turn they do.`
 
     try {
       const sent = await appendOutbox(sys, office, MANAGER, 'm', verdict.draft)
@@ -5330,7 +5637,7 @@ export function createOffice(deps: HostDeps): Office {
     const wanted = text(input.text)
     const on = text(input.change)
 
-    if (wanted === undefined) return `${NOT_SENT}text is empty: write what he sees now and what he wants to see.`
+    if (wanted === undefined) return `${NOT_SENT}text is empty: write what the boss sees now and what they want to see.`
     if (wanted.length > WISH_MAX) return `${NOT_SENT}text has ${wanted.length} characters, ${WISH_MAX} are allowed. Write a shorter one.`
 
     // An office that does not hold the folder makes nothing: it says why.
@@ -5385,7 +5692,7 @@ export function createOffice(deps: HostDeps): Office {
 
       return [
         `${id}: ${dev.name} gets it when this turn ends. It builds, tests and releases it itself.`,
-        ...(changer?.fromLive === true ? [] : [`The boss sees it once it is released and he has reopened this crew with ${platform === undefined ? 'its launcher' : launcherFile(team.product, platform)}: the pane says when. Reopening earlier cuts the work off; it goes on once the crew is open again.`]),
+        ...(changer?.fromLive === true ? [] : [`The boss sees it once it is released and they have reopened this crew with ${platform === undefined ? 'its launcher' : launcherFile(team.product, platform)}: the pane says when. Reopening earlier cuts the work off; it goes on once the crew is open again.`]),
         ...(window === undefined ? [] : [`It waits until ${dev.name}'s window is closed.`]),
         ...(dev.paused ? [`${dev.name} is paused: /crew resume ${dev.name}.`] : []),
         ...(atLimit(team, host, dev.name) ? [`${limitRefusal(team, dev.name)}.`] : []),
@@ -5427,6 +5734,7 @@ export function createOffice(deps: HostDeps): Office {
     host.outgoing = Object.fromEntries(Object.entries(host.outgoing).map(([key, queue]) => [key, queue.filter(env => env.work !== id)]))
     dirty = true
     await save()
+    await modules.closed(id)
 
     // A member may keep something running for a colleague's check while the work goes on. When the work is closed,
     // whatever a seat with no order left and no run in progress still has running is ended.
@@ -5437,7 +5745,7 @@ export function createOffice(deps: HostDeps): Office {
     return `${id} closed`
   }
 
-  function work(input: Record<string, unknown>): Promise<string> {
+  function work(input: Record<string, unknown>, typed: readonly string[] = []): Promise<string> {
     return act(async team => {
       const action = text(input.action) ?? 'list'
 
@@ -5445,21 +5753,25 @@ export function createOffice(deps: HostDeps): Office {
         const title = text(input.title)
 
         // A work item is how the boss's wish becomes orders: mail must not be able to start one (PROTOCOL 3).
-        if (runtime.turnOrigin !== 'boss') return 'Work items are opened only in a turn the boss started. Tell him what you would open.'
+        if (runtime.turnOrigin !== 'boss') return 'Work items are opened only in a turn the boss started. Tell them what you would open.'
         if (title === undefined) return 'Give the work item a title.'
 
         const opened = openWork(team, clip(title, 80), await sys.now())
 
         setCrew(opened.crew)
         await save()
+        await modules.addWords(opened.work.id, typed, opened.work.openedAt)
 
-        return `${opened.work.id} opened. Write PLAN.md and contracts/<provider>.md in ${paths.workDir(opened.work.id)}, then send kind=order to each member (attach the contract files; name counterparties in with).`
+        // Whoever reads "each member" here passes the submanagers by.
+        const whom = subsOf(opened.crew).length === 0 ? ' to each member (attach the contract files; name counterparties in with).' : ' (attach the contract files; name counterparties in with): one service of a module to that member, two or more to its submanager.'
+
+        return `${opened.work.id} opened. Write PLAN.md and contracts/<provider>.md in ${paths.workDir(opened.work.id)}, then send kind=order${whom}`
       }
 
       if (action === 'close') {
         const id = text(input.work)
 
-        return id === undefined ? 'Name the work item to close.' : shut(team, id)
+        return id === undefined ? 'Name the work item to close.' : ((await modules.mayClose(id)) ?? shut(team, id))
       }
 
       const rows = buildView({ now, crew: team, host, runtime }, office).works.filter(row => row.open)
@@ -5511,11 +5823,11 @@ export function createOffice(deps: HostDeps): Office {
   }
 
   /** The books of a hire, under the mutex: the roster, the registry, the seat, and the order that onboards it. */
-  async function seated(made: { crew: CrewFile; member: Member }, tail = ''): Promise<string> {
+  async function seated(made: { crew: CrewFile; member: Member }, tail = '', under?: string): Promise<string> {
     const name = made.member.name
     const settings = effective(made.crew, made.member)
 
-    setCrew(made.crew)
+    setCrew(await modules.hired(made.crew, name, under))
     await registerSeat(sys, made.member.sessionId, office, name)
     // Its conversation does not exist yet: whatever its total says later was spent by this seat's own runs, also
     // by one that ends without a result.
@@ -5530,7 +5842,7 @@ export function createOffice(deps: HostDeps): Office {
     // Its window script, so that the boss can open the member's own window from its first moment (design E19).
     await syncScripts(name)
 
-    return `hired ${name} · ${settings.model ?? 'default'}·${settings.effort ?? 'default'}${tail}`
+    return `hired ${name} · ${settings.model ?? 'default'}·${settings.effort ?? 'default'}${under === undefined ? '' : ` · under ${under}`}${tail}`
   }
 
   /**
@@ -5539,15 +5851,20 @@ export function createOffice(deps: HostDeps): Office {
    * (a checkout takes minutes, and the office's beat is written inside a cycle); the roster is checked before
    * anything is made and again when it is changed, and a copy the roster then refuses is taken away again.
    */
-  async function hireService(input: { path?: string; name?: string; cwd: string }): Promise<string> {
+  async function hireService(input: { path?: string; name?: string; cwd: string; under?: string }): Promise<string> {
     const typed = (input.path ?? '').trim()
 
-    if (typed === '') return 'usage: /crew hire <path> [name]'
+    if (typed === '') return HIRE_USAGE
+
+    // Known before anything is looked at: under whom it would stand.
+    const nobody = input.under === undefined ? '' : await act(async () => modules.underError(input.under) ?? '')
+
+    if (nobody !== '') return nobody
 
     const full = resolve(input.cwd, expandHome(typed, sys.home))
     const real = await sys.real(full)
 
-    if (real === undefined || real.kind !== 'dir') return `no such folder: ${full}`
+    if (real === undefined || real.kind !== 'dir') return `no such folder: ${full}${/[\\/]/.test(input.name ?? '') ? ' · a folder with a space goes in quotes' : ''}`
 
     const folder = real.path
     const at = await locate(sys, folder)
@@ -5561,6 +5878,10 @@ export function createOffice(deps: HostDeps): Office {
     let name = ''
     // Nothing is made for a hire the roster would refuse: the folder, its repo, the name, what others own.
     const refused = await act(async team => {
+      const place = modules.underError(input.under)
+
+      if (place !== undefined) return place
+
       const tried = asked(team, input.name === undefined || input.name.trim() === '' ? undefined : input.name.trim(), '', 0)
 
       if ('error' in tried) return tried.error
@@ -5595,9 +5916,14 @@ export function createOffice(deps: HostDeps): Office {
 
         if ('error' in made) return made.error
 
+        // The submanager may have gone while git worked.
+        const place = modules.underError(input.under)
+
+        if (place !== undefined) return place
+
         hired = true
 
-        return seated(made, lacksText(name, lacks))
+        return seated(made, lacksText(name, lacks), input.under)
       })
 
       // The name or the path was taken while git worked, or the office gave the folder up: the copy is nobody's.
@@ -5609,14 +5935,18 @@ export function createOffice(deps: HostDeps): Office {
     }
   }
 
-  function hire(input: { path?: string; name?: string; custom?: boolean; job?: string; cwd: string }): Promise<string> {
+  function hire(input: { path?: string; name?: string; custom?: boolean; job?: string; cwd: string; under?: string }): Promise<string> {
     if (input.custom !== true) return unlocked(() => hireService(input))
 
     return act(async team => {
       const name = (input.name ?? '').trim()
       const job = (input.job ?? '').trim()
 
-      if (name === '' || job === '') return 'usage: /crew hire --custom <name> <job>'
+      if (name === '' || job === '') return 'usage: /crew hire --custom <name> [--under <submanager>] <job>'
+
+      const place = modules.underError(input.under)
+
+      if (place !== undefined) return place
 
       const made = addMember(team, { name, kind: 'custom', root: paths.member(name), office, ...(await keptOut()), job, sessionId: uuid(), now: await sys.now() })
 
@@ -5624,7 +5954,7 @@ export function createOffice(deps: HostDeps): Office {
 
       await sys.write(join(made.member.root, 'JOB.md'), `${job}\n`)
 
-      return seated(made)
+      return seated(made, '', input.under)
     })
   }
 
@@ -5863,7 +6193,7 @@ export function createOffice(deps: HostDeps): Office {
 
   /**
    * Tells whoever waits on a seat that is gone (PROTOCOL 6 Roster): each asker that is still on the team gets a
-   * notice, and the manager an urgent one that names the seat's open orders.
+   * notice, and whoever gave it work an urgent one that names those orders.
    */
   async function letGo(name: string, owed: OpenItem[], seats: Set<string>): Promise<void> {
     const askers = [...new Set(owed.filter(item => item.kind === 'ask').map(item => item.from))].filter(one => one !== OFFICE && one !== name && seats.has(one))
@@ -5871,13 +6201,14 @@ export function createOffice(deps: HostDeps): Office {
 
     for (const asker of askers) await appendOutbox(sys, office, OFFICE, 'o', { from: OFFICE, to: asker, kind: 'notice', text: `${name} was let go; decide without it.` })
 
-    if (orders.length > 0) {
+    // Whoever gave it work gives that anew: the manager, or a submanager.
+    for (const { giver, orders: gave } of modules.owedBy(orders)) {
       await appendOutbox(sys, office, OFFICE, 'o', {
         from: OFFICE,
-        to: MANAGER,
+        to: giver,
         kind: 'notice',
         urgent: true,
-        text: `${name} was let go. Its open orders: ${orders.map(item => `${item.work ?? ''} #${item.id}`).join(', ')}.`,
+        text: `${name} was let go. Give its open orders to somebody else: ${gave.map(item => `${item.work ?? ''} #${item.id}`).join(', ')}.`,
       })
     }
 
@@ -5885,9 +6216,12 @@ export function createOffice(deps: HostDeps): Office {
   }
 
   /** The books of a member that goes, under the mutex, once its run has ended and its folder is out of the way. */
-  async function offTheTeam(team: CrewFile, member: Member): Promise<void> {
+  async function offTheTeam(before: CrewFile, member: Member, to: string): Promise<void> {
     const { name } = member
-    const owed = openTo(host.ledger, name)
+    // A submanager's work and members go to whoever takes over first: its books, then the positions (PROTOCOL 21).
+    const left = isSub(before, name) ? await modules.leaves(name, to) : undefined
+    const team = crew ?? before
+    const owed = left?.owed ?? openTo(host.ledger, name)
     const removed = removeMember(team, name)
 
     if ('error' in removed) throw new Error(removed.error)
@@ -5899,8 +6233,10 @@ export function createOffice(deps: HostDeps): Office {
     crew = removed
     crewStamp = await stampOfCrew()
     crewDirty = false
+    await modules.unlisted(name)
 
     await letGo(name, owed, new Set([...removed.members.map(one => one.name), MANAGER]))
+    await left?.tell()
 
     const pending = { ...host.pending }
     const inflight = { ...host.inflight }
@@ -5913,15 +6249,17 @@ export function createOffice(deps: HostDeps): Office {
 
     // Step 7, part B: a let-go ends a sync with nothing marked, and the marks go with the seat. The copy in
     // `.crew/sync.json` goes at the next look, which keeps a row only for a member of the team.
-    const left = host.seats[name]
+    const stats = host.seats[name]
 
-    if (left !== undefined) {
-      delete left.coreMarks
-      delete left.coreSync
+    if (stats !== undefined) {
+      delete stats.coreMarks
+      delete stats.coreSync
       // What was refused to it goes with the seat as well (PROTOCOL 19).
-      delete left.refused
-      delete left.refusedAt
-      delete left.refusedTold
+      delete stats.refused
+      delete stats.refusedAt
+      delete stats.refusedTold
+      // And what its conversation read of the memory (PROTOCOL 22).
+      delete stats.notesSeen
     }
 
     for (const kits of [ran, opened, laid, found]) delete kits[name]
@@ -5948,12 +6286,12 @@ export function createOffice(deps: HostDeps): Office {
     await writeHarness(withoutSeat(harness, name).harness)
   }
 
-  type FireLook = { who: Who; loss: Loss; working: boolean; former: boolean }
+  type FireLook = { who: Who; loss: Loss; working: boolean; former: boolean; handed?: HandedOn }
 
   const goes = (name: string): string => `${name}: its files are being deleted already`
 
   /** Who would go with `/crew fire <name>`, and what would be lost. `error`: why it cannot go now. Changes nothing. */
-  async function fireLook(name: string): Promise<FireLook | { error: string }> {
+  async function fireLook(name: string, to?: string): Promise<FireLook | { error: string }> {
     let member: Member | undefined
     const refused = await act(async team => {
       member = findMember(team, name)
@@ -5961,6 +6299,15 @@ export function createOffice(deps: HostDeps): Office {
       if (member === undefined) return team.retired.some(one => one.name === name) ? '' : `no member ${name}`
       // Let go, it would be back at the next start.
       if (member.dev === true) return `${name} comes with Crew · /crew pause ${name}`
+
+      // While nobody can say whether it leads a module, its members' work could be lost with it.
+      const lost = modules.unread()
+
+      if (lost !== undefined && modules.led(name)) return `${lost}: ${name} is not fired`
+
+      const over = fireRefusal(team, name, to)
+
+      if (over !== undefined) return over
       if (making.has(name)) return `${name}: its copy is being made`
       // From the window's own beat too: one that reported a moment ago is not in the office's last look yet.
       if (runtime.windows[name] === 'open' || isOpen(await readBeat(sys, office, name), await sys.now())) return `${name}: its window is open · close it first`
@@ -5972,7 +6319,7 @@ export function createOffice(deps: HostDeps): Office {
 
     if (member === undefined) {
       // His instructions for it alone may be all that is left: his file could not be written at the time.
-      const who = (await formerOf(sys, office, name)) ?? (withoutSeat(harness, name).changed ? { name, bring: [] } : undefined)
+      const who = (await formerOf(sys, office, name, crew?.modules)) ?? (withoutSeat(harness, name).changed ? { name, bring: [] } : undefined)
 
       return who === undefined ? { error: `no member ${name}` } : { who, loss: await lossOf(sys, office, who, { harness }), working: false, former: true }
     }
@@ -5983,9 +6330,10 @@ export function createOffice(deps: HostDeps): Office {
     if (live === undefined) return { error: `nobody could say whether the conversation of ${name} is open · type this again` }
     if (live.includes(member.sessionId) && runtime.running[name] === undefined) return { error: `${name} is open in a terminal · close it first` }
 
-    const who = whoOf(member, office)
+    const who = whoOf(member, office, crew)
+    const handed = crew !== undefined && isSub(crew, name) ? handedOn(crew, host.ledger, name, to ?? MANAGER) : undefined
 
-    return { who, loss: await lossOf(sys, office, who, { harness }), working: runtime.running[name] !== undefined, former: false }
+    return { who, loss: await lossOf(sys, office, who, { harness }), working: runtime.running[name] !== undefined, former: false, ...(handed === undefined ? {} : { handed }) }
   }
 
   /** Ends a member's run, and waits until the books have it: the same look takes in what it sent last. False when the run goes on. */
@@ -6009,7 +6357,7 @@ export function createOffice(deps: HostDeps): Office {
   }
 
   /** The boss said yes. The question may have stood for an hour, so everything is looked at once more: whether it may go, and, with its run ended, what is lost. */
-  async function fired(name: string, before: FireLook): Promise<string> {
+  async function fired(name: string, before: FireLook, to?: string): Promise<string> {
     if (going.has(name)) return goes(name)
 
     // From here on nothing is started for it.
@@ -6017,7 +6365,7 @@ export function createOffice(deps: HostDeps): Office {
 
     return own(async () => {
       try {
-        const now = await fireLook(name)
+        const now = await fireLook(name, to)
 
         if ('error' in now) return now.error
 
@@ -6029,7 +6377,13 @@ export function createOffice(deps: HostDeps): Office {
         if (former !== before.former || (!before.working && lostMore(before.loss, await lossOf(sys, office, who, { harness })))) return `${name} changed since you were asked, and nothing was deleted · type /crew fire ${name} again`
 
         let trash = ''
+        let handed: HandedOn | undefined
         const refused = await act(async team => {
+          // Whoever takes over may have gone since.
+          const over = former ? undefined : fireRefusal(team, name, to)
+
+          if (over !== undefined) return over
+
           const aside = await asideMember(sys, office, who)
 
           if ('why' in aside) return `${name} is not ${former ? 'deleted' : 'fired'}: ${aside.why} · nothing was deleted`
@@ -6042,7 +6396,8 @@ export function createOffice(deps: HostDeps): Office {
 
           const member = findMember(team, name)
 
-          if (member !== undefined) await offTheTeam(team, member)
+          if (isSub(team, name)) handed = handedOn(team, host.ledger, name, to ?? MANAGER)
+          if (member !== undefined) await offTheTeam(team, member, to ?? MANAGER)
 
           return ''
         })
@@ -6053,7 +6408,7 @@ export function createOffice(deps: HostDeps): Office {
           return refused
         }
 
-        return firedText(name, await gone(trash, who))
+        return firedText(name, await gone(trash, who), handed)
       } finally {
         going.delete(name)
         kick()
@@ -6077,7 +6432,7 @@ export function createOffice(deps: HostDeps): Office {
     return end
   }
 
-  async function fire(name: string): ReturnType<Office['fire']> {
+  async function fire(name: string, to?: string): ReturnType<Office['fire']> {
     const failure = (error: unknown): string => `failed: ${error instanceof Error ? error.message : String(error)}`
 
     try {
@@ -6108,9 +6463,9 @@ export function createOffice(deps: HostDeps): Office {
         return { go: () => go().catch(failure) }
       }
 
-      const before = await fireLook(name)
+      const before = await fireLook(name, to)
 
-      return 'error' in before ? { said: before.error } : { ask: fireAsk(before.loss, { working: before.working, former: before.former }), go: () => fired(name, before).catch(failure) }
+      return 'error' in before ? { said: before.error } : { ask: fireAsk(before.loss, { working: before.working, former: before.former, ...(before.handed === undefined ? {} : { handed: before.handed }) }), go: () => fired(name, before, to).catch(failure) }
     } catch (error) {
       return { said: failure(error) }
     }
@@ -6462,9 +6817,12 @@ export function createOffice(deps: HostDeps): Office {
       if (name === MANAGER) return ['the manager is your own session: it has what you have', unasked].filter(part => part !== '').join(' · ')
 
       const member = findMember(team, name)
-      const row = rows.find(one => one.name === name)
 
-      if (member === undefined || row === undefined) return `No member named ${name}.`
+      if (member === undefined) return `No member named ${name}.`
+
+      // A submanager is in no list of these rows, and may be given something all the same.
+      const own = rightsRow(input(), member)
+      const [row = own] = model ? plainRights([own]) : [own]
 
       return memberText({ ...row, later: laterOf(member, rightsOf(team, member)).map(itemWord) }, { mode: effective(team, member).permissionMode, now })
     })
@@ -6540,8 +6898,9 @@ export function createOffice(deps: HostDeps): Office {
     // The new conversation has made no request: no word of warm or cold, and no model, until it has (G1). What the
     // seat last did (`record`) stays: the new conversation is told of it.
     unstamp(stats)
-    // Nor has it read the boss's instructions (G7): its first mail is headed with them.
+    // Nor has it read the boss's instructions (G7), or anything of the memory: its first mail is headed with them.
     unseen(stats)
+    crewNotes.forget(name)
     // And it is a new one (G9, G10): its first prompt carries the seat's service document and what the conversation
     // before it left, the record as it is now unless the caller knows an earlier one (`left`).
     arrive(stats, sessionId, left === undefined ? stats.record : left.record, typed)
@@ -6753,7 +7112,7 @@ export function createOffice(deps: HostDeps): Office {
    * to, the first reading ever) starts the count at its reading: what it cost before the office looked is not this
    * month's. Under the mutex; it saves what it changed.
    */
-  async function bookReading(kind: 'unseen' | 'turn' | 'compact', reading: Reading, cut = false): Promise<void> {
+  async function bookReading(kind: 'unseen' | 'turn' | 'compact', reading: Reading, cut = false, putBack = false): Promise<void> {
     // An office that only watches (another one holds the folder) writes nothing: the books are not its own. Nor
     // does one that was stopped: it gave the folder up, and what its last turn cost is found in the session's total
     // by whoever holds the books next.
@@ -6789,8 +7148,10 @@ export function createOffice(deps: HostDeps): Office {
     }
 
     // G7: a compaction the mod made of the manager's own conversation: what its summary kept of the boss's
-    // instructions is not known, and they ride its next prompt again. One he types himself is not seen here.
+    // instructions is not known, and they ride its next prompt again. (`compacted` hears of one he types himself.)
     if (kind === 'compact') blurSeen(stats, known ? reading.sessionId : undefined)
+    // The lists of the memory were put back in the compaction itself, or ride the next prompt whole.
+    if (kind === 'compact' && !putBack) crewNotes.forget(MANAGER, known ? reading.sessionId : undefined)
 
     if (reading.usd === null || !known) {
       tell(`nocost:${MANAGER}`, `${MANAGER}: the engine reports no cost, its limit cannot be held`)
@@ -6858,7 +7219,7 @@ export function createOffice(deps: HostDeps): Office {
   }
 
   /** Books a reading behind the ones taken before it. The engine is waited for outside the mutex. Never rejects. */
-  function booked(kind: 'unseen' | 'turn' | 'compact', reading: Taken, cut = false): Promise<void> {
+  function booked(kind: 'unseen' | 'turn' | 'compact', reading: Taken, cut = false, putBack = false): Promise<void> {
     const answer = inTime(reading)
     // Whatever becomes of this one, the next reading is booked after it.
     const done = (): void => {
@@ -6877,7 +7238,7 @@ export function createOffice(deps: HostDeps): Office {
       .then(async () => {
         const taken = await answer
 
-        await serial(() => bookReading(kind, taken, cut))
+        await serial(() => bookReading(kind, taken, cut, putBack))
       })
       .catch(error => sys.log(`the manager's spend: ${String(error)}`))
       .then(done, done)
@@ -6980,19 +7341,48 @@ export function createOffice(deps: HostDeps): Office {
     }
   }
 
-  /** The entry of a conversation that has read these rules: its id and what follows from every character of them. Rules that changed since give another one, and so does the id alone, which an older Crew wrote. */
-  function briefedAs(id: string, rules: string): string {
-    return `${id} ${hash16(rules)}`
+  /**
+   * The entry of a conversation that has read these rules: its id and what follows from every character of them. Rules that changed since give another one, and so does the id alone, which an older Crew wrote.
+   * `beside`: they stood beside a prompt, not in its system prompt, and are gone when that prompt is (`/rewind`).
+   */
+  function briefedAs(id: string, rules: string, beside = false): string {
+    return `${id} ${hash16(rules)}${beside ? BESIDE : ''}`
+  }
+
+  function isBriefed(id: string, rules: string): boolean {
+    return host.briefed.includes(briefedAs(id, rules)) || host.briefed.includes(briefedAs(id, rules, true))
   }
 
   /** This conversation has read the manager's rules as they are in `rules`: they need not ride with a prompt. */
-  function inPrompt(id: string, rules: string): void {
-    const entry = briefedAs(id, rules)
+  function inPrompt(id: string, rules: string, beside = false): void {
+    if (id === '' || isBriefed(id, rules)) return
 
-    if (id === '' || host.briefed.includes(entry)) return
-
-    host.briefed = [...host.briefed.filter(one => one.split(' ')[0] !== id), entry].slice(-50)
+    host.briefed = [...host.briefed.filter(one => one.split(' ')[0] !== id), briefedAs(id, rules, beside)].slice(-50)
     dirty = true
+  }
+
+  /** The manager's conversation `id` was rewound, or summed up in part: what went with the prompts that are gone comes again with the next one. */
+  function rewound(id: string): void {
+    blurManager(id)
+    crewNotes.rewound(id)
+
+    if (!hostLoaded || stopped || !host.briefed.some(one => one.startsWith(`${id} `) && one.endsWith(BESIDE))) return
+
+    host.briefed = host.briefed.filter(one => !one.startsWith(`${id} `))
+    dirty = true
+  }
+
+  function began(id: string): void {
+    if (id === '') return
+
+    born.add(id)
+    // On disk at once: a load of new code before its first prompt knows nothing of `born`.
+    void serial(async () => {
+      if (crew === undefined || !hostLoaded || stopped) return
+
+      inPrompt(id, managerRules(crew, office))
+      await save()
+    }).catch(error => sys.log(`the manager's new conversation: ${String(error)}`))
   }
 
   async function mailContext(fresh?: boolean): Promise<{ blocks: string[]; entered: () => void }> {
@@ -7003,10 +7393,10 @@ export function createOffice(deps: HostDeps): Office {
     const id = await deps.sessionId()
     const rules = managerRules(team, office)
 
-    if (fresh === true) inPrompt(id, rules)
-    if (host.briefed.includes(briefedAs(id, rules))) return { blocks: [], entered: () => undefined }
+    if (fresh === true || born.delete(id)) inPrompt(id, rules)
+    if (isBriefed(id, rules)) return { blocks: [], entered: () => undefined }
 
-    return { blocks: [rules], entered: () => void serial(async () => inPrompt(id, rules)).catch(() => undefined) }
+    return { blocks: [rules], entered: () => void serial(async () => inPrompt(id, rules, true)).catch(() => undefined) }
   }
 
   /**
@@ -7033,11 +7423,11 @@ export function createOffice(deps: HostDeps): Office {
     const id = await deps.sessionId()
     const rules = managerRules(team, office)
 
-    if (fresh === true) inPrompt(id, rules)
+    if (fresh === true || born.delete(id)) inPrompt(id, rules)
 
     // A conversation that had sent a request before it became the manager's never gets the rules in its system
     // prompt (measured: a section added mid-conversation does not reach the model): they ride its next prompt, once. So do rules that changed since it read them.
-    const brief = !host.briefed.includes(briefedAs(id, rules))
+    const brief = !isBriefed(id, rules)
     // Nothing rides for a manager at its spend limit: the wiring drops the prompt, and no mail is spent on one.
     const riding = runtime.submitting.length > 0 || atLimit(team, host, MANAGER) ? [] : rideAlong(host.pending[MANAGER] ?? [])
     // Until the prompt has entered (or was dropped) the mail that rides is spoken for: the scheduler must not hand it
@@ -7053,6 +7443,10 @@ export function createOffice(deps: HostDeps): Office {
     const due = instructed(id)
     const blocks = [...(brief ? [rules] : []), ...(due === undefined ? [] : [due.text])]
     const refused = refusals(riding)
+    // What the manager is given of the memory (PROTOCOL 22); nothing at its spend limit, where the prompt is dropped.
+    const noted = atLimit(team, host, MANAGER) ? undefined : await crewNotes.forManager(id)
+
+    if (noted !== undefined && noted.text !== '') blocks.push(noted.text)
 
     try {
       if (riding.length > 0 || owed.length > 0) blocks.push(...bossBlocks(riding, owed, { ...(await frameCtx(MANAGER, riding, team, { again: false })), after: refused.after }))
@@ -7062,7 +7456,7 @@ export function createOffice(deps: HostDeps): Office {
       throw error
     }
 
-    if (blocks.length === 0) return none
+    if (blocks.length === 0 && noted === undefined) return none
 
     return {
       blocks,
@@ -7077,14 +7471,18 @@ export function createOffice(deps: HostDeps): Office {
           host.pending = { ...host.pending, [MANAGER]: (host.pending[MANAGER] ?? []).filter(env => !ids.has(env.id)) }
           host.ledger = deliver(host.ledger, riding, MANAGER, await sys.now())
 
-          if (brief) inPrompt(id, rules)
+          if (brief) inPrompt(id, rules, true)
           // Only here, where the prompt entered: one that was dropped has told the conversation nothing.
           if (due !== undefined) noteSeen(seat(MANAGER), id, due.digest, true)
+          if (noted !== undefined) await crewNotes.entered(noted)
           toldRefusals(refused.told)
 
           dirty = true
           await save()
-        }).then(release),
+        })
+          // A disk that refuses the books now has them with the next look.
+          .catch(error => sys.log(`the books after a prompt of the boss: ${String(error)}`))
+          .then(release),
       dropped: () => {
         if (spoken) runtime.submitting = []
 
@@ -7152,11 +7550,11 @@ export function createOffice(deps: HostDeps): Office {
     // Where a member's window script lies (the pane fills in the name), once the kind of machine is known.
     const script = platform === undefined ? '' : join(paths.openDir, scriptFile('{name}', platform))
 
-    if (crew === undefined) return { product: '', office, halted: runtime.halted ?? 'starting', script, rows: [], monthUsd: 0, models: [], works: [], mail: [], rights: [], instructions: [], hooks: [] }
+    if (crew === undefined) return { product: '', office, halted: runtime.halted ?? 'starting', script, rows: [], monthUsd: 0, models: [], works: [], mail: [], rights: [], instructions: [], hooks: [], books: [], latest: [] }
 
     const change = changer?.view(Object.keys(runtime.running))
 
-    return { ...buildView({ now, crew, host, runtime }, office, script, harness), ...(change === undefined ? {} : { change }) }
+    return { ...buildView({ now, crew, host, runtime }, office, script, harness, modules.memoryWith(crewNotes.rows())), ...(change === undefined ? {} : { change }) }
   }
 
   /**
@@ -7261,13 +7659,28 @@ export function createOffice(deps: HostDeps): Office {
     },
     turnStart,
     turnEnd,
-    reading: taken => void booked('compact', taken),
+    reading: (taken, putBack = false) => void booked('compact', taken, false, putBack),
     spend,
     limit,
     limitDrop,
     left,
     bossContext,
     mailContext,
+    began,
+    compacted: async later => {
+      await deps.sessionId().then(blurManager, () => undefined)
+
+      return crewNotes.compacted(later)
+    },
+    rewound,
+    note: crewNotes.note,
+    decide: crewNotes.decide,
+    notes: crewNotes.text,
+    sheet: crewNotes.sheet,
+    shareNote: crewNotes.share,
+    refuseNote: crewNotes.refuse,
+    dropNote: crewNotes.drop,
+    book: crewNotes.book,
     instruct,
     instructions,
     uninstruct,
@@ -7286,6 +7699,10 @@ export function createOffice(deps: HostDeps): Office {
     // Two members may have the same thing in their repositories: a row for each, with whose it is.
     gear: async () => [...new Map((await gearNow()).items.map(({ kind, name, from, of }) => [`${kind}|${name}|${from}|${from === 'repository' ? (of ?? '') : ''}`, { kind, name, from, ...(from === 'repository' && of !== undefined ? { of } : {}) }])).values()],
     hire,
+    submanager: (name, members) => act(() => modules.submanager(name, members)),
+    move: (members, to) => act(() => modules.move(members, to)),
+    hand: (member, work) => act(() => modules.hand(member, work)),
+    placeFacts: async (sub, rest) => (crew === undefined ? { lines: [] } : modules.facts(sub, rest)),
     fire,
     bring: (name, file) => unlocked(() => bring(name, file)),
     set,
@@ -7298,7 +7715,8 @@ export function createOffice(deps: HostDeps): Office {
     open,
     halt,
     budget,
-    close: id => act(team => shut(team, id)),
+    close: (id, sure) => act(async team => (sure === true ? undefined : await modules.mayClose(id)) ?? shut(team, id)),
+    closeAsk: id => (crew === undefined ? undefined : modules.closeAsk(id)),
     changes: () => (changer === undefined ? Promise.resolve('no changes') : unlocked(() => changer.changes(zone))),
     back: () => changeNow(() => changer?.back()),
     changeNow: () => changeNow(() => changer?.now()),

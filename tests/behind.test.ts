@@ -132,7 +132,7 @@ describe('the seats that are compared with something', () => {
       { name: 'catalog', kind: 'service' as const, root: '/code/shop/services/catalog', source: '/code/shop', owns: 'services/catalog', base: 'release/2.5' },
       { name: 'detached', kind: 'service' as const, root: '/code/detached', source: '/code/detached', owns: '', base: '' },
       { name: 'inplace', kind: 'service' as const, root: '/code/inplace' },
-      { name: 'notes', kind: 'custom' as const, root: `${office}/desks/notes`, job: 'Keep notes.' },
+      { name: 'minutes', kind: 'custom' as const, root: `${office}/desks/minutes`, job: 'Keep notes.' },
     ]) {
       const made = addMember(crew, { ...input, office, protect: [], home: '/home/b', sessionId: `${input.name.padEnd(8, '0').slice(0, 8)}-0000-4000-8000-000000000000`, now: 0 })
 

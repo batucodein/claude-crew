@@ -2,6 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { addMember, changeRights, newCrew, setLimit } from '../src/core/config'
 import { changesFiles } from '../src/core/guard'
+import { waitsText } from '../src/core/frames'
 import { HARNESS_BACK, HARNESS_UNKNOWN, harnessDigest, harnessText, instructionsFor } from '../src/core/harness'
 import type { Harness, Instruction } from '../src/core/harness'
 import { SHUT, kitFile } from '../src/core/kit'
@@ -149,6 +150,16 @@ describe('the team as a member’s own window shows it (E21: built from crew.jso
     expect(waitingLine(input.host, 'orders')).toBe('2 waiting · close to deliver')
     expect(waitingLine(input.host, 'payments')).toBe('1 waiting · close to deliver')
     expect(waitingLine(newHost(), 'orders')).toBeUndefined()
+  })
+
+  test('what waits, by its head: beside a prompt of the boss’s in the window, for its model', () => {
+    const report: Envelope = { ...tell('pa1', 'orders'), kind: 'report', from: 'payments', work: 'W-1', status: 'done' }
+
+    expect(waitsText([tell('m1', 'orders')], false)).toBe('[crew] 1 message waits for you in the office and comes when this window is closed: #m1 tell from manager.')
+    // A submanager may open the copy of a report.
+    expect(waitsText([report, tell('m1', 'orders')], true)).toBe('[crew] 2 messages wait for you in the office and come when this window is closed: #pa1 report from payments · W-1 · done · work/W-1/reports/payments-pa1.md; #m1 tell from manager.')
+    expect(waitsText([report], false)).toEndWith(': #pa1 report from payments · W-1 · done.')
+    expect(waitsText(Array.from({ length: 12 }, (_, at) => tell(`m${at + 1}`, 'orders')), false)).toEndWith('; #m10 tell from manager; and 2 more.')
   })
 
   test('office closed: the view says so and nothing is drawn as working', () => {
@@ -910,7 +921,7 @@ describe('the boss’s instructions in a member’s own window (G7): context bes
 
     const side = await windowOf(sys)
 
-    expect((await side.instructed())?.text).toBe("[crew] the boss's instructions for you (they hold until he changes them)\n  1. Answer the boss in Turkish.\n  2. Never change a file under migrations/.")
+    expect((await side.instructed())?.text).toBe("[crew] the boss's instructions for you (they hold until the boss changes them)\n  1. Answer the boss in Turkish.\n  2. Never change a file under migrations/.")
     expect((await (await windowOf(sys, 'payments')).instructed())?.text).toBe(harnessText([MIGRATIONS, OTHERS]))
   })
 
@@ -1068,6 +1079,53 @@ describe('the boss’s instructions in a member’s own window (G7): context bes
     expect(await side.instructed()).toBeUndefined()
     await side.turn(TURN)
     expect(await written(sys)).toEqual([digestOf(copy(TURKISH))])
+  })
+
+  test('the conversation was compacted or rewound: the list comes again with the next prompt, once, and one that is empty by then is taken back', async () => {
+    const { sys } = await officeOf()
+
+    await saveHarness(sys, OFFICE, copy(TURKISH))
+
+    const side = await windowOf(sys)
+
+    // It never read one: there is nothing to give again.
+    await side.compacted()
+    expect(await prompt(side)).toBe(harnessText([TURKISH]))
+    expect(await prompt(side)).toBeUndefined()
+    await side.compacted()
+    expect(await prompt(side)).toBe(harnessText([TURKISH]))
+    expect(await prompt(side)).toBeUndefined()
+    await side.rewound()
+    // The prompt was dropped: the next one carries it.
+    expect((await side.instructed())?.text).toBe(harnessText([TURKISH]))
+    expect(await prompt(side)).toBe(harnessText([TURKISH]))
+    expect(await prompt(side)).toBeUndefined()
+    await side.compacted()
+    await saveHarness(sys, OFFICE, copy(OTHERS))
+    expect(await prompt(side)).toBe(HARNESS_BACK)
+    await side.compacted()
+    expect(await prompt(side)).toBeUndefined()
+  })
+
+  test('compacted in the middle of a turn: the turn’s line tells the office that what is left is not known, so whoever carries on gets the list', async () => {
+    const { sys } = await officeOf()
+
+    await saveHarness(sys, OFFICE, copy(TURKISH))
+
+    const side = await windowOf(sys)
+    const due = await side.instructed()
+
+    due?.entered()
+    await side.compacted()
+    await side.turn(TURN)
+    // Read long before the compaction, and told of in an earlier line: the same.
+    await prompt(side)
+    await prompt(side)
+    await side.compacted()
+    await side.turn(TURN)
+    expect(await written(sys)).toEqual([HARNESS_UNKNOWN, digestOf(copy(TURKISH)), undefined, HARNESS_UNKNOWN])
+    // The window is closed, and another one opens the same conversation.
+    expect((await (await windowOf(sys)).instructed())?.text).toBe(harnessText([TURKISH]))
   })
 
   test('a line that could not be written leaves the digest for the next line', async () => {

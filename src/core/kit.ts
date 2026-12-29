@@ -166,9 +166,9 @@ const LISTED = /^[A-Za-z0-9_-]+$/
 
 /**
  * `plugins`: the ids to load. `known`: every server the office knows of, by the name `/mcp` shows. `connectors`: one of
- * claude.ai's connectors is assigned, or every server is. `folder`: a window's folder beside the one it starts in.
+ * claude.ai's connectors is assigned, or every server is. `folders`: a window's folders beside the one it starts in.
  */
-export function kitSettings(input: { env: Record<string, string>; rights: Rights; plugins: readonly string[]; known: readonly string[]; connectors: boolean; folder?: string; fullscreen?: boolean }): KitSettings {
+export function kitSettings(input: { env: Record<string, string>; rights: Rights; plugins: readonly string[]; known: readonly string[]; connectors: boolean; folders?: readonly string[]; fullscreen?: boolean }): KitSettings {
   const { rights } = input
   const every = rights.servers.includes(EVERY)
   const byName = !every && rights.plugins.length === 0 && rights.servers.every(name => LISTED.test(name))
@@ -180,7 +180,7 @@ export function kitSettings(input: { env: Record<string, string>; rights: Rights
     ...(input.plugins.length === 0 ? {} : { enabledPlugins: Object.fromEntries(input.plugins.map(id => [id, true])) }),
     ...(byName ? { allowedMcpServers: rights.servers.map(serverName => ({ serverName })) } : denied.length === 0 ? {} : { deniedMcpServers: denied.map(serverName => ({ serverName })) }),
     ...(input.connectors ? {} : { disableClaudeAiConnectors: true }),
-    ...(input.folder === undefined ? {} : { permissions: { additionalDirectories: [input.folder] } }),
+    ...(input.folders === undefined || input.folders.length === 0 ? {} : { permissions: { additionalDirectories: [...input.folders] } }),
     ...(input.fullscreen === true ? { tui: 'fullscreen' as const } : {}),
   }
 }

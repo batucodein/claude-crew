@@ -130,9 +130,10 @@ export function valueRoom(room: number): number {
   return room >= BESIDE ? room - LABEL : room
 }
 
-/** `Label      value`: a label and the lines of its value, which were laid out for `valueRoom`. No lines, no label. */
+/** `Label      value`: a label and the lines of its value, which were laid out for `valueRoom`. No lines, no label; an empty label where the value goes on that of the line above. */
 export function fact(label: string, lines: readonly (readonly Seg[])[], room: number): Seg[][] {
   if (lines.length === 0) return []
+  if (label === '' && room < BESIDE) return lines.map(segs => [...segs])
 
   return room >= BESIDE ? lines.map((segs, at) => [{ text: (at === 0 ? label : '').padEnd(LABEL), dim: true }, ...segs]) : [[{ text: label, dim: true }], ...lines.map(segs => [...segs])]
 }

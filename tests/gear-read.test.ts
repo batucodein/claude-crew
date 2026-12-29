@@ -18,7 +18,7 @@ const SESSION: SessionGear = { skills: ['code-review', 'code-review'], connector
 function hired(office = OFFICE, root = '/code/orders'): CrewFile {
   let crew = newCrew('shop', 's', 0)
 
-  for (const input of [{ name: 'orders', kind: 'service' as const, root }, { name: 'notes', kind: 'custom' as const, root: `${office}/members/notes`, job: 'notes' }]) {
+  for (const input of [{ name: 'orders', kind: 'service' as const, root }, { name: 'minutes', kind: 'custom' as const, root: `${office}/members/minutes`, job: 'minutes' }]) {
     const made = addMember(crew, { ...input, office, protect: [], sessionId: input.name, now: 0 })
 
     if ('error' in made) throw new Error(made.error)
@@ -165,10 +165,10 @@ describe('what the boss has that can be assigned', () => {
   test('the copies the office laid for a custom member are none of its own skills; what lies beside them is', async () => {
     const sys = machine()
 
-    for (const name of ['looks', 'its-own']) sys.files.set(`${OFFICE}/members/notes/.claude/skills/${name}/SKILL.md`, '')
-    sys.files.set(officePaths(OFFICE).kitCopies('notes'), '["looks", "../x", 7]')
+    for (const name of ['looks', 'its-own']) sys.files.set(`${OFFICE}/members/minutes/.claude/skills/${name}/SKILL.md`, '')
+    sys.files.set(officePaths(OFFICE).kitCopies('minutes'), '["looks", "../x", 7]')
 
-    expect((await read(sys)).items.filter(item => item.of === 'notes').map(item => item.name)).toEqual(['its-own'])
+    expect((await read(sys)).items.filter(item => item.of === 'minutes').map(item => item.name)).toEqual(['its-own'])
   })
 
   test('on Windows a project of the boss’s file is found by its folder, whichever way it is written', async () => {

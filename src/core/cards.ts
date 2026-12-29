@@ -1,6 +1,7 @@
 // Cards: the few lines a seat publishes about itself. A card is all that colleagues and the manager know about a seat,
 // and its text is put into other sessions' prompts, so every field is one line and capped. Pure.
 
+import { isSub } from './circles'
 import { teamOf } from './config'
 import { clip, parseJson } from './text'
 import { MANAGER } from './types'
@@ -154,10 +155,14 @@ export function cardLine(name: string, card: Card | undefined): string {
   return `${name} — ${card === undefined || card.purpose === '' ? '(no card yet)' : card.purpose}`
 }
 
-/** One `cardLine` per member of the product's team in roster order, then `manager — plans and coordinates`. */
+/** One `cardLine` per member of the product's team in roster order, then `manager — plans and coordinates`. A submanager without a card is told by what it is: it writes none before its first work. */
 export function directoryText(crew: CrewFile, cards: Record<string, Card>): string {
   // `constructor` is a valid seat name and every plain object answers to it, so only own keys count as cards.
-  const lines = teamOf(crew).map(member => cardLine(member.name, Object.hasOwn(cards, member.name) ? cards[member.name] : undefined))
+  const lines = teamOf(crew).map(({ name }) => {
+    const card = Object.hasOwn(cards, name) ? cards[name] : undefined
+
+    return card === undefined && isSub(crew, name) ? `${name} — submanager` : cardLine(name, card)
+  })
 
   return [...lines, `${MANAGER} — plans and coordinates`].join('\n')
 }

@@ -127,12 +127,103 @@ function segments(path: string): string[] {
     .filter(part => part !== '')
 }
 
+/** One name in a folder: the files that are stored under exactly this path (two spellings of it are two), and how many lie below it. */
+type Held = { files: Set<string>; below: number }
+
+/**
+ * The stored files, and beside them what a question about a path needs: the names of each place (`key`), and what lies
+ * in each folder. An office that is played for a day stores a thousand files and asks tens of thousands of times; without
+ * this every question went over all of them. Tests change the map directly, so it keeps both by itself.
+ */
+class Disk extends Map<string, string> {
+  private readonly places = new Map<string, Set<string>>()
+  private readonly folders = new Map<string, Map<string, Held>>()
+
+  constructor(files: Record<string, string>) {
+    // (A map fills itself through `set`, before the two above are there.)
+    super()
+
+    for (const [name, text] of Object.entries(files)) this.set(name, text)
+  }
+
+  // Each folder above a name, by its key, with the part of the name that stands in it; the last one holds the file itself.
+  private above(name: string): { folder: string; part: string; last: boolean }[] {
+    const place = key(name)
+    const lead = /^\/*/.exec(place)?.[0] ?? ''
+    const keys = place.split('/').filter(part => part !== '')
+    const parts = segments(name)
+
+    return parts.flatMap((part, n) => (n === 0 && lead === '' ? [] : [{ folder: n === 0 ? '/' : lead + keys.slice(0, n).join('/'), part, last: n === parts.length - 1 }]))
+  }
+
+  override set(name: string, text: string): this {
+    // (What a test takes out and puts in again stands at the end again, as in any map.)
+    if (!super.has(name)) {
+      const place = key(name)
+
+      this.places.set(place, (this.places.get(place) ?? new Set()).add(name))
+
+      for (const { folder, part, last } of this.above(name)) {
+        const held = this.folders.get(folder) ?? new Map<string, Held>()
+        const one = held.get(part) ?? { files: new Set<string>(), below: 0 }
+
+        if (last) one.files.add(name)
+        else one.below++
+
+        held.set(part, one)
+        this.folders.set(folder, held)
+      }
+    }
+
+    return super.set(name, text)
+  }
+
+  override delete(name: string): boolean {
+    if (!super.delete(name)) return false
+
+    const place = key(name)
+    const names = this.places.get(place)
+
+    names?.delete(name)
+    if (names?.size === 0) this.places.delete(place)
+
+    for (const { folder, part, last } of this.above(name)) {
+      const held = this.folders.get(folder)
+      const one = held?.get(part)
+
+      if (held === undefined || one === undefined) continue
+      if (last) one.files.delete(name)
+      else one.below--
+      if (one.files.size === 0 && one.below === 0) held.delete(part)
+      if (held.size === 0) this.folders.delete(folder)
+    }
+
+    return true
+  }
+
+  override clear(): void {
+    super.clear()
+    this.places.clear()
+    this.folders.clear()
+  }
+
+  /** The name a place is stored under, in whatever spelling; the one that was stored first. */
+  nameOf(path: string): string | undefined {
+    return this.places.get(key(path))?.values().next().value
+  }
+
+  /** What lies directly in a folder; empty when nothing does. */
+  inside(path: string): ReadonlyMap<string, Held> {
+    return this.folders.get(key(path)) ?? new Map<string, Held>()
+  }
+}
+
 /** How many links one path may lead through; a loop of links leads nowhere. */
 const MAX_HOPS = 16
 
 /** A `Sys` on memory. `files` are stored as given; `now` defaults to 2026-11-10 12:00 UTC; `home` to none; `claude` (CLAUDE_CONFIG_DIR) too. */
 export function fakeSys(init?: { files?: Record<string, string>; now?: number; home?: string; claude?: string }): FakeSys {
-  const files = new Map<string, string>(Object.entries(init?.files ?? {}))
+  const files = new Disk(init?.files ?? {})
   const links = new Map<string, string>()
   const store = new Map<string, unknown>()
   const clock = { now: init?.now ?? START }
@@ -179,13 +270,7 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
 
     const path = landed(asked)
 
-    if (path === undefined) return undefined
-
-    const wanted = key(path)
-
-    for (const name of files.keys()) if (key(name) === wanted) return name
-
-    return undefined
+    return path === undefined ? undefined : files.nameOf(path)
   }
 
   const refused = new Set<string>()
@@ -203,16 +288,10 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
     const same = (name: string): string => (windows ? name.toLowerCase() : name)
     const entries = new Map<string, DirEntry>()
 
-    for (const [name, text] of files) {
-      if (!isUnder(path, name) || key(name) === key(path)) continue
+    for (const [child, held] of files.inside(path)) {
+      for (const name of held.files) entries.set(same(child), { name: child, kind: 'file', size: files.get(name)?.length ?? 0, mtimeMs: written.get(key(name)) ?? 0 })
 
-      const parts = segments(name)
-      const child = parts[depth]
-
-      if (child === undefined) continue
-
-      if (parts.length === depth + 1) entries.set(same(child), { name: child, kind: 'file', size: text.length, mtimeMs: written.get(key(name)) ?? 0 })
-      else if (!entries.has(same(child))) entries.set(same(child), { name: child, kind: 'dir', size: 0, mtimeMs: 0 })
+      if (!entries.has(same(child))) entries.set(same(child), { name: child, kind: 'dir', size: 0, mtimeMs: 0 })
     }
 
     for (const name of links.keys()) {
@@ -336,6 +415,18 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
       written.set(key(path), clock.now)
     },
 
+    create: async (asked, text) => {
+      // It follows no link, and a folder is in its way as a file is.
+      if ([...links.keys()].some(from => key(from) === key(asked))) throw new Error(`ELOOP: a link lies at ${asked}`)
+      if (isRefused(asked)) throw new Error(`EACCES: permission denied: ${asked}`)
+      if (storedName(asked) !== undefined || listed(asked).length > 0) return false
+
+      files.set(landed(asked) ?? asked, text)
+      written.set(key(asked), clock.now)
+
+      return true
+    },
+
     list: async asked => (isRefused(asked) ? [] : listed(asked)),
 
     look: async asked => (isRefused(asked) ? undefined : listed(asked)),
@@ -366,7 +457,7 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
       const at = written.get(key(name))
       const over = storedName(path)
 
-      if (over === undefined) for (const one of files.keys()) if (isUnder(path, one)) throw new Error(`EISDIR: illegal operation on a directory, rename '${from}' -> '${to}'`)
+      if (over === undefined && files.inside(path).size > 0) throw new Error(`EISDIR: illegal operation on a directory, rename '${from}' -> '${to}'`)
 
       files.delete(name)
       files.set(over ?? path, text)
@@ -397,7 +488,7 @@ export function fakeSys(init?: { files?: Record<string, string>; now?: number; h
         if (storedName(path) !== undefined) return { path, kind: 'file' }
 
         // A folder is there when a file lies below it.
-        for (const name of files.keys()) if (isUnder(path, name)) return { path, kind: 'dir' }
+        if (files.inside(path).size > 0) return { path, kind: 'dir' }
       }
 
       // A link is there even when what it points at is not.
